@@ -1,0 +1,6 @@
+{
+  "name": "KinoX",
+  "description": "libmpv-powered Android video player with MX-style gestures, speed control, dual-track audio/subtitles, and matte folder-tab UI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
