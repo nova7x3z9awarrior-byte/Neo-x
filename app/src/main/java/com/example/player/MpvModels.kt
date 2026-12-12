@@ -34,6 +34,21 @@ enum class SortOrder(val label: String) {
     SIZE_DESC("Largest First")
 }
 
+enum class FolderViewSize(val label: String) {
+    COMPACT("Compact"),
+    LARGE("Large"),
+    LIST("List")
+}
+
+enum class HomeQuickFilter(val label: String) {
+    RECENTLY_PLAYED("Recently Played"),
+    PRIVATE_VAULT("Private Vault"),
+    RECENTLY_ADDED("Recently Added"),
+    FAVORITES("Favorites"),
+    PLAYLISTS("Playlists"),
+    UNPLAYED("Unplayed Videos")
+}
+
 data class TrackItem(
     val id: Int,
     val type: String, // "video", "audio", "sub"

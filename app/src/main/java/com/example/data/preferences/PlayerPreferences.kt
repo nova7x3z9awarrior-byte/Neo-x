@@ -12,10 +12,12 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.player.AspectMode
 import com.example.player.DecoderMode
+import com.example.player.FolderViewSize
 import com.example.player.ResumeMode
 import com.example.player.SortOrder
 import com.example.ui.theme.AccentPreset
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "kinox_prefs")
@@ -44,9 +46,10 @@ data class PlayerSettings(
     val keepScreenOn: Boolean = true,
     val rememberBrightness: Boolean = true,
     val savedBrightness: Float = -1f,
-    val foldersGridView: Boolean = true,
+    val folderViewSize: FolderViewSize = FolderViewSize.COMPACT,
     val sortOrder: SortOrder = SortOrder.DATE_DESC,
-    val audioPitchCorrection: Boolean = true
+    val audioPitchCorrection: Boolean = true,
+    val hasVaultPin: Boolean = false
 )
 
 class PlayerPreferencesRepository(private val context: Context) {
@@ -75,12 +78,22 @@ class PlayerPreferencesRepository(private val context: Context) {
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val REMEMBER_BRIGHTNESS = booleanPreferencesKey("remember_brightness")
         val SAVED_BRIGHTNESS = floatPreferencesKey("saved_brightness")
+        val FOLDER_VIEW_SIZE = stringPreferencesKey("folder_view_size")
         val FOLDERS_GRID_VIEW = booleanPreferencesKey("folders_grid_view")
         val SORT_ORDER = stringPreferencesKey("sort_order")
         val AUDIO_PITCH_CORRECTION = booleanPreferencesKey("audio_pitch_correction")
+        val VAULT_PIN_HASH = stringPreferencesKey("vault_pin_hash")
+        val VAULT_PIN_SALT = stringPreferencesKey("vault_pin_salt")
+        val VAULT_WRAPPED_KEY = stringPreferencesKey("vault_wrapped_key")
+        val VAULT_KEY_IV = stringPreferencesKey("vault_key_iv")
+        val DEMO_DISMISSED = booleanPreferencesKey("demo_dismissed")
     }
 
     val settingsFlow: Flow<PlayerSettings> = context.dataStore.data.map { prefs ->
+        val sizePref = prefs[Keys.FOLDER_VIEW_SIZE]
+            ?.let { runCatching { FolderViewSize.valueOf(it) }.getOrNull() }
+            ?: if (prefs[Keys.FOLDERS_GRID_VIEW] == false) FolderViewSize.LIST else FolderViewSize.COMPACT
+
         PlayerSettings(
             accentPreset = prefs[Keys.ACCENT_PRESET]?.let { runCatching { AccentPreset.valueOf(it) }.getOrNull() } ?: AccentPreset.VOLT_LIME,
             defaultDecoder = prefs[Keys.DEFAULT_DECODER]?.let { runCatching { DecoderMode.valueOf(it) }.getOrNull() } ?: DecoderMode.HW,
@@ -105,9 +118,10 @@ class PlayerPreferencesRepository(private val context: Context) {
             keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true,
             rememberBrightness = prefs[Keys.REMEMBER_BRIGHTNESS] ?: true,
             savedBrightness = prefs[Keys.SAVED_BRIGHTNESS] ?: -1f,
-            foldersGridView = prefs[Keys.FOLDERS_GRID_VIEW] ?: true,
+            folderViewSize = sizePref,
             sortOrder = prefs[Keys.SORT_ORDER]?.let { runCatching { SortOrder.valueOf(it) }.getOrNull() } ?: SortOrder.DATE_DESC,
-            audioPitchCorrection = prefs[Keys.AUDIO_PITCH_CORRECTION] ?: true
+            audioPitchCorrection = prefs[Keys.AUDIO_PITCH_CORRECTION] ?: true,
+            hasVaultPin = !prefs[Keys.VAULT_PIN_HASH].isNullOrBlank()
         )
     }
 
@@ -138,7 +152,34 @@ class PlayerPreferencesRepository(private val context: Context) {
     suspend fun setKeepScreenOn(keep: Boolean) = update { it[Keys.KEEP_SCREEN_ON] = keep }
     suspend fun setRememberBrightness(remember: Boolean) = update { it[Keys.REMEMBER_BRIGHTNESS] = remember }
     suspend fun setSavedBrightness(brightness: Float) = update { it[Keys.SAVED_BRIGHTNESS] = brightness }
-    suspend fun setFoldersGridView(grid: Boolean) = update { it[Keys.FOLDERS_GRID_VIEW] = grid }
+    suspend fun setFolderViewSize(size: FolderViewSize) = update { it[Keys.FOLDER_VIEW_SIZE] = size.name }
     suspend fun setSortOrder(order: SortOrder) = update { it[Keys.SORT_ORDER] = order.name }
     suspend fun setAudioPitchCorrection(enabled: Boolean) = update { it[Keys.AUDIO_PITCH_CORRECTION] = enabled }
+
+    suspend fun getVaultCredentials(): Triple<String, String, Pair<String, String>> {
+        val prefs = context.dataStore.data.first()
+        return Triple(
+            prefs[Keys.VAULT_PIN_HASH].orEmpty(),
+            prefs[Keys.VAULT_PIN_SALT].orEmpty(),
+            (prefs[Keys.VAULT_WRAPPED_KEY].orEmpty() to prefs[Keys.VAULT_KEY_IV].orEmpty())
+        )
+    }
+
+    suspend fun saveVaultPinHash(hashBase64: String, saltBase64: String) = update {
+        it[Keys.VAULT_PIN_HASH] = hashBase64
+        it[Keys.VAULT_PIN_SALT] = saltBase64
+    }
+
+    suspend fun saveVaultWrappedKey(wrappedKeyBase64: String, ivBase64: String) = update {
+        it[Keys.VAULT_WRAPPED_KEY] = wrappedKeyBase64
+        it[Keys.VAULT_KEY_IV] = ivBase64
+    }
+
+    suspend fun isDemoDismissed(): Boolean {
+        return context.dataStore.data.first()[Keys.DEMO_DISMISSED] ?: false
+    }
+
+    suspend fun setDemoDismissed(dismissed: Boolean) = update {
+        it[Keys.DEMO_DISMISSED] = dismissed
+    }
 }

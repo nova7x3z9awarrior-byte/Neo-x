@@ -103,13 +103,23 @@ class FolderTabShape(
 @Composable
 fun FolderTabTile(
     folder: FolderEntity,
+    isLarge: Boolean = false,
     onClick: () -> Unit,
     onRescan: () -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accent = FolderPalette[folder.colorIndex.mod(FolderPalette.size)]
-    val shape = remember { FolderTabShape() }
+    val shape = remember(isLarge) {
+        if (isLarge) {
+            FolderTabShape(cornerRadius = 26.dp, tabWidthFraction = 0.42f, tabDrop = 24.dp)
+        } else {
+            FolderTabShape()
+        }
+    }
+    val durationLabel = remember(folder.totalDurationMs) {
+        if (folder.totalDurationMs > 0L) formatDurationMs(folder.totalDurationMs) else ""
+    }
     var menuExpanded by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxWidth()) {
@@ -120,14 +130,17 @@ fun FolderTabTile(
                 .clip(shape)
                 .background(accent)
                 .clickable(onClick = onClick)
-                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .padding(
+                    horizontal = if (isLarge) 20.dp else 16.dp,
+                    vertical = if (isLarge) 18.dp else 14.dp
+                )
                 .testTag("folder_tab_tile_${folder.name}"),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             // Circular dark icon badge in raised top-left tab
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(if (isLarge) 50.dp else 40.dp)
                     .clip(CircleShape)
                     .background(ObsidianBg),
                 contentAlignment = Alignment.Center
@@ -136,55 +149,101 @@ fun FolderTabTile(
                     imageVector = Icons.Filled.Folder,
                     contentDescription = folder.name,
                     tint = accent,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(if (isLarge) 25.dp else 20.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(if (isLarge) 24.dp else 18.dp))
 
-            // Bold count numeral (matching Image 4 tabular typography)
-            Text(
-                text = "${folder.videoCount}",
-                style = MaterialTheme.typography.headlineLarge.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 30.sp
-                ),
-                color = InkOnAccent
-            )
-
-            Spacer(modifier = Modifier.height(2.dp))
-
-            Text(
-                text = folder.name,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = InkOnAccent,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
+            if (isLarge) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${folder.videoCount}",
+                            style = MaterialTheme.typography.headlineLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 38.sp
+                            ),
+                            color = InkOnAccent
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = folder.name,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = InkOnAccent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = if (folder.videoCount == 1) "1 VIDEO" else "${folder.videoCount} VIDEOS",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = InkOnAccent.copy(alpha = 0.78f)
+                        )
+                        if (durationLabel.isNotEmpty()) {
+                            Text(
+                                text = durationLabel,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = JetBrainsMonoFamily
+                                ),
+                                color = InkOnAccent.copy(alpha = 0.75f)
+                            )
+                        }
+                    }
+                }
+            } else {
+                // Bold count numeral (matching Image 4 tabular typography)
                 Text(
-                    text = if (folder.videoCount == 1) "1 VIDEO" else "${folder.videoCount} VIDEOS",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = JetBrainsMonoFamily,
-                        fontWeight = FontWeight.Bold
+                    text = "${folder.videoCount}",
+                    style = MaterialTheme.typography.headlineLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 30.sp
                     ),
-                    color = InkOnAccent.copy(alpha = 0.72f)
+                    color = InkOnAccent
                 )
-                if (folder.totalDurationMs > 0L) {
+
+                Spacer(modifier = Modifier.height(2.dp))
+
+                Text(
+                    text = folder.name,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = InkOnAccent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Text(
-                        text = "· ${formatDurationMs(folder.totalDurationMs)}",
+                        text = if (folder.videoCount == 1) "1 VIDEO" else "${folder.videoCount} VIDEOS",
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFamily
+                            fontFamily = JetBrainsMonoFamily,
+                            fontWeight = FontWeight.Bold
                         ),
-                        color = InkOnAccent.copy(alpha = 0.72f),
-                        maxLines = 1
+                        color = InkOnAccent.copy(alpha = 0.72f)
                     )
+                    if (durationLabel.isNotEmpty()) {
+                        Text(
+                            text = "· $durationLabel",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFamily
+                            ),
+                            color = InkOnAccent.copy(alpha = 0.72f),
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }

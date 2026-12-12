@@ -1,8 +1,10 @@
 package com.example.data.local
 
+import androidx.compose.runtime.Immutable
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
+@Immutable
 @Entity(tableName = "folders")
 data class FolderEntity(
     @PrimaryKey val treeUri: String,
@@ -13,6 +15,7 @@ data class FolderEntity(
     val addedAt: Long = System.currentTimeMillis()
 )
 
+@Immutable
 @Entity(tableName = "videos")
 data class VideoEntity(
     @PrimaryKey val uri: String,
@@ -29,6 +32,7 @@ data class VideoEntity(
     val isFavorite: Boolean = false
 )
 
+@Immutable
 @Entity(tableName = "streams")
 data class StreamEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
@@ -36,4 +40,46 @@ data class StreamEntity(
     val url: String,
     val lastPositionMs: Long = 0L,
     val lastPlayedAt: Long = System.currentTimeMillis()
+)
+
+@Immutable
+@Entity(tableName = "playlists")
+data class PlaylistEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val name: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Immutable
+@Entity(
+    tableName = "playlist_videos",
+    primaryKeys = ["playlistId", "videoUri"]
+)
+data class PlaylistVideoCrossRef(
+    val playlistId: Long,
+    val videoUri: String,
+    val addedAt: Long = System.currentTimeMillis()
+)
+
+@Immutable
+@Entity(tableName = "vault_videos")
+data class VaultVideoEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val originalUri: String,
+    val encryptedFilePath: String,
+    val encryptedThumbPath: String,
+    val durationMs: Long = 0L,
+    val sizeBytes: Long = 0L,
+    val width: Int = 0,
+    val height: Int = 0,
+    val addedAt: Long = System.currentTimeMillis()
+)
+
+@Immutable
+data class PlaylistWithCount(
+    val id: Long,
+    val name: String,
+    val createdAt: Long,
+    val videoCount: Int
 )

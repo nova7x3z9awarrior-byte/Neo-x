@@ -144,21 +144,23 @@ class KinoXMpvView @JvmOverloads constructor(
         }
         clearABRepeat()
 
-        val targetPath = if (uriString.startsWith("content://")) {
-            val pfd = runCatching {
-                context.contentResolver.openFileDescriptor(Uri.parse(uriString), "r")
-            }.getOrNull()
-            if (pfd != null) {
-                activeVideoPfd = pfd
-                "fd://${pfd.fd}"
-            } else {
-                _playbackState.update {
-                    it.copy(isBuffering = false, errorMessage = "Unable to access file URI.")
+        val targetPath = when {
+            uriString.startsWith("content://") -> {
+                val pfd = runCatching {
+                    context.contentResolver.openFileDescriptor(Uri.parse(uriString), "r")
+                }.getOrNull()
+                if (pfd != null) {
+                    activeVideoPfd = pfd
+                    "fd://${pfd.fd}"
+                } else {
+                    _playbackState.update {
+                        it.copy(isBuffering = false, errorMessage = "Unable to access file URI.")
+                    }
+                    return
                 }
-                return
             }
-        } else {
-            uriString
+            uriString.startsWith("file://") -> Uri.parse(uriString).path ?: uriString
+            else -> uriString
         }
 
         playFile(targetPath)

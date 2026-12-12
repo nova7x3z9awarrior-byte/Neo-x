@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,7 +21,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -55,8 +60,12 @@ fun SettingsScreen(
     settings: PlayerSettings,
     accentColor: Color,
     viewModel: KinoXViewModel,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    if (onBack != null) {
+        BackHandler { onBack() }
+    }
     val versions = remember { runCatching { Utils.VERSIONS }.getOrNull() }
 
     // Plain Obsidian background — clean matte rows without nested wrapper cards
@@ -68,16 +77,30 @@ fun SettingsScreen(
         contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp)
     ) {
         item {
-            Text(
-                text = "Player Customization",
-                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                color = InkPrimary
-            )
-            Text(
-                text = "MX-GRADE GESTURES · LIBMPV ENGINE",
-                style = MaterialTheme.typography.labelSmall,
-                color = accentColor
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            tint = InkPrimary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
+                Column {
+                    Text(
+                        text = "Player Customization",
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                        color = InkPrimary
+                    )
+                    Text(
+                        text = "MX-GRADE GESTURES · LIBMPV ENGINE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accentColor
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(20.dp))
         }
 

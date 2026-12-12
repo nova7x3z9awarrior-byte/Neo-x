@@ -22,6 +22,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -64,8 +65,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -81,10 +80,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -169,6 +170,7 @@ fun PlayerScreen(
     var activeSheet by remember { mutableStateOf(ActivePlayerSheet.NONE) }
     var showRemainingTime by remember { mutableStateOf(false) }
     var isLandscapeForced by remember { mutableStateOf(false) }
+    var hasManualOrientationOverride by remember(currentVideo.uri) { mutableStateOf(false) }
 
     // Resume ASK banner
     var showResumePrompt by remember(currentVideo.uri) {
@@ -316,6 +318,27 @@ fun PlayerScreen(
         mpvView.loadMedia(currentVideo.uri, startPositionSec = startAtSec)
         osdVisible = true
         bumpInteraction()
+    }
+
+    // Automatically match screen orientation to the video's natural orientation
+    LaunchedEffect(
+        currentVideo.uri,
+        playbackState.stats.width,
+        playbackState.stats.height,
+        hasManualOrientationOverride
+    ) {
+        if (hasManualOrientationOverride || activity == null) return@LaunchedEffect
+        val w = playbackState.stats.width.takeIf { it > 0 } ?: currentVideo.width
+        val h = playbackState.stats.height.takeIf { it > 0 } ?: currentVideo.height
+        if (w > 0 && h > 0) {
+            val shouldBeLandscape = w > h
+            isLandscapeForced = shouldBeLandscape
+            activity.requestedOrientation = if (shouldBeLandscape) {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            }
+        }
     }
 
     // Periodic progress saver every 2.5 seconds
@@ -674,139 +697,130 @@ fun PlayerScreen(
             }
         }
 
-        // 7. Full MX-Style Top & Bottom OSD Controls (matte solid capsules, zero glassmorphism)
+        // 7. Full MX-Style Top & Bottom OSD Controls (clean edge scrims, ZERO card boxes behind controls)
         AnimatedVisibility(
             visible = osdVisible && !isLocked && !isInPipMode,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.displayCutout)
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            ) {
-                // TOP BAR
-                Row(
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Top Edge Scrim + Cardless Top Controls
+                Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(SurfaceCarbon)
-                        .border(1.dp, SurfaceBorder, RoundedCornerShape(22.dp))
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = { exitSafely() },
-                        modifier = Modifier.testTag("player_back_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = InkPrimary)
-                    }
-
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(
-                            text = currentVideo.title,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = InkPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val resTag = formatResolutionTag(playbackState.stats.width, playbackState.stats.height)
-                        val subInfo = buildString {
-                            if (resTag.isNotBlank()) append("$resTag · ")
-                            if (playbackState.stats.videoCodec != "—") append(playbackState.stats.videoCodec.uppercase())
-                            if (sleepTimerMinutes != null) append(" · ⏱ ${sleepTimerMinutes}m")
-                        }
-                        if (subInfo.isNotBlank()) {
-                            Text(
-                                text = subInfo,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = InkSecondary,
-                                maxLines = 1
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
                             )
-                        }
-                    }
-
-                    // HW / HW+ / SW Pill (taps cycle or long-press / tools opens full sheet)
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(SurfaceElevated)
-                            .border(1.dp, SurfaceBorder, RoundedCornerShape(10.dp))
-                            .clickable {
-                                val next = mpvView.cycleDecoderMode()
-                                hudType = GestureHudType.DECODER
-                                hudTextBadge = "${next.label} DECODER"
-                                hudEventTick = System.currentTimeMillis()
-                                bumpInteraction()
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                            .testTag("decoder_pill_button")
+                        )
+                        .windowInsetsPadding(WindowInsets.displayCutout)
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        IconButton(
+                            onClick = { exitSafely() },
+                            modifier = Modifier.testTag("player_back_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = InkPrimary)
+                        }
+
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = currentVideo.title,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = InkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val resTag = formatResolutionTag(playbackState.stats.width, playbackState.stats.height)
+                            val subInfo = buildString {
+                                if (resTag.isNotBlank()) append("$resTag · ")
+                                if (playbackState.stats.videoCodec != "—") append(playbackState.stats.videoCodec.uppercase())
+                                if (sleepTimerMinutes != null) append(" · ⏱ ${sleepTimerMinutes}m")
+                            }
+                            if (subInfo.isNotBlank()) {
+                                Text(
+                                    text = subInfo,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = InkPrimary.copy(alpha = 0.75f),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        // HW / HW+ / SW label button (no card)
                         Text(
                             text = playbackState.decoderMode.label,
-                            style = MaterialTheme.typography.labelMedium.copy(
+                            style = MaterialTheme.typography.labelLarge.copy(
                                 fontFamily = JetBrainsMonoFamily,
                                 fontWeight = FontWeight.Bold
                             ),
-                            color = accentColor
+                            color = accentColor,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    val next = mpvView.cycleDecoderMode()
+                                    hudType = GestureHudType.DECODER
+                                    hudTextBadge = "${next.label} DECODER"
+                                    hudEventTick = System.currentTimeMillis()
+                                    bumpInteraction()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("decoder_pill_button")
                         )
-                    }
 
-                    Spacer(modifier = Modifier.width(6.dp))
-
-                    // Speed Pill
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (abs(playbackState.speed - 1.0f) > 0.05f) accentColor else SurfaceElevated)
-                            .clickable {
-                                activeSheet = ActivePlayerSheet.SPEED
-                                bumpInteraction()
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                            .testTag("speed_pill_button")
-                    ) {
+                        // Speed label button (no card)
                         Text(
                             text = String.format(Locale.US, "%.2gx", playbackState.speed),
-                            style = MaterialTheme.typography.labelMedium.copy(
+                            style = MaterialTheme.typography.labelLarge.copy(
                                 fontFamily = JetBrainsMonoFamily,
                                 fontWeight = FontWeight.Bold
                             ),
-                            color = if (abs(playbackState.speed - 1.0f) > 0.05f) InkOnAccent else InkPrimary
+                            color = if (abs(playbackState.speed - 1.0f) > 0.05f) accentColor else InkPrimary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    activeSheet = ActivePlayerSheet.SPEED
+                                    bumpInteraction()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("speed_pill_button")
                         )
-                    }
 
-                    IconButton(
-                        onClick = {
-                            activeSheet = ActivePlayerSheet.AUDIO
-                            bumpInteraction()
-                        },
-                        modifier = Modifier.testTag("audio_track_button")
-                    ) {
-                        Icon(Icons.Rounded.GraphicEq, contentDescription = "Audio tracks", tint = InkPrimary)
-                    }
+                        IconButton(
+                            onClick = {
+                                activeSheet = ActivePlayerSheet.AUDIO
+                                bumpInteraction()
+                            },
+                            modifier = Modifier.testTag("audio_track_button")
+                        ) {
+                            Icon(Icons.Rounded.GraphicEq, contentDescription = "Audio tracks", tint = InkPrimary)
+                        }
 
-                    IconButton(
-                        onClick = {
-                            activeSheet = ActivePlayerSheet.SUBTITLES
-                            bumpInteraction()
-                        },
-                        modifier = Modifier.testTag("subtitle_track_button")
-                    ) {
-                        Icon(Icons.Rounded.Subtitles, contentDescription = "Subtitles", tint = InkPrimary)
-                    }
+                        IconButton(
+                            onClick = {
+                                activeSheet = ActivePlayerSheet.SUBTITLES
+                                bumpInteraction()
+                            },
+                            modifier = Modifier.testTag("subtitle_track_button")
+                        ) {
+                            Icon(Icons.Rounded.Subtitles, contentDescription = "Subtitles", tint = InkPrimary)
+                        }
 
-                    IconButton(
-                        onClick = {
-                            activeSheet = ActivePlayerSheet.DECODER_TOOLS
-                            bumpInteraction()
-                        },
-                        modifier = Modifier.testTag("more_tools_button")
-                    ) {
-                        Icon(Icons.Rounded.MoreVert, contentDescription = "More tools", tint = InkPrimary)
+                        IconButton(
+                            onClick = {
+                                activeSheet = ActivePlayerSheet.DECODER_TOOLS
+                                bumpInteraction()
+                            },
+                            modifier = Modifier.testTag("more_tools_button")
+                        ) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "More tools", tint = InkPrimary)
+                        }
                     }
                 }
 
@@ -815,7 +829,8 @@ fun PlayerScreen(
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 68.dp)
+                            .windowInsetsPadding(WindowInsets.displayCutout)
+                            .padding(top = 64.dp, end = 16.dp)
                             .clip(RoundedCornerShape(50))
                             .background(SignalCoral)
                             .clickable {
@@ -838,7 +853,7 @@ fun PlayerScreen(
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = 132.dp)
+                            .padding(bottom = 126.dp)
                             .clip(RoundedCornerShape(50))
                             .background(SurfaceCarbon)
                             .border(1.dp, accentColor, RoundedCornerShape(50))
@@ -876,20 +891,23 @@ fun PlayerScreen(
                     }
                 }
 
-                // BOTTOM CONTROL CAPSULE (Matte Carbon, zero glassmorphism)
+                // Bottom Edge Scrim + Cardless Controls + Circular DOT Seekbar
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(SurfaceCarbon)
-                        .border(1.dp, SurfaceBorder, RoundedCornerShape(24.dp))
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                            )
+                        )
+                        .windowInsetsPadding(WindowInsets.displayCutout)
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
                     val durationSec = playbackState.durationSec.coerceAtLeast(0.0)
                     val shownPosSec = if (isScrubbingBar) scrubBarTargetSec else playbackState.positionSec.coerceIn(0.0, maxOf(durationSec, 0.0))
 
-                    // Seekbar + Timestamps
+                    // Dot Seekbar + Timestamps
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -900,26 +918,23 @@ fun PlayerScreen(
                             color = InkPrimary
                         )
 
-                        Slider(
-                            value = if (durationSec > 0.0) (shownPosSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f,
-                            onValueChange = { fraction ->
+                        KinoXDotSeekBar(
+                            progress = if (durationSec > 0.0) (shownPosSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f,
+                            accentColor = accentColor,
+                            onScrub = { fraction ->
                                 isScrubbingBar = true
                                 scrubBarTargetSec = fraction * durationSec
                                 bumpInteraction()
                             },
-                            onValueChangeFinished = {
-                                mpvView.seekTo(scrubBarTargetSec)
+                            onScrubFinished = { fraction ->
+                                val target = fraction * durationSec
+                                mpvView.seekTo(target)
                                 isScrubbingBar = false
                                 bumpInteraction()
                             },
-                            colors = SliderDefaults.colors(
-                                thumbColor = accentColor,
-                                activeTrackColor = accentColor,
-                                inactiveTrackColor = SurfaceElevated
-                            ),
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(horizontal = 10.dp)
+                                .padding(horizontal = 12.dp)
                                 .testTag("player_seek_bar")
                         )
 
@@ -930,13 +945,15 @@ fun PlayerScreen(
                                 formatDurationSeconds(durationSec)
                             },
                             style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
-                            color = InkSecondary,
+                            color = InkPrimary.copy(alpha = 0.8f),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .clickable { showRemainingTime = !showRemainingTime }
                                 .padding(horizontal = 4.dp, vertical = 2.dp)
                         )
                     }
+
+                    Spacer(modifier = Modifier.height(6.dp))
 
                     // Bottom Transport & MX Actions Row
                     Row(
@@ -1046,11 +1063,12 @@ fun PlayerScreen(
                             }
                             IconButton(
                                 onClick = {
+                                    hasManualOrientationOverride = true
                                     isLandscapeForced = !isLandscapeForced
                                     activity?.requestedOrientation = if (isLandscapeForced) {
                                         ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                                     } else {
-                                        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                                     }
                                     bumpInteraction()
                                 },
@@ -1248,3 +1266,91 @@ private fun CenterGestureHud(
         }
     }
 }
+
+/**
+ * Custom MX-style circular dot progress seekbar (replaces M3's tall vertical handle thumb).
+ */
+@Composable
+private fun KinoXDotSeekBar(
+    progress: Float,
+    accentColor: Color,
+    onScrub: (Float) -> Unit,
+    onScrubFinished: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var widthPx by remember { mutableIntStateOf(1) }
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFraction by remember { mutableFloatStateOf(progress) }
+
+    val displayedProgress = if (isDragging) dragFraction else progress.coerceIn(0f, 1f)
+
+    Box(
+        modifier = modifier
+            .height(34.dp)
+            .onSizeChanged { widthPx = it.width.coerceAtLeast(1) }
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val frac = (offset.x / widthPx.toFloat()).coerceIn(0f, 1f)
+                    onScrub(frac)
+                    onScrubFinished(frac)
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        isDragging = true
+                        dragFraction = (offset.x / widthPx.toFloat()).coerceIn(0f, 1f)
+                        onScrub(dragFraction)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        dragFraction = (change.position.x / widthPx.toFloat()).coerceIn(0f, 1f)
+                        onScrub(dragFraction)
+                    },
+                    onDragEnd = {
+                        isDragging = false
+                        onScrubFinished(dragFraction)
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                        onScrubFinished(dragFraction)
+                    }
+                )
+            },
+        contentAlignment = Alignment.CenterStart
+    ) {
+        // Track background
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.5.dp)
+                .clip(RoundedCornerShape(50))
+                .background(Color.White.copy(alpha = 0.28f))
+        )
+        // Active progress fill
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(displayedProgress)
+                .height(3.5.dp)
+                .clip(RoundedCornerShape(50))
+                .background(accentColor)
+        )
+        // Circular DOT thumb
+        val dotSize = if (isDragging) 18.dp else 13.dp
+        androidx.compose.foundation.Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(dotSize)
+        ) {
+            val radius = (dotSize.toPx() / 2f)
+            val usableWidth = (size.width - radius * 2f).coerceAtLeast(0f)
+            val cx = radius + usableWidth * displayedProgress
+            drawCircle(
+                color = accentColor,
+                radius = radius,
+                center = Offset(cx, size.height / 2f)
+            )
+        }
+    }
+}
+

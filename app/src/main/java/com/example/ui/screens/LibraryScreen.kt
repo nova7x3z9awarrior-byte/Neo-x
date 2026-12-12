@@ -2,6 +2,11 @@ package com.example.ui.screens
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -28,18 +34,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Sort
-import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NewReleases
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlayCircleOutline
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -47,39 +61,45 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.ImageLoader
 import coil.compose.AsyncImage
-import coil.decode.VideoFrameDecoder
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
 import com.example.data.local.FolderEntity
-import com.example.data.local.StreamEntity
+import com.example.data.local.PlaylistWithCount
 import com.example.data.local.VideoEntity
 import com.example.data.preferences.PlayerSettings
+import com.example.player.FolderViewSize
+import com.example.player.HomeQuickFilter
 import com.example.player.SortOrder
-import com.example.ui.LibraryTab
 import com.example.ui.components.FolderFlatRow
 import com.example.ui.components.FolderTabTile
-import com.example.ui.components.KinoXBrandMark
 import com.example.ui.components.ResumeCapsulePill
-import com.example.ui.components.SegmentedPillBar
 import com.example.ui.theme.InkMuted
 import com.example.ui.theme.InkOnAccent
 import com.example.ui.theme.InkPrimary
@@ -97,43 +117,69 @@ import com.example.utils.formatResolutionTag
 
 @Composable
 fun LibraryScreen(
-    selectedTab: LibraryTab,
     selectedFolder: FolderEntity?,
+    selectedPlaylist: PlaylistWithCount?,
+    activeQuickFilter: HomeQuickFilter?,
     folders: List<FolderEntity>,
     allVideos: List<VideoEntity>,
     folderVideos: List<VideoEntity>,
+    recentlyPlayedVideos: List<VideoEntity>,
+    recentlyAddedVideos: List<VideoEntity>,
+    favoriteVideos: List<VideoEntity>,
+    unplayedVideos: List<VideoEntity>,
+    playlists: List<PlaylistWithCount>,
+    selectedPlaylistVideos: List<VideoEntity>,
     lastPlayedVideo: VideoEntity?,
-    streams: List<StreamEntity>,
     searchQuery: String,
     isScanning: Boolean,
+    hasMediaPermission: Boolean,
     settings: PlayerSettings,
     accentColor: Color,
-    onSelectTab: (LibraryTab) -> Unit,
+    videoImageLoader: ImageLoader,
     onOpenFolder: (FolderEntity?) -> Unit,
+    onSelectQuickFilter: (HomeQuickFilter?) -> Unit,
+    onOpenPlaylist: (PlaylistWithCount?) -> Unit,
+    onCreatePlaylist: (String, String?) -> Unit,
+    onDeletePlaylist: (PlaylistWithCount) -> Unit,
+    onAddVideoToPlaylist: (Long, String) -> Unit,
+    onRemoveVideoFromPlaylist: (Long, String) -> Unit,
+    onOpenVault: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
-    onAddFolderClick: () -> Unit,
-    onPickVideosClick: () -> Unit,
-    onOpenFileClick: () -> Unit,
+    onRequestPermission: () -> Unit,
+    onRescanAll: () -> Unit,
     onRescanFolder: (FolderEntity) -> Unit,
     onRemoveFolder: (FolderEntity) -> Unit,
     onPlayVideo: (VideoEntity, List<VideoEntity>) -> Unit,
     onPlayFromStart: (VideoEntity, List<VideoEntity>) -> Unit,
+    onToggleFavorite: (VideoEntity) -> Unit,
+    onMoveToVault: (VideoEntity) -> Unit,
     onRemoveVideo: (VideoEntity) -> Unit,
-    onPlayStream: (String, String) -> Unit,
-    onDeleteStream: (StreamEntity) -> Unit,
-    onToggleFoldersView: () -> Unit,
+    onCycleFolderViewSize: () -> Unit,
+    onSelectFolderViewSize: (FolderViewSize) -> Unit,
     onChangeSortOrder: (SortOrder) -> Unit,
+    onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (selectedFolder != null) {
-        BackHandler { onOpenFolder(null) }
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
+    var topMenuExpanded by remember { mutableStateOf(false) }
+    var playlistPickerVideo by remember { mutableStateOf<VideoEntity?>(null) }
+    var showNewPlaylistDialog by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
+
+    when {
+        searchExpanded -> BackHandler {
+            searchExpanded = false
+            onSearchQueryChange("")
+        }
+        selectedPlaylist != null -> BackHandler { onOpenPlaylist(null) }
+        selectedFolder != null -> BackHandler { onOpenFolder(null) }
+        activeQuickFilter != null -> BackHandler { onSelectQuickFilter(null) }
     }
 
-    val context = LocalContext.current
-    val videoImageLoader = remember(context) {
-        ImageLoader.Builder(context)
-            .components { add(VideoFrameDecoder.Factory()) }
-            .build()
+    LaunchedEffect(searchExpanded) {
+        if (searchExpanded) {
+            runCatching { searchFocusRequester.requestFocus() }
+        }
     }
 
     // Plain Obsidian background — ZERO cards behind folders or lists
@@ -145,125 +191,247 @@ fun LibraryScreen(
     ) {
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Top Brand Header
-        if (selectedFolder == null) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                KinoXBrandMark(accentColor = accentColor, size = 34.dp)
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "KinoX",
-                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                        color = InkPrimary
-                    )
-                    Text(
-                        text = "MPV ENGINE · PRO PLAYER",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = InkSecondary
-                    )
-                }
-
-                if (isScanning) {
-                    CircularProgressIndicator(
-                        color = accentColor,
-                        strokeWidth = 2.5.dp,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                }
-
-                if (selectedTab == LibraryTab.FOLDERS) {
+        // Clean Header: "All Folders" (no logo), Folder Size Toggle + Search + Three-Dots
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            when {
+                selectedFolder != null -> {
                     IconButton(
-                        onClick = onToggleFoldersView,
-                        modifier = Modifier.testTag("toggle_folder_view_button")
+                        onClick = { onOpenFolder(null) },
+                        modifier = Modifier.testTag("folder_back_button")
                     ) {
                         Icon(
-                            imageVector = if (settings.foldersGridView) Icons.Filled.ViewAgenda else Icons.Filled.GridView,
-                            contentDescription = "Toggle grid or list",
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back to folders",
                             tint = InkPrimary
                         )
                     }
-                } else if (selectedTab == LibraryTab.VIDEOS) {
-                    SortMenuButton(
-                        currentSort = settings.sortOrder,
-                        accentColor = accentColor,
-                        onSelectSort = onChangeSortOrder
-                    )
-                }
-
-                // Quick Pick Video button
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(accentColor)
-                        .clickable(onClick = onPickVideosClick)
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                        .testTag("header_pick_video_button")
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, tint = InkOnAccent, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Pick", style = MaterialTheme.typography.labelLarge, color = InkOnAccent)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = selectedFolder.name,
+                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                            color = InkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${folderVideos.size} VIDEOS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accentColor
+                        )
                     }
                 }
-            }
-        } else {
-            // Opened Folder Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = { onOpenFolder(null) },
-                    modifier = Modifier.testTag("folder_back_button")
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to folders", tint = InkPrimary)
+                selectedPlaylist != null -> {
+                    IconButton(
+                        onClick = { onOpenPlaylist(null) },
+                        modifier = Modifier.testTag("playlist_back_button")
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back to playlists",
+                            tint = InkPrimary
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = selectedPlaylist.name,
+                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                            color = InkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${selectedPlaylistVideos.size} VIDEOS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accentColor
+                        )
+                    }
                 }
-                Column(modifier = Modifier.weight(1f)) {
+                else -> {
                     Text(
-                        text = selectedFolder.name,
+                        text = "All Folders",
                         style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                         color = InkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${folderVideos.size} VIDEOS",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = accentColor
+                        modifier = Modifier.weight(1f)
                     )
                 }
-                SortMenuButton(
-                    currentSort = settings.sortOrder,
+            }
+
+            if (isScanning) {
+                CircularProgressIndicator(
+                    color = accentColor,
+                    strokeWidth = 2.5.dp,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+            }
+
+            // Folder Size Toggle (Compact 2-col -> Large 1-col -> List)
+            if (selectedFolder == null && selectedPlaylist == null && activeQuickFilter == null) {
+                val toggleIcon = when (settings.folderViewSize) {
+                    FolderViewSize.COMPACT -> Icons.Rounded.OpenInFull
+                    FolderViewSize.LARGE -> Icons.AutoMirrored.Rounded.ViewList
+                    FolderViewSize.LIST -> Icons.Rounded.GridView
+                }
+                IconButton(
+                    onClick = onCycleFolderViewSize,
+                    modifier = Modifier.testTag("toggle_folder_view_button")
+                ) {
+                    Icon(
+                        imageVector = toggleIcon,
+                        contentDescription = "Change folder size (${settings.folderViewSize.label})",
+                        tint = InkPrimary
+                    )
+                }
+            }
+
+            // Search Icon Button
+            IconButton(
+                onClick = {
+                    if (searchExpanded) {
+                        searchExpanded = false
+                        onSearchQueryChange("")
+                    } else {
+                        searchExpanded = true
+                    }
+                },
+                modifier = Modifier.testTag("header_search_button")
+            ) {
+                Icon(
+                    imageVector = if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
+                    contentDescription = "Search",
+                    tint = if (searchExpanded) accentColor else InkPrimary
+                )
+            }
+
+            // Three-Dots Menu Button
+            Box {
+                IconButton(
+                    onClick = { topMenuExpanded = true },
+                    modifier = Modifier.testTag("header_more_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = "Menu",
+                        tint = InkPrimary
+                    )
+                }
+                DropdownMenu(
+                    expanded = topMenuExpanded,
+                    onDismissRequest = { topMenuExpanded = false },
+                    containerColor = SurfaceElevated
+                ) {
+                    if (!hasMediaPermission) {
+                        DropdownMenuItem(
+                            text = { Text("Allow Device Video Access", color = accentColor, fontWeight = FontWeight.SemiBold) },
+                            onClick = {
+                                topMenuExpanded = false
+                                onRequestPermission()
+                            }
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Refresh & Scan Folders", color = InkPrimary) },
+                        onClick = {
+                            topMenuExpanded = false
+                            onRescanAll()
+                        }
+                    )
+                    if (selectedFolder == null && selectedPlaylist == null && activeQuickFilter == null) {
+                        FolderViewSize.entries.forEach { size ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Folder Size: ${size.label}",
+                                        color = if (settings.folderViewSize == size) accentColor else InkPrimary,
+                                        fontWeight = if (settings.folderViewSize == size) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    topMenuExpanded = false
+                                    onSelectFolderViewSize(size)
+                                }
+                            )
+                        }
+                    } else if (selectedFolder != null) {
+                        SortOrder.entries.forEach { order ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Sort: ${order.label}",
+                                        color = if (order == settings.sortOrder) accentColor else InkPrimary,
+                                        fontWeight = if (order == settings.sortOrder) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    topMenuExpanded = false
+                                    onChangeSortOrder(order)
+                                }
+                            )
+                        }
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Player Settings", color = InkPrimary) },
+                        onClick = {
+                            topMenuExpanded = false
+                            onOpenSettings()
+                        }
+                    )
+                }
+            }
+        }
+
+        // Expandable Search Bar — only visible when Search icon is clicked
+        AnimatedVisibility(
+            visible = searchExpanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column {
+                Spacer(modifier = Modifier.height(10.dp))
+                SearchPillBar(
+                    query = searchQuery,
+                    onQueryChange = onSearchQueryChange,
                     accentColor = accentColor,
-                    onSelectSort = onChangeSortOrder
+                    focusRequester = searchFocusRequester,
+                    onClose = {
+                        searchExpanded = false
+                        onSearchQueryChange("")
+                    }
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Search Pill (matching Image 4 dark search pill)
-        if (selectedTab != LibraryTab.STREAMS) {
-            SearchPillBar(
-                query = searchQuery,
-                onQueryChange = onSearchQueryChange,
-                accentColor = accentColor
+        // Architectural KinoX Quick-Access Strip below Header (NOT oval screenshot pills)
+        if (selectedFolder == null && selectedPlaylist == null) {
+            Spacer(modifier = Modifier.height(10.dp))
+            QuickFilterStrip(
+                activeFilter = activeQuickFilter,
+                accentColor = accentColor,
+                onSelect = { filter ->
+                    if (filter == HomeQuickFilter.PRIVATE_VAULT) {
+                        onOpenVault()
+                    } else {
+                        onSelectQuickFilter(filter)
+                    }
+                }
             )
-            Spacer(modifier = Modifier.height(12.dp))
         }
 
-        // Dynamic Island Resume Capsule if recent video exists
-        if (selectedFolder == null && selectedTab != LibraryTab.STREAMS && lastPlayedVideo != null) {
-            val frac = if (lastPlayedVideo.durationMs > 0L) {
-                (lastPlayedVideo.lastPositionMs.toFloat() / lastPlayedVideo.durationMs.toFloat()).coerceIn(0.05f, 1f)
-            } else 0.1f
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Continue Watching Pill (only on main All Folders view)
+        if (selectedFolder == null && selectedPlaylist == null && activeQuickFilter == null && lastPlayedVideo != null) {
+            val frac = remember(lastPlayedVideo.lastPositionMs, lastPlayedVideo.durationMs) {
+                if (lastPlayedVideo.durationMs > 0L) {
+                    (lastPlayedVideo.lastPositionMs.toFloat() / lastPlayedVideo.durationMs.toFloat()).coerceIn(0.05f, 1f)
+                } else 0.1f
+            }
             ResumeCapsulePill(
                 title = lastPlayedVideo.title,
-                progressText = formatDurationMs(lastPlayedVideo.lastPositionMs),
+                progressText = remember(lastPlayedVideo.lastPositionMs) { formatDurationMs(lastPlayedVideo.lastPositionMs) },
                 progressFraction = frac,
                 accentColor = accentColor,
                 onClick = {
@@ -275,73 +443,450 @@ fun LibraryScreen(
             Spacer(modifier = Modifier.height(14.dp))
         }
 
-        // Segmented Pill Switcher (Folders | Videos | Streams) when at root
-        if (selectedFolder == null) {
-            SegmentedPillBar(
-                items = LibraryTab.entries,
-                selected = selectedTab,
-                labelProvider = { it.label },
-                onSelect = onSelectTab,
-                accentColor = accentColor
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-
-        // Content Area — directly on plain Obsidian background!
+        // Main Content directly on plain Obsidian background
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (selectedFolder != null) {
-                VideoFlatList(
-                    videos = folderVideos,
-                    imageLoader = videoImageLoader,
-                    accentColor = accentColor,
-                    emptyTitle = "Folder Has No Videos",
-                    emptySubtitle = "Add videos to this folder or rescan it.",
-                    onAddFolderClick = { onRescanFolder(selectedFolder) },
-                    onPickVideosClick = onPickVideosClick,
-                    primaryActionLabel = "Rescan Folder",
-                    onPlayVideo = { vid -> onPlayVideo(vid, folderVideos) },
-                    onPlayFromStart = { vid -> onPlayFromStart(vid, folderVideos) },
-                    onRemoveVideo = onRemoveVideo
-                )
-            } else {
-                when (selectedTab) {
-                    LibraryTab.FOLDERS -> {
-                        FoldersContent(
-                            folders = folders,
-                            gridView = settings.foldersGridView,
-                            accentColor = accentColor,
-                            onOpenFolder = { onOpenFolder(it) },
-                            onAddFolderClick = onAddFolderClick,
-                            onPickVideosClick = onPickVideosClick,
-                            onOpenFileClick = onOpenFileClick,
-                            onRescanFolder = onRescanFolder,
-                            onRemoveFolder = onRemoveFolder
-                        )
-                    }
-                    LibraryTab.VIDEOS -> {
+            when {
+                selectedFolder != null -> {
+                    VideoFlatList(
+                        videos = folderVideos,
+                        imageLoader = videoImageLoader,
+                        accentColor = accentColor,
+                        emptyTitle = "Folder Is Empty",
+                        emptySubtitle = "No matching videos found in this folder.",
+                        emptyActionLabel = "Rescan",
+                        onEmptyAction = { onRescanFolder(selectedFolder) },
+                        onPlayVideo = { vid -> onPlayVideo(vid, folderVideos) },
+                        onPlayFromStart = { vid -> onPlayFromStart(vid, folderVideos) },
+                        onToggleFavorite = onToggleFavorite,
+                        onAddToPlaylist = { vid -> playlistPickerVideo = vid },
+                        onMoveToVault = onMoveToVault,
+                        onRemoveVideo = onRemoveVideo
+                    )
+                }
+                selectedPlaylist != null -> {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        if (selectedPlaylistVideos.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(accentColor)
+                                    .clickable { onPlayVideo(selectedPlaylistVideos.first(), selectedPlaylistVideos) }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = InkOnAccent, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Play All (${selectedPlaylistVideos.size})", style = MaterialTheme.typography.labelLarge, color = InkOnAccent)
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                        }
                         VideoFlatList(
-                            videos = allVideos,
+                            videos = selectedPlaylistVideos,
                             imageLoader = videoImageLoader,
                             accentColor = accentColor,
-                            emptyTitle = "No Videos Yet",
-                            emptySubtitle = "Pick videos from your device or link a folder without broad storage permissions.",
-                            onAddFolderClick = onAddFolderClick,
-                            onPickVideosClick = onPickVideosClick,
-                            primaryActionLabel = "Add Folder",
-                            onPlayVideo = { vid -> onPlayVideo(vid, allVideos) },
-                            onPlayFromStart = { vid -> onPlayFromStart(vid, allVideos) },
-                            onRemoveVideo = onRemoveVideo
-                        )
-                    }
-                    LibraryTab.STREAMS -> {
-                        StreamsContent(
-                            streams = streams,
-                            accentColor = accentColor,
-                            onPlayStream = onPlayStream,
-                            onDeleteStream = onDeleteStream
+                            emptyTitle = "Playlist Is Empty",
+                            emptySubtitle = "Open any video's menu and choose Add to Playlist.",
+                            emptyActionLabel = "Browse Folders",
+                            onEmptyAction = {
+                                onOpenPlaylist(null)
+                                onSelectQuickFilter(null)
+                            },
+                            onPlayVideo = { vid -> onPlayVideo(vid, selectedPlaylistVideos) },
+                            onPlayFromStart = { vid -> onPlayFromStart(vid, selectedPlaylistVideos) },
+                            onToggleFavorite = onToggleFavorite,
+                            onAddToPlaylist = { vid -> playlistPickerVideo = vid },
+                            onMoveToVault = onMoveToVault,
+                            onRemoveVideo = { vid -> onRemoveVideoFromPlaylist(selectedPlaylist.id, vid.uri) }
                         )
                     }
                 }
+                activeQuickFilter == HomeQuickFilter.RECENTLY_PLAYED -> {
+                    VideoFlatList(
+                        videos = recentlyPlayedVideos,
+                        imageLoader = videoImageLoader,
+                        accentColor = accentColor,
+                        emptyTitle = "No Recently Played Videos",
+                        emptySubtitle = "Play any video from All Folders and it will appear here.",
+                        emptyActionLabel = "View All Folders",
+                        onEmptyAction = { onSelectQuickFilter(null) },
+                        onPlayVideo = { vid -> onPlayVideo(vid, recentlyPlayedVideos) },
+                        onPlayFromStart = { vid -> onPlayFromStart(vid, recentlyPlayedVideos) },
+                        onToggleFavorite = onToggleFavorite,
+                        onAddToPlaylist = { vid -> playlistPickerVideo = vid },
+                        onMoveToVault = onMoveToVault,
+                        onRemoveVideo = onRemoveVideo
+                    )
+                }
+                activeQuickFilter == HomeQuickFilter.RECENTLY_ADDED -> {
+                    VideoFlatList(
+                        videos = recentlyAddedVideos,
+                        imageLoader = videoImageLoader,
+                        accentColor = accentColor,
+                        emptyTitle = "No Videos Found",
+                        emptySubtitle = "Rescan device folders to load videos.",
+                        emptyActionLabel = "Rescan Folders",
+                        onEmptyAction = onRescanAll,
+                        onPlayVideo = { vid -> onPlayVideo(vid, recentlyAddedVideos) },
+                        onPlayFromStart = { vid -> onPlayFromStart(vid, recentlyAddedVideos) },
+                        onToggleFavorite = onToggleFavorite,
+                        onAddToPlaylist = { vid -> playlistPickerVideo = vid },
+                        onMoveToVault = onMoveToVault,
+                        onRemoveVideo = onRemoveVideo
+                    )
+                }
+                activeQuickFilter == HomeQuickFilter.FAVORITES -> {
+                    VideoFlatList(
+                        videos = favoriteVideos,
+                        imageLoader = videoImageLoader,
+                        accentColor = accentColor,
+                        emptyTitle = "No Favorites Yet",
+                        emptySubtitle = "Tap the heart icon on any video to mark it as a favorite.",
+                        emptyActionLabel = "Browse Folders",
+                        onEmptyAction = { onSelectQuickFilter(null) },
+                        onPlayVideo = { vid -> onPlayVideo(vid, favoriteVideos) },
+                        onPlayFromStart = { vid -> onPlayFromStart(vid, favoriteVideos) },
+                        onToggleFavorite = onToggleFavorite,
+                        onAddToPlaylist = { vid -> playlistPickerVideo = vid },
+                        onMoveToVault = onMoveToVault,
+                        onRemoveVideo = onRemoveVideo
+                    )
+                }
+                activeQuickFilter == HomeQuickFilter.UNPLAYED -> {
+                    VideoFlatList(
+                        videos = unplayedVideos,
+                        imageLoader = videoImageLoader,
+                        accentColor = accentColor,
+                        emptyTitle = "All Videos Played",
+                        emptySubtitle = "Every video in your library has been started.",
+                        emptyActionLabel = "View All Folders",
+                        onEmptyAction = { onSelectQuickFilter(null) },
+                        onPlayVideo = { vid -> onPlayVideo(vid, unplayedVideos) },
+                        onPlayFromStart = { vid -> onPlayFromStart(vid, unplayedVideos) },
+                        onToggleFavorite = onToggleFavorite,
+                        onAddToPlaylist = { vid -> playlistPickerVideo = vid },
+                        onMoveToVault = onMoveToVault,
+                        onRemoveVideo = onRemoveVideo
+                    )
+                }
+                activeQuickFilter == HomeQuickFilter.PLAYLISTS -> {
+                    PlaylistsContent(
+                        playlists = playlists,
+                        accentColor = accentColor,
+                        onCreateNewClick = { showNewPlaylistDialog = true },
+                        onOpenPlaylist = onOpenPlaylist,
+                        onDeletePlaylist = onDeletePlaylist
+                    )
+                }
+                else -> {
+                    FoldersContent(
+                        folders = folders,
+                        viewSize = settings.folderViewSize,
+                        hasMediaPermission = hasMediaPermission,
+                        isScanning = isScanning,
+                        accentColor = accentColor,
+                        onOpenFolder = { onOpenFolder(it) },
+                        onRequestPermission = onRequestPermission,
+                        onRescanAll = onRescanAll,
+                        onRescanFolder = onRescanFolder,
+                        onRemoveFolder = onRemoveFolder
+                    )
+                }
+            }
+        }
+    }
+
+    // Add to Playlist Picker Dialog
+    playlistPickerVideo?.let { targetVideo ->
+        var newListName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { playlistPickerVideo = null },
+            containerColor = SurfaceElevated,
+            title = { Text("Add to Playlist", color = InkPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (playlists.isNotEmpty()) {
+                        playlists.forEach { pl ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(SurfaceCarbon)
+                                    .clickable {
+                                        onAddVideoToPlaylist(pl.id, targetVideo.uri)
+                                        playlistPickerVideo = null
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(pl.name, style = MaterialTheme.typography.titleMedium, color = InkPrimary)
+                                Text("${pl.videoCount}", style = MaterialTheme.typography.labelMedium, color = accentColor)
+                            }
+                        }
+                        HorizontalDivider(color = SurfaceBorder, thickness = 0.7.dp)
+                    }
+                    OutlinedTextField(
+                        value = newListName,
+                        onValueChange = { newListName = it },
+                        label = { Text("Create new playlist") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (newListName.isNotBlank()) {
+                            onCreatePlaylist(newListName, targetVideo.uri)
+                            playlistPickerVideo = null
+                        }
+                    }
+                ) {
+                    Text("Create & Add", color = accentColor)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { playlistPickerVideo = null }) {
+                    Text("Close", color = InkSecondary)
+                }
+            }
+        )
+    }
+
+    if (showNewPlaylistDialog) {
+        var nameInput by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showNewPlaylistDialog = false },
+            containerColor = SurfaceElevated,
+            title = { Text("New Playlist", color = InkPrimary) },
+            text = {
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { nameInput = it },
+                    label = { Text("Playlist name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (nameInput.isNotBlank()) {
+                            onCreatePlaylist(nameInput, null)
+                            showNewPlaylistDialog = false
+                        }
+                    }
+                ) {
+                    Text("Create", color = accentColor)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewPlaylistDialog = false }) {
+                    Text("Cancel", color = InkSecondary)
+                }
+            }
+        )
+    }
+}
+
+/**
+ * KinoX architectural quick-access strip directly below the header:
+ * Matte rectangular tiles (10.dp corners) with hairline borders and bottom accent bar —
+ * purposefully distinct from the oval pill style in the screenshot.
+ */
+@Composable
+private fun QuickFilterStrip(
+    activeFilter: HomeQuickFilter?,
+    accentColor: Color,
+    onSelect: (HomeQuickFilter) -> Unit
+) {
+    val items = remember {
+        listOf(
+            HomeQuickFilter.RECENTLY_PLAYED to Icons.Rounded.History,
+            HomeQuickFilter.PRIVATE_VAULT to Icons.Rounded.Lock,
+            HomeQuickFilter.RECENTLY_ADDED to Icons.Rounded.NewReleases,
+            HomeQuickFilter.FAVORITES to Icons.Rounded.Favorite,
+            HomeQuickFilter.PLAYLISTS to Icons.AutoMirrored.Rounded.PlaylistPlay,
+            HomeQuickFilter.UNPLAYED to Icons.Rounded.PlayCircleOutline
+        )
+    }
+
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("quick_filter_strip")
+    ) {
+        items(items, key = { it.first.name }) { (filter, icon) ->
+            QuickFilterTile(
+                label = filter.label,
+                icon = icon,
+                selected = activeFilter == filter,
+                accentColor = accentColor,
+                onClick = { onSelect(filter) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickFilterTile(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit
+) {
+    val shape = remember { RoundedCornerShape(10.dp) }
+    Column(
+        modifier = Modifier
+            .clip(shape)
+            .background(if (selected) accentColor.copy(alpha = 0.14f) else SurfaceCarbon)
+            .border(
+                width = if (selected) 1.2.dp else 1.dp,
+                color = if (selected) accentColor else SurfaceBorder,
+                shape = shape
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .testTag("quick_filter_${label.lowercase().replace(' ', '_')}"),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) accentColor else InkSecondary,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = if (selected) InkPrimary else InkSecondary,
+                maxLines = 1
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Box(
+            modifier = Modifier
+                .width(if (selected) 26.dp else 0.dp)
+                .height(2.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(if (selected) accentColor else Color.Transparent)
+        )
+    }
+}
+
+@Composable
+private fun PlaylistsContent(
+    playlists: List<PlaylistWithCount>,
+    accentColor: Color,
+    onCreateNewClick: () -> Unit,
+    onOpenPlaylist: (PlaylistWithCount) -> Unit,
+    onDeletePlaylist: (PlaylistWithCount) -> Unit
+) {
+    LazyColumn(
+        contentPadding = PaddingValues(bottom = 24.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        item(key = "new_playlist_action", contentType = "action") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(SurfaceCarbon)
+                    .border(1.dp, SurfaceBorder, RoundedCornerShape(12.dp))
+                    .clickable(onClick = onCreateNewClick)
+                    .padding(horizontal = 14.dp, vertical = 14.dp)
+                    .testTag("create_playlist_button"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(accentColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, tint = InkOnAccent, modifier = Modifier.size(20.dp))
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = "Create New Playlist",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = InkPrimary
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+
+        if (playlists.isEmpty()) {
+            item(key = "empty_playlists", contentType = "empty") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 48.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No playlists yet. Create one above or add any video via its options menu.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = InkSecondary,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        } else {
+            items(playlists, key = { it.id }, contentType = { "playlist_row" }) { pl ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenPlaylist(pl) }
+                        .padding(vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SurfaceCarbon),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                            contentDescription = pl.name,
+                            tint = accentColor,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = pl.name,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = InkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${pl.videoCount} videos",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = InkSecondary
+                        )
+                    }
+                    IconButton(onClick = { onDeletePlaylist(pl) }) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete playlist", tint = SignalCoral)
+                    }
+                }
+                HorizontalDivider(color = SurfaceBorder.copy(alpha = 0.4f), thickness = 0.6.dp)
             }
         }
     }
@@ -350,55 +895,59 @@ fun LibraryScreen(
 @Composable
 private fun FoldersContent(
     folders: List<FolderEntity>,
-    gridView: Boolean,
+    viewSize: FolderViewSize,
+    hasMediaPermission: Boolean,
+    isScanning: Boolean,
     accentColor: Color,
     onOpenFolder: (FolderEntity) -> Unit,
-    onAddFolderClick: () -> Unit,
-    onPickVideosClick: () -> Unit,
-    onOpenFileClick: () -> Unit,
+    onRequestPermission: () -> Unit,
+    onRescanAll: () -> Unit,
     onRescanFolder: (FolderEntity) -> Unit,
     onRemoveFolder: (FolderEntity) -> Unit
 ) {
-    if (folders.isEmpty()) {
-        EmptyLibraryActionView(
-            title = "Link a Video Folder",
-            subtitle = "Browse device folders in crisp Folder-Tab tiles or pick videos directly — zero storage permissions required.",
-            primaryLabel = "Add Folder",
-            secondaryLabel = "Pick Videos",
-            tertiaryLabel = "Browse File",
+    if (!hasMediaPermission && folders.isEmpty()) {
+        PlainEmptyPrompt(
+            title = "Allow Video Access",
+            subtitle = "Grant media access so KinoX can scan your device folders and list all your videos automatically.",
+            buttonLabel = "Grant Access",
             accentColor = accentColor,
-            onPrimaryClick = onAddFolderClick,
-            onSecondaryClick = onPickVideosClick,
-            onTertiaryClick = onOpenFileClick
+            onActionClick = onRequestPermission
         )
         return
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Quick Action Strip directly on plain background
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            QuickFlatPill(
-                icon = Icons.Rounded.CreateNewFolder,
-                label = "Add Folder",
+    if (folders.isEmpty()) {
+        if (isScanning) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator(color = accentColor, strokeWidth = 3.dp)
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text("Scanning video folders...", style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
+                }
+            }
+        } else {
+            PlainEmptyPrompt(
+                title = "No Video Folders Found",
+                subtitle = "No videos were detected on your device storage yet. Tap below to rescan folders.",
+                buttonLabel = "Rescan Folders",
                 accentColor = accentColor,
-                onClick = onAddFolderClick,
-                modifier = Modifier.weight(1f).testTag("add_folder_button")
-            )
-            QuickFlatPill(
-                icon = Icons.Rounded.VideoLibrary,
-                label = "Open File",
-                accentColor = InkPrimary,
-                onClick = onOpenFileClick,
-                modifier = Modifier.weight(1f).testTag("open_file_button")
+                onActionClick = onRescanAll
             )
         }
+        return
+    }
 
-        BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            val columns = if (maxWidth >= 600.dp) 3 else 2
-            if (gridView) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWide = maxWidth >= 600.dp
+        when (viewSize) {
+            FolderViewSize.COMPACT, FolderViewSize.LARGE -> {
+                val isLarge = viewSize == FolderViewSize.LARGE
+                val columns = when {
+                    isLarge && isWide -> 2
+                    isLarge -> 1
+                    isWide -> 3
+                    else -> 2
+                }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -406,22 +955,24 @@ private fun FoldersContent(
                     contentPadding = PaddingValues(bottom = 24.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(folders, key = { it.treeUri }) { folder ->
+                    items(folders, key = { it.treeUri }, contentType = { if (isLarge) "folder_large" else "folder_compact" }) { folder ->
                         FolderTabTile(
                             folder = folder,
+                            isLarge = isLarge,
                             onClick = { onOpenFolder(folder) },
                             onRescan = { onRescanFolder(folder) },
                             onRemove = { onRemoveFolder(folder) }
                         )
                     }
                 }
-            } else {
+            }
+            FolderViewSize.LIST -> {
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     contentPadding = PaddingValues(bottom = 24.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(folders, key = { it.treeUri }) { folder ->
+                    items(folders, key = { it.treeUri }, contentType = { "folder_list" }) { folder ->
                         FolderFlatRow(
                             folder = folder,
                             onClick = { onOpenFolder(folder) },
@@ -442,40 +993,40 @@ private fun VideoFlatList(
     accentColor: Color,
     emptyTitle: String,
     emptySubtitle: String,
-    primaryActionLabel: String,
-    onAddFolderClick: () -> Unit,
-    onPickVideosClick: () -> Unit,
+    emptyActionLabel: String,
+    onEmptyAction: () -> Unit,
     onPlayVideo: (VideoEntity) -> Unit,
     onPlayFromStart: (VideoEntity) -> Unit,
+    onToggleFavorite: (VideoEntity) -> Unit,
+    onAddToPlaylist: (VideoEntity) -> Unit,
+    onMoveToVault: (VideoEntity) -> Unit,
     onRemoveVideo: (VideoEntity) -> Unit
 ) {
     if (videos.isEmpty()) {
-        EmptyLibraryActionView(
+        PlainEmptyPrompt(
             title = emptyTitle,
             subtitle = emptySubtitle,
-            primaryLabel = primaryActionLabel,
-            secondaryLabel = "Pick Videos",
-            tertiaryLabel = null,
+            buttonLabel = emptyActionLabel,
             accentColor = accentColor,
-            onPrimaryClick = onAddFolderClick,
-            onSecondaryClick = onPickVideosClick,
-            onTertiaryClick = null
+            onActionClick = onEmptyAction
         )
         return
     }
 
-    // Flat list directly on plain Obsidian background — NO cards under items!
     LazyColumn(
         contentPadding = PaddingValues(bottom = 24.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        items(videos, key = { it.uri }) { video ->
+        items(videos, key = { it.uri }, contentType = { "video_row" }) { video ->
             VideoFlatRow(
                 video = video,
                 imageLoader = imageLoader,
                 accentColor = accentColor,
                 onClick = { onPlayVideo(video) },
                 onPlayFromStart = { onPlayFromStart(video) },
+                onToggleFavorite = { onToggleFavorite(video) },
+                onAddToPlaylist = { onAddToPlaylist(video) },
+                onMoveToVault = { onMoveToVault(video) },
                 onRemove = { onRemoveVideo(video) }
             )
             HorizontalDivider(color = SurfaceBorder.copy(alpha = 0.4f), thickness = 0.6.dp)
@@ -490,23 +1041,51 @@ private fun VideoFlatRow(
     accentColor: Color,
     onClick: () -> Unit,
     onPlayFromStart: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onAddToPlaylist: () -> Unit,
+    onMoveToVault: () -> Unit,
     onRemove: () -> Unit
 ) {
     val context = LocalContext.current
     var menuExpanded by remember { mutableStateOf(false) }
-    val progressFraction = if (video.durationMs > 0L && video.lastPositionMs > 2_000L) {
-        (video.lastPositionMs.toFloat() / video.durationMs.toFloat()).coerceIn(0.03f, 1f)
-    } else 0f
+
+    val parsedUri = remember(video.uri) { Uri.parse(video.uri) }
+    val durationText = remember(video.durationMs) {
+        if (video.durationMs > 0L) formatDurationMs(video.durationMs) else ""
+    }
+    val resTag = remember(video.width, video.height) {
+        formatResolutionTag(video.width, video.height)
+    }
+    val sizeText = remember(video.sizeBytes) {
+        if (video.sizeBytes > 0L) formatFileSize(video.sizeBytes) else ""
+    }
+    val playedText = remember(video.lastPositionMs) {
+        if (video.lastPositionMs > 5_000L) "· ${formatDurationMs(video.lastPositionMs)}" else ""
+    }
+    val progressFraction = remember(video.durationMs, video.lastPositionMs) {
+        if (video.durationMs > 0L && video.lastPositionMs > 2_000L) {
+            (video.lastPositionMs.toFloat() / video.durationMs.toFloat()).coerceIn(0.03f, 1f)
+        } else 0f
+    }
+
+    val thumbRequest = remember(video.uri) {
+        ImageRequest.Builder(context)
+            .data(parsedUri)
+            .memoryCacheKey(video.uri)
+            .size(320, 180)
+            .videoFrameMillis(2000L)
+            .crossfade(false)
+            .build()
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 11.dp)
+            .padding(vertical = 10.dp)
             .testTag("video_row_${video.title}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Video Thumbnail with duration pill & watch bar
         Box(
             modifier = Modifier
                 .width(116.dp)
@@ -515,18 +1094,13 @@ private fun VideoFlatRow(
                 .background(SurfaceCarbon)
         ) {
             AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(Uri.parse(video.uri))
-                    .videoFrameMillis(2000L)
-                    .crossfade(true)
-                    .build(),
+                model = thumbRequest,
                 imageLoader = imageLoader,
                 contentDescription = video.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Center subtle play icon
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -538,7 +1112,7 @@ private fun VideoFlatRow(
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
             }
 
-            if (video.durationMs > 0L) {
+            if (durationText.isNotEmpty()) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -548,7 +1122,7 @@ private fun VideoFlatRow(
                         .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = formatDurationMs(video.durationMs),
+                        text = durationText,
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
                         color = InkPrimary
                     )
@@ -588,10 +1162,9 @@ private fun VideoFlatRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val res = formatResolutionTag(video.width, video.height)
-                if (res.isNotBlank()) {
+                if (resTag.isNotBlank()) {
                     Text(
-                        text = res,
+                        text = resTag,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = InkOnAccent,
                         modifier = Modifier
@@ -600,16 +1173,16 @@ private fun VideoFlatRow(
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
-                if (video.sizeBytes > 0L) {
+                if (sizeText.isNotEmpty()) {
                     Text(
-                        text = formatFileSize(video.sizeBytes),
+                        text = sizeText,
                         style = MaterialTheme.typography.labelSmall,
                         color = InkSecondary
                     )
                 }
-                if (video.lastPositionMs > 5_000L) {
+                if (playedText.isNotEmpty()) {
                     Text(
-                        text = "· ${formatDurationMs(video.lastPositionMs)} left",
+                        text = playedText,
                         style = MaterialTheme.typography.labelSmall,
                         color = accentColor
                     )
@@ -617,8 +1190,17 @@ private fun VideoFlatRow(
             }
         }
 
+        IconButton(onClick = onToggleFavorite, modifier = Modifier.size(38.dp)) {
+            Icon(
+                imageVector = if (video.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                contentDescription = "Favorite",
+                tint = if (video.isFavorite) SignalCoral else InkMuted,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+
         Box {
-            IconButton(onClick = { menuExpanded = true }) {
+            IconButton(onClick = { menuExpanded = true }, modifier = Modifier.size(38.dp)) {
                 Icon(Icons.Filled.MoreVert, contentDescription = "Video options", tint = InkSecondary)
             }
             DropdownMenu(
@@ -634,7 +1216,23 @@ private fun VideoFlatRow(
                     }
                 )
                 DropdownMenuItem(
-                    text = { Text("Remove from library", color = SignalCoral) },
+                    text = { Text("Add to Playlist", color = InkPrimary) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, tint = accentColor) },
+                    onClick = {
+                        menuExpanded = false
+                        onAddToPlaylist()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Move to Private Vault", color = InkPrimary) },
+                    leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = accentColor) },
+                    onClick = {
+                        menuExpanded = false
+                        onMoveToVault()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Hide from list", color = SignalCoral) },
                     onClick = {
                         menuExpanded = false
                         onRemove()
@@ -646,125 +1244,24 @@ private fun VideoFlatRow(
 }
 
 @Composable
-private fun StreamsContent(
-    streams: List<StreamEntity>,
-    accentColor: Color,
-    onPlayStream: (String, String) -> Unit,
-    onDeleteStream: (StreamEntity) -> Unit
-) {
-    var urlInput by remember { mutableStateOf("") }
-    var titleInput by remember { mutableStateOf("") }
-
-    LazyColumn(
-        contentPadding = PaddingValues(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        item {
-            Text(
-                text = "OPEN NETWORK STREAM",
-                style = MaterialTheme.typography.labelSmall,
-                color = InkSecondary
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-
-            StreamTextField(
-                value = urlInput,
-                onValueChange = { urlInput = it },
-                placeholder = "https://, rtsp://, rtmp://, .m3u8, .mkv",
-                accentColor = accentColor,
-                modifier = Modifier.testTag("stream_url_input")
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            StreamTextField(
-                value = titleInput,
-                onValueChange = { titleInput = it },
-                placeholder = "Optional stream title",
-                accentColor = accentColor
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(if (urlInput.isNotBlank()) accentColor else SurfaceElevated)
-                    .clickable(enabled = urlInput.isNotBlank()) {
-                        onPlayStream(titleInput, urlInput)
-                    }
-                    .testTag("play_stream_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = if (urlInput.isNotBlank()) InkOnAccent else InkMuted
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Play in libmpv",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = if (urlInput.isNotBlank()) InkOnAccent else InkMuted
-                    )
-                }
-            }
-        }
-
-        if (streams.isNotEmpty()) {
-            item {
-                Spacer(modifier = Modifier.height(6.dp))
-                Text("RECENT STREAMS", style = MaterialTheme.typography.labelSmall, color = InkSecondary)
-            }
-            items(streams, key = { it.id }) { stream ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onPlayStream(stream.title, stream.url) }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(SurfaceCarbon),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Rounded.Link, contentDescription = null, tint = accentColor)
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(stream.title, style = MaterialTheme.typography.titleMedium, color = InkPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(stream.url, style = MaterialTheme.typography.labelSmall, color = InkSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    IconButton(onClick = { onDeleteStream(stream) }) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete stream", tint = InkSecondary)
-                    }
-                }
-                HorizontalDivider(color = SurfaceBorder.copy(alpha = 0.4f), thickness = 0.6.dp)
-            }
-        }
-    }
-}
-
-@Composable
 private fun SearchPillBar(
     query: String,
     onQueryChange: (String) -> Unit,
-    accentColor: Color
+    accentColor: Color,
+    focusRequester: FocusRequester,
+    onClose: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(46.dp)
-            .clip(RoundedCornerShape(50))
+            .clip(RoundedCornerShape(12.dp))
             .background(SurfacePill)
+            .border(1.dp, SurfaceBorder, RoundedCornerShape(12.dp))
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(Icons.Rounded.Search, contentDescription = "Search", tint = InkSecondary, modifier = Modifier.size(20.dp))
+        Icon(Icons.Rounded.Search, contentDescription = "Search", tint = accentColor, modifier = Modifier.size(20.dp))
         Spacer(modifier = Modifier.width(10.dp))
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (query.isEmpty()) {
@@ -776,186 +1273,66 @@ private fun SearchPillBar(
                 singleLine = true,
                 cursorBrush = SolidColor(accentColor),
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = InkPrimary),
-                modifier = Modifier.fillMaxWidth().testTag("search_input")
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
+                    .testTag("search_input")
             )
         }
-        if (query.isNotEmpty()) {
-            IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Rounded.Close, contentDescription = "Clear search", tint = InkSecondary, modifier = Modifier.size(16.dp))
-            }
+        IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {
+            Icon(Icons.Rounded.Close, contentDescription = "Close search", tint = InkSecondary, modifier = Modifier.size(16.dp))
         }
     }
 }
 
 @Composable
-private fun StreamTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String,
-    accentColor: Color,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(SurfaceCarbon)
-            .border(1.dp, SurfaceBorder, RoundedCornerShape(14.dp))
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.CenterStart
-    ) {
-        if (value.isEmpty()) {
-            Text(placeholder, style = MaterialTheme.typography.bodyMedium, color = InkMuted, maxLines = 1)
-        }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            cursorBrush = SolidColor(accentColor),
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = InkPrimary),
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
-private fun QuickFlatPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    accentColor: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier
-            .height(42.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(SurfaceCarbon)
-            .border(1.dp, SurfaceBorder, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(18.dp))
-        Spacer(modifier = Modifier.width(7.dp))
-        Text(label, style = MaterialTheme.typography.labelLarge, color = InkPrimary, maxLines = 1)
-    }
-}
-
-@Composable
-private fun SortMenuButton(
-    currentSort: SortOrder,
-    accentColor: Color,
-    onSelectSort: (SortOrder) -> Unit
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { expanded = true }) {
-            Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "Sort", tint = InkPrimary)
-        }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            containerColor = SurfaceElevated
-        ) {
-            SortOrder.entries.forEach { order ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            text = order.label,
-                            color = if (order == currentSort) accentColor else InkPrimary,
-                            fontWeight = if (order == currentSort) FontWeight.Bold else FontWeight.Normal
-                        )
-                    },
-                    onClick = {
-                        expanded = false
-                        onSelectSort(order)
-                    }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmptyLibraryActionView(
+private fun PlainEmptyPrompt(
     title: String,
     subtitle: String,
-    primaryLabel: String,
-    secondaryLabel: String,
-    tertiaryLabel: String?,
+    buttonLabel: String,
     accentColor: Color,
-    onPrimaryClick: () -> Unit,
-    onSecondaryClick: () -> Unit,
-    onTertiaryClick: (() -> Unit)?
+    onActionClick: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(
-            modifier = Modifier
-                .size(64.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(SurfaceCarbon)
-                .border(1.dp, SurfaceBorder, RoundedCornerShape(20.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, tint = accentColor, modifier = Modifier.size(30.dp))
-        }
-        Spacer(modifier = Modifier.height(16.dp))
+        Icon(
+            imageVector = Icons.Rounded.FolderOpen,
+            contentDescription = null,
+            tint = accentColor,
+            modifier = Modifier.size(44.dp)
+        )
+        Spacer(modifier = Modifier.height(14.dp))
         Text(
             text = title,
             style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-            color = InkPrimary
+            color = InkPrimary,
+            textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = subtitle,
             style = MaterialTheme.typography.bodyMedium,
             color = InkSecondary,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(22.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(accentColor)
-                    .clickable(onClick = onPrimaryClick)
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
-                    .testTag("empty_primary_button")
-            ) {
-                Text(primaryLabel, style = MaterialTheme.typography.labelLarge, color = InkOnAccent)
-            }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(SurfaceElevated)
-                    .border(1.dp, SurfaceBorder, RoundedCornerShape(16.dp))
-                    .clickable(onClick = onSecondaryClick)
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
-                    .testTag("empty_secondary_button")
-            ) {
-                Text(secondaryLabel, style = MaterialTheme.typography.labelLarge, color = InkPrimary)
-            }
-        }
-        if (tertiaryLabel != null && onTertiaryClick != null) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = tertiaryLabel,
-                style = MaterialTheme.typography.labelLarge,
-                color = accentColor,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onTertiaryClick)
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
-            )
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(accentColor)
+                .clickable(onClick = onActionClick)
+                .padding(horizontal = 24.dp, vertical = 12.dp)
+                .testTag("empty_action_button"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = InkOnAccent, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(buttonLabel, style = MaterialTheme.typography.labelLarge, color = InkOnAccent)
         }
     }
 }
