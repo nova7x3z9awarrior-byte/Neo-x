@@ -16,6 +16,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -67,11 +68,11 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.example.data.local.VideoEntity
 import com.example.ui.KinoXViewModel
-import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.MeScreen
-import com.example.ui.screens.PlayerScreen
-import com.example.ui.screens.PrivateVaultScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.library.LibraryScreen
+import com.example.ui.screens.player.PlayerScreen
+import com.example.ui.screens.vault.PrivateVaultScreen
 import com.example.ui.theme.InkMuted
 import com.example.ui.theme.InkOnAccent
 import com.example.ui.theme.InkPrimary
@@ -99,37 +100,63 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
 
         setContent {
+            val context = LocalContext.current
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             val accentColor = settings.accentPreset.color
             val playbackQueue by viewModel.playbackQueue.collectAsStateWithLifecycle()
             val isInPipMode by viewModel.isInPipMode.collectAsStateWithLifecycle()
 
+            // Single process-scoped ImageLoader preserved across player open/close
+            val sharedVideoImageLoader = remember(context) {
+                ImageLoader.Builder(context.applicationContext)
+                    .components { add(VideoFrameDecoder.Factory()) }
+                    .allowHardware(true)
+                    .allowRgb565(true)
+                    .memoryCache {
+                        MemoryCache.Builder(context.applicationContext)
+                            .maxSizePercent(0.22)
+                            .build()
+                    }
+                    .diskCache {
+                        DiskCache.Builder()
+                            .directory(context.applicationContext.cacheDir.resolve("video_thumbs"))
+                            .maxSizeBytes(60L * 1024L * 1024L)
+                            .build()
+                    }
+                    .build()
+            }
+
             KinoXTheme(accentColor = accentColor) {
-                val activeQueue = playbackQueue
-                if (activeQueue != null) {
-                    PlayerScreen(
-                        queue = activeQueue,
-                        settings = settings,
-                        accentColor = accentColor,
-                        isInPipMode = isInPipMode,
-                        onNextVideo = { viewModel.playNextInQueue() },
-                        onPreviousVideo = { viewModel.playPreviousInQueue() },
-                        onSaveProgress = viewModel::saveVideoProgress,
-                        onSaveBrightness = viewModel::saveBrightness,
-                        onPitchCorrectionChange = viewModel::updatePitchCorrection,
-                        onSubStyleChange = { size, pos, color, bold ->
-                            viewModel.updateSubtitleSize(size)
-                            viewModel.updateSubtitlePos(pos)
-                            viewModel.updateSubtitleColor(color)
-                            viewModel.updateSubtitleBold(bold)
-                        },
-                        onExitPlayer = { viewModel.closePlayer() }
-                    )
-                } else {
+                Box(modifier = Modifier.fillMaxSize().background(ObsidianBg)) {
+                    // Keep MainShell alive behind the player so scroll state, NavHost route,
+                    // and thumbnail caches survive video playback instantaneously.
                     MainShell(
                         viewModel = viewModel,
-                        accentColor = accentColor
+                        accentColor = accentColor,
+                        sharedVideoImageLoader = sharedVideoImageLoader
                     )
+
+                    val activeQueue = playbackQueue
+                    if (activeQueue != null) {
+                        PlayerScreen(
+                            queue = activeQueue,
+                            settings = settings,
+                            accentColor = accentColor,
+                            isInPipMode = isInPipMode,
+                            onNextVideo = { viewModel.playNextInQueue() },
+                            onPreviousVideo = { viewModel.playPreviousInQueue() },
+                            onSaveProgress = viewModel::saveVideoProgress,
+                            onSaveBrightness = viewModel::saveBrightness,
+                            onPitchCorrectionChange = viewModel::updatePitchCorrection,
+                            onSubStyleChange = { size, pos, color, bold ->
+                                viewModel.updateSubtitleSize(size)
+                                viewModel.updateSubtitlePos(pos)
+                                viewModel.updateSubtitleColor(color)
+                                viewModel.updateSubtitleBold(bold)
+                            },
+                            onExitPlayer = { viewModel.closePlayer() }
+                        )
+                    }
                 }
             }
         }
@@ -160,31 +187,14 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun MainShell(
     viewModel: KinoXViewModel,
-    accentColor: Color
+    accentColor: Color,
+    sharedVideoImageLoader: ImageLoader
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: KinoXRoutes.HOME
-
-    // Shared memory/disk cached ImageLoader for buttery-smooth video thumbnail scrolling
-    val sharedVideoImageLoader = remember(context) {
-        ImageLoader.Builder(context.applicationContext)
-            .components { add(VideoFrameDecoder.Factory()) }
-            .memoryCache {
-                MemoryCache.Builder(context.applicationContext)
-                    .maxSizePercent(0.20)
-                    .build()
-            }
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(context.applicationContext.cacheDir.resolve("video_thumbs"))
-                    .maxSizeBytes(50L * 1024L * 1024L)
-                    .build()
-            }
-            .build()
-    }
 
     val requiredVideoPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_VIDEO
@@ -243,7 +253,6 @@ private fun MainShell(
     val isVaultLocked by viewModel.isVaultLocked.collectAsStateWithLifecycle()
     val isVaultBusy by viewModel.isVaultBusy.collectAsStateWithLifecycle()
     val vaultError by viewModel.vaultError.collectAsStateWithLifecycle()
-    val lastPlayedVideo by viewModel.lastPlayedVideo.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
     val hasMediaPermission by viewModel.hasMediaPermission.collectAsStateWithLifecycle()
@@ -303,7 +312,6 @@ private fun MainShell(
                     unplayedVideos = unplayedVideos,
                     playlists = playlists,
                     selectedPlaylistVideos = selectedPlaylistVideos,
-                    lastPlayedVideo = lastPlayedVideo,
                     searchQuery = searchQuery,
                     isScanning = isScanning,
                     hasMediaPermission = hasMediaPermission,
@@ -334,6 +342,7 @@ private fun MainShell(
                     onToggleFavorite = viewModel::toggleFavorite,
                     onMoveToVault = { video ->
                         if (!settings.hasVaultPin || isVaultLocked) {
+                            viewModel.queuePendingVaultVideo(video)
                             navController.navigate(KinoXRoutes.VAULT) { launchSingleTop = true }
                         } else {
                             viewModel.moveVideoToVault(video)

@@ -37,11 +37,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.preferences.PlayerSettings
 import com.example.player.AspectMode
 import com.example.player.DecoderMode
 import com.example.player.ResumeMode
+import com.example.player.VideoOrientationMode
 import com.example.ui.KinoXViewModel
 import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.InkOnAccent
@@ -139,6 +141,19 @@ fun SettingsScreen(
                         selected = settings.defaultDecoder == mode,
                         accentColor = accentColor,
                         onClick = { viewModel.updateDecoder(mode) }
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+            Text("Default Video Orientation", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
+            Spacer(modifier = Modifier.height(8.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                VideoOrientationMode.entries.forEach { mode ->
+                    SettingChoiceChip(
+                        label = mode.label,
+                        selected = settings.orientationMode == mode,
+                        accentColor = accentColor,
+                        onClick = { viewModel.updateOrientationMode(mode) }
                     )
                 }
             }
@@ -357,7 +372,10 @@ private fun SettingChoiceChip(
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
-            color = if (selected) InkOnAccent else InkPrimary
+            color = if (selected) InkOnAccent else InkPrimary,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -365,11 +383,14 @@ private fun SettingChoiceChip(
 @Composable
 private fun EngineInfoRow(label: String, value: String) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = InkSecondary, maxLines = 1)
+        Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = value,
             style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
-            color = InkPrimary
+            color = InkPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

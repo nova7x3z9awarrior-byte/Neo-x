@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.InkOnAccent
 import com.example.ui.theme.InkPrimary
@@ -91,7 +92,9 @@ fun MeScreen(
                 Text(
                     text = "$totalVideosCount VIDEOS · $playlistsCount PLAYLISTS · $vaultCount VAULTED",
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
-                    color = accentColor
+                    color = accentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -121,7 +124,7 @@ fun MeScreen(
         MeMenuRow(
             icon = Icons.Rounded.Settings,
             title = "Settings",
-            subtitle = "MX Gestures, libmpv Decoder, Subtitles & Accent Theme",
+            subtitle = "Orientation, Gestures, Decoder & Subtitles",
             badgeText = null,
             accentColor = accentColor,
             onClick = onOpenSettings,
@@ -171,13 +174,17 @@ private fun MeMenuRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = InkPrimary
+                color = InkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = InkSecondary
+                color = InkSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
 

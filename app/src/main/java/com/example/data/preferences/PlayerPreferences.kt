@@ -15,6 +15,7 @@ import com.example.player.DecoderMode
 import com.example.player.FolderViewSize
 import com.example.player.ResumeMode
 import com.example.player.SortOrder
+import com.example.player.VideoOrientationMode
 import com.example.ui.theme.AccentPreset
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -26,6 +27,7 @@ data class PlayerSettings(
     val accentPreset: AccentPreset = AccentPreset.VOLT_LIME,
     val defaultDecoder: DecoderMode = DecoderMode.HW,
     val defaultAspectMode: AspectMode = AspectMode.FIT,
+    val orientationMode: VideoOrientationMode = VideoOrientationMode.VIDEO_AUTO,
     val defaultSpeed: Float = 1.0f,
     val doubleTapSeekSeconds: Int = 10,
     val gestureBrightnessEnabled: Boolean = true,
@@ -37,7 +39,6 @@ data class PlayerSettings(
     val autoHideControlsMs: Long = 3500L,
     val resumeMode: ResumeMode = ResumeMode.ALWAYS,
     val volumeBoostEnabled: Boolean = true,
-    val backgroundPlayEnabled: Boolean = false,
     val autoPlayNextEnabled: Boolean = true,
     val subtitleFontSize: Int = 48,
     val subtitlePosition: Int = 95,
@@ -46,7 +47,7 @@ data class PlayerSettings(
     val keepScreenOn: Boolean = true,
     val rememberBrightness: Boolean = true,
     val savedBrightness: Float = -1f,
-    val folderViewSize: FolderViewSize = FolderViewSize.COMPACT,
+    val folderViewSize: FolderViewSize = FolderViewSize.LIST,
     val sortOrder: SortOrder = SortOrder.DATE_DESC,
     val audioPitchCorrection: Boolean = true,
     val hasVaultPin: Boolean = false
@@ -58,6 +59,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         val ACCENT_PRESET = stringPreferencesKey("accent_preset")
         val DEFAULT_DECODER = stringPreferencesKey("default_decoder")
         val DEFAULT_ASPECT = stringPreferencesKey("default_aspect")
+        val ORIENTATION_MODE = stringPreferencesKey("orientation_mode")
         val DEFAULT_SPEED = floatPreferencesKey("default_speed")
         val DOUBLE_TAP_SEEK_SEC = intPreferencesKey("double_tap_seek_sec")
         val GESTURE_BRIGHTNESS = booleanPreferencesKey("gesture_brightness")
@@ -69,7 +71,6 @@ class PlayerPreferencesRepository(private val context: Context) {
         val AUTO_HIDE_MS = longPreferencesKey("auto_hide_ms")
         val RESUME_MODE = stringPreferencesKey("resume_mode")
         val VOLUME_BOOST = booleanPreferencesKey("volume_boost")
-        val BACKGROUND_PLAY = booleanPreferencesKey("background_play")
         val AUTO_PLAY_NEXT = booleanPreferencesKey("auto_play_next")
         val SUB_FONT_SIZE = intPreferencesKey("sub_font_size")
         val SUB_POSITION = intPreferencesKey("sub_position")
@@ -78,8 +79,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val REMEMBER_BRIGHTNESS = booleanPreferencesKey("remember_brightness")
         val SAVED_BRIGHTNESS = floatPreferencesKey("saved_brightness")
-        val FOLDER_VIEW_SIZE = stringPreferencesKey("folder_view_size")
-        val FOLDERS_GRID_VIEW = booleanPreferencesKey("folders_grid_view")
+        val FOLDER_VIEW_SIZE = stringPreferencesKey("folder_view_size_v2")
         val SORT_ORDER = stringPreferencesKey("sort_order")
         val AUDIO_PITCH_CORRECTION = booleanPreferencesKey("audio_pitch_correction")
         val VAULT_PIN_HASH = stringPreferencesKey("vault_pin_hash")
@@ -92,12 +92,13 @@ class PlayerPreferencesRepository(private val context: Context) {
     val settingsFlow: Flow<PlayerSettings> = context.dataStore.data.map { prefs ->
         val sizePref = prefs[Keys.FOLDER_VIEW_SIZE]
             ?.let { runCatching { FolderViewSize.valueOf(it) }.getOrNull() }
-            ?: if (prefs[Keys.FOLDERS_GRID_VIEW] == false) FolderViewSize.LIST else FolderViewSize.COMPACT
+            ?: FolderViewSize.LIST
 
         PlayerSettings(
             accentPreset = prefs[Keys.ACCENT_PRESET]?.let { runCatching { AccentPreset.valueOf(it) }.getOrNull() } ?: AccentPreset.VOLT_LIME,
             defaultDecoder = prefs[Keys.DEFAULT_DECODER]?.let { runCatching { DecoderMode.valueOf(it) }.getOrNull() } ?: DecoderMode.HW,
             defaultAspectMode = prefs[Keys.DEFAULT_ASPECT]?.let { runCatching { AspectMode.valueOf(it) }.getOrNull() } ?: AspectMode.FIT,
+            orientationMode = prefs[Keys.ORIENTATION_MODE]?.let { runCatching { VideoOrientationMode.valueOf(it) }.getOrNull() } ?: VideoOrientationMode.VIDEO_AUTO,
             defaultSpeed = prefs[Keys.DEFAULT_SPEED] ?: 1.0f,
             doubleTapSeekSeconds = prefs[Keys.DOUBLE_TAP_SEEK_SEC] ?: 10,
             gestureBrightnessEnabled = prefs[Keys.GESTURE_BRIGHTNESS] ?: true,
@@ -109,7 +110,6 @@ class PlayerPreferencesRepository(private val context: Context) {
             autoHideControlsMs = prefs[Keys.AUTO_HIDE_MS] ?: 3500L,
             resumeMode = prefs[Keys.RESUME_MODE]?.let { runCatching { ResumeMode.valueOf(it) }.getOrNull() } ?: ResumeMode.ALWAYS,
             volumeBoostEnabled = prefs[Keys.VOLUME_BOOST] ?: true,
-            backgroundPlayEnabled = prefs[Keys.BACKGROUND_PLAY] ?: false,
             autoPlayNextEnabled = prefs[Keys.AUTO_PLAY_NEXT] ?: true,
             subtitleFontSize = prefs[Keys.SUB_FONT_SIZE] ?: 48,
             subtitlePosition = prefs[Keys.SUB_POSITION] ?: 95,
@@ -132,6 +132,7 @@ class PlayerPreferencesRepository(private val context: Context) {
     suspend fun setAccentPreset(preset: AccentPreset) = update { it[Keys.ACCENT_PRESET] = preset.name }
     suspend fun setDefaultDecoder(mode: DecoderMode) = update { it[Keys.DEFAULT_DECODER] = mode.name }
     suspend fun setDefaultAspectMode(mode: AspectMode) = update { it[Keys.DEFAULT_ASPECT] = mode.name }
+    suspend fun setOrientationMode(mode: VideoOrientationMode) = update { it[Keys.ORIENTATION_MODE] = mode.name }
     suspend fun setDefaultSpeed(speed: Float) = update { it[Keys.DEFAULT_SPEED] = speed }
     suspend fun setDoubleTapSeekSeconds(sec: Int) = update { it[Keys.DOUBLE_TAP_SEEK_SEC] = sec }
     suspend fun setGestureBrightness(enabled: Boolean) = update { it[Keys.GESTURE_BRIGHTNESS] = enabled }
@@ -143,7 +144,6 @@ class PlayerPreferencesRepository(private val context: Context) {
     suspend fun setAutoHideControlsMs(ms: Long) = update { it[Keys.AUTO_HIDE_MS] = ms }
     suspend fun setResumeMode(mode: ResumeMode) = update { it[Keys.RESUME_MODE] = mode.name }
     suspend fun setVolumeBoost(enabled: Boolean) = update { it[Keys.VOLUME_BOOST] = enabled }
-    suspend fun setBackgroundPlay(enabled: Boolean) = update { it[Keys.BACKGROUND_PLAY] = enabled }
     suspend fun setAutoPlayNext(enabled: Boolean) = update { it[Keys.AUTO_PLAY_NEXT] = enabled }
     suspend fun setSubtitleFontSize(size: Int) = update { it[Keys.SUB_FONT_SIZE] = size }
     suspend fun setSubtitlePosition(pos: Int) = update { it[Keys.SUB_POSITION] = pos }

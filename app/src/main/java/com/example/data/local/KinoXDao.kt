@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -38,9 +39,6 @@ interface KinoXDao {
     @Query("SELECT * FROM videos WHERE folderUri = :folderUri ORDER BY title COLLATE NOCASE ASC")
     fun observeVideosInFolder(folderUri: String): Flow<List<VideoEntity>>
 
-    @Query("SELECT * FROM videos WHERE lastPlayedAt > 0 ORDER BY lastPlayedAt DESC LIMIT 1")
-    fun observeLastPlayedVideo(): Flow<VideoEntity?>
-
     @Query("SELECT * FROM videos WHERE uri = :uri LIMIT 1")
     suspend fun getVideoByUri(uri: String): VideoEntity?
 
@@ -58,6 +56,28 @@ interface KinoXDao {
 
     @Query("DELETE FROM videos WHERE folderUri LIKE 'mediastore://%'")
     suspend fun deleteAllMediaStoreVideos()
+
+    /**
+     * Single atomic transaction so Room emits only one update per MediaStore scan (eliminates UI flicker).
+     */
+    @Transaction
+    suspend fun replaceMediaStoreSnapshot(
+        videos: List<VideoEntity>,
+        folders: List<FolderEntity>
+    ) {
+        if (videos.isNotEmpty()) {
+            upsertVideos(videos)
+            deleteStaleMediaStoreVideos(videos.map { it.uri })
+        } else {
+            deleteAllMediaStoreVideos()
+        }
+        if (folders.isNotEmpty()) {
+            upsertFolders(folders)
+            deleteStaleMediaStoreFolders(folders.map { it.treeUri })
+        } else {
+            deleteAllMediaStoreFolders()
+        }
+    }
 
     @Query("UPDATE videos SET lastPositionMs = :positionMs, durationMs = CASE WHEN :durationMs > 0 THEN :durationMs ELSE durationMs END, lastPlayedAt = :playedAt WHERE uri = :uri")
     suspend fun updatePlaybackProgress(uri: String, positionMs: Long, durationMs: Long, playedAt: Long)

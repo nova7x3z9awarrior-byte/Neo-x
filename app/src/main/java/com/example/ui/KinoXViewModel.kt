@@ -21,6 +21,7 @@ import com.example.player.FolderViewSize
 import com.example.player.HomeQuickFilter
 import com.example.player.ResumeMode
 import com.example.player.SortOrder
+import com.example.player.VideoOrientationMode
 import com.example.ui.theme.AccentPreset
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -73,6 +74,9 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _hasMediaPermission = MutableStateFlow(false)
     val hasMediaPermission: StateFlow<Boolean> = _hasMediaPermission.asStateFlow()
+
+    private var hasCompletedInitialScan = false
+    private var pendingVaultVideo: VideoEntity? = null
 
     private val _playbackQueue = MutableStateFlow<ActivePlaybackQueue?>(null)
     val playbackQueue: StateFlow<ActivePlaybackQueue?> = _playbackQueue.asStateFlow()
@@ -174,9 +178,6 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     val vaultCount: StateFlow<Int> = repository.vaultCountFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
-    val lastPlayedVideo: StateFlow<VideoEntity?> = repository.lastPlayedVideoFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
-
     init {
         viewModelScope.launch {
             vaultManager.wipeTempPlaybackCache()
@@ -189,9 +190,11 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         vaultManager.wipeTempPlaybackCache()
     }
 
-    fun setMediaPermissionGranted(granted: Boolean) {
+    fun setMediaPermissionGranted(granted: Boolean, forceScan: Boolean = false) {
+        val wasGranted = _hasMediaPermission.value
         _hasMediaPermission.value = granted
-        if (granted) {
+        if (granted && (forceScan || !wasGranted || !hasCompletedInitialScan)) {
+            hasCompletedInitialScan = true
             scanDeviceFolders()
         }
     }
@@ -252,48 +255,49 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleFavorite(video: VideoEntity) {
-        viewModelScope.launch {
-            repository.toggleFavorite(video.uri, !video.isFavorite)
-        }
+        viewModelScope.launch { repository.toggleFavorite(video.uri, !video.isFavorite) }
     }
 
     fun createPlaylist(name: String, initialVideoUri: String? = null) {
         viewModelScope.launch {
             val id = repository.createPlaylist(name)
-            if (initialVideoUri != null) {
-                repository.addVideoToPlaylist(id, initialVideoUri)
-            }
+            if (initialVideoUri != null) repository.addVideoToPlaylist(id, initialVideoUri)
         }
     }
 
     fun deletePlaylist(playlist: PlaylistWithCount) {
         viewModelScope.launch {
             repository.deletePlaylist(playlist.id)
-            if (_selectedPlaylist.value?.id == playlist.id) {
-                _selectedPlaylist.value = null
-            }
+            if (_selectedPlaylist.value?.id == playlist.id) _selectedPlaylist.value = null
         }
     }
 
     fun addVideoToPlaylist(playlistId: Long, videoUri: String) {
-        viewModelScope.launch {
-            repository.addVideoToPlaylist(playlistId, videoUri)
-        }
+        viewModelScope.launch { repository.addVideoToPlaylist(playlistId, videoUri) }
     }
 
     fun removeVideoFromPlaylist(playlistId: Long, videoUri: String) {
-        viewModelScope.launch {
-            repository.removeVideoFromPlaylist(playlistId, videoUri)
-        }
+        viewModelScope.launch { repository.removeVideoFromPlaylist(playlistId, videoUri) }
     }
 
-    // Private Vault operations
+    // Private Vault
+    fun queuePendingVaultVideo(video: VideoEntity) {
+        pendingVaultVideo = video
+    }
+
+    private suspend fun processPendingVaultVideoIfAny() {
+        val pending = pendingVaultVideo ?: return
+        pendingVaultVideo = null
+        repository.moveVideoToVault(pending)
+    }
+
     fun setupVaultPin(pin: String) {
         viewModelScope.launch {
             _isVaultBusy.value = true
             val ok = vaultManager.setupPinAndUnlock(pin)
             _isVaultLocked.value = !ok
             _vaultError.value = if (ok) null else "Unable to initialize vault encryption."
+            if (ok) processPendingVaultVideoIfAny()
             _isVaultBusy.value = false
         }
     }
@@ -304,6 +308,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
             val ok = vaultManager.verifyPinAndUnlock(pin)
             _isVaultLocked.value = !ok
             _vaultError.value = if (ok) null else "Incorrect PIN. Try again."
+            if (ok) processPendingVaultVideoIfAny()
             _isVaultBusy.value = false
         }
     }
@@ -318,6 +323,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun lockVault() {
+        pendingVaultVideo = null
         vaultManager.lockVault()
         _isVaultLocked.value = true
         _vaultError.value = null
@@ -327,9 +333,8 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         _vaultError.value = null
     }
 
-    suspend fun loadVaultThumbnail(item: VaultVideoEntity): Bitmap? {
-        return vaultManager.getDecryptedThumbnail(item)
-    }
+    suspend fun loadVaultThumbnail(item: VaultVideoEntity): Bitmap? =
+        vaultManager.getDecryptedThumbnail(item)
 
     fun moveVideoToVault(video: VideoEntity) {
         viewModelScope.launch {
@@ -421,25 +426,20 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun saveVideoProgress(uri: String, positionMs: Long, durationMs: Long) {
-        // Never leak vault temporary files into Room playback history
         if (uri.contains("/vault_play/")) return
-        viewModelScope.launch {
-            repository.saveProgress(uri, positionMs, durationMs)
-        }
+        viewModelScope.launch { repository.saveProgress(uri, positionMs, durationMs) }
     }
 
     fun deleteVideoEntry(video: VideoEntity) {
-        viewModelScope.launch {
-            repository.removeVideo(video.uri)
-        }
+        viewModelScope.launch { repository.removeVideo(video.uri) }
     }
 
-    // Folder size cycling: COMPACT (default 2-col) -> LARGE (1-col big) -> LIST -> COMPACT
+    // Default LIST -> COMPACT -> LARGE -> LIST
     fun cycleFolderViewSize() = viewModelScope.launch {
         val next = when (settings.value.folderViewSize) {
+            FolderViewSize.LIST -> FolderViewSize.COMPACT
             FolderViewSize.COMPACT -> FolderViewSize.LARGE
             FolderViewSize.LARGE -> FolderViewSize.LIST
-            FolderViewSize.LIST -> FolderViewSize.COMPACT
         }
         preferences.setFolderViewSize(next)
     }
@@ -452,6 +452,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     fun updateAccent(preset: AccentPreset) = viewModelScope.launch { preferences.setAccentPreset(preset) }
     fun updateDecoder(mode: DecoderMode) = viewModelScope.launch { preferences.setDefaultDecoder(mode) }
     fun updateAspectMode(mode: AspectMode) = viewModelScope.launch { preferences.setDefaultAspectMode(mode) }
+    fun updateOrientationMode(mode: VideoOrientationMode) = viewModelScope.launch { preferences.setOrientationMode(mode) }
     fun updateDoubleTapSeek(sec: Int) = viewModelScope.launch { preferences.setDoubleTapSeekSeconds(sec) }
     fun updateGestureBrightness(enabled: Boolean) = viewModelScope.launch { preferences.setGestureBrightness(enabled) }
     fun updateGestureVolume(enabled: Boolean) = viewModelScope.launch { preferences.setGestureVolume(enabled) }

@@ -49,6 +49,13 @@ enum class HomeQuickFilter(val label: String) {
     UNPLAYED("Unplayed Videos")
 }
 
+enum class VideoOrientationMode(val label: String) {
+    VIDEO_AUTO("Auto (Video)"),
+    LANDSCAPE("Landscape"),
+    PORTRAIT("Portrait"),
+    SENSOR("Device Sensor")
+}
+
 data class TrackItem(
     val id: Int,
     val type: String, // "video", "audio", "sub"

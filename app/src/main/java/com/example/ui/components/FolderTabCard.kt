@@ -17,7 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -52,14 +52,14 @@ import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SurfaceCarbon
+import com.example.ui.theme.SignalCoral
 import com.example.ui.theme.SurfaceElevated
 import com.example.utils.formatDurationMs
 
 /**
- * Signature Folder-Tab silhouette inspired by the user's UI references (Images 3 & 4):
- * Raised tab on top-left, smooth S-curve transition down to the right shoulder
- * where the `•••` action sits cleanly in the open notch space on the plain background.
+ * Signature Folder-Tab silhouette for optional grid modes:
+ * Raised tab on top-left, smooth S-curve down to the right shoulder
+ * where the `•••` action sits cleanly in the open notch cutout.
  */
 class FolderTabShape(
     private val cornerRadius: Dp = 24.dp,
@@ -120,10 +120,12 @@ fun FolderTabTile(
     val durationLabel = remember(folder.totalDurationMs) {
         if (folder.totalDurationMs > 0L) formatDurationMs(folder.totalDurationMs) else ""
     }
+    val videoLabel = remember(folder.videoCount) {
+        if (folder.videoCount == 1) "1 VIDEO" else "${folder.videoCount} VIDEOS"
+    }
     var menuExpanded by remember { mutableStateOf(false) }
 
     Box(modifier = modifier.fillMaxWidth()) {
-        // Folder-tab matte surface directly on plain background
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -137,7 +139,6 @@ fun FolderTabTile(
                 .testTag("folder_tab_tile_${folder.name}"),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Circular dark icon badge in raised top-left tab
             Box(
                 modifier = Modifier
                     .size(if (isLarge) 50.dp else 40.dp)
@@ -181,12 +182,14 @@ fun FolderTabTile(
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
-                            text = if (folder.videoCount == 1) "1 VIDEO" else "${folder.videoCount} VIDEOS",
+                            text = videoLabel,
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontFamily = JetBrainsMonoFamily,
                                 fontWeight = FontWeight.Bold
                             ),
-                            color = InkOnAccent.copy(alpha = 0.78f)
+                            color = InkOnAccent.copy(alpha = 0.78f),
+                            maxLines = 1,
+                            softWrap = false
                         )
                         if (durationLabel.isNotEmpty()) {
                             Text(
@@ -194,24 +197,24 @@ fun FolderTabTile(
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontFamily = JetBrainsMonoFamily
                                 ),
-                                color = InkOnAccent.copy(alpha = 0.75f)
+                                color = InkOnAccent.copy(alpha = 0.75f),
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
                 }
             } else {
-                // Bold count numeral (matching Image 4 tabular typography)
                 Text(
                     text = "${folder.videoCount}",
                     style = MaterialTheme.typography.headlineLarge.copy(
                         fontWeight = FontWeight.Bold,
                         fontSize = 30.sp
                     ),
-                    color = InkOnAccent
+                    color = InkOnAccent,
+                    maxLines = 1
                 )
-
                 Spacer(modifier = Modifier.height(2.dp))
-
                 Text(
                     text = folder.name,
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
@@ -219,20 +222,20 @@ fun FolderTabTile(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-
                 Spacer(modifier = Modifier.height(6.dp))
-
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = if (folder.videoCount == 1) "1 VIDEO" else "${folder.videoCount} VIDEOS",
+                        text = videoLabel,
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = JetBrainsMonoFamily,
                             fontWeight = FontWeight.Bold
                         ),
-                        color = InkOnAccent.copy(alpha = 0.72f)
+                        color = InkOnAccent.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        softWrap = false
                     )
                     if (durationLabel.isNotEmpty()) {
                         Text(
@@ -241,24 +244,20 @@ fun FolderTabTile(
                                 fontFamily = JetBrainsMonoFamily
                             ),
                             color = InkOnAccent.copy(alpha = 0.72f),
-                            maxLines = 1
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
         }
 
-        // `•••` menu tucked cleanly inside the top-right notch cutout (Image 3 style)
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(end = 6.dp)
-        ) {
+        // Unsized IconButton preserves 48.dp touch target
+        Box(modifier = Modifier.align(Alignment.TopEnd)) {
             IconButton(
                 onClick = { menuExpanded = true },
-                modifier = Modifier
-                    .size(32.dp)
-                    .testTag("folder_menu_${folder.name}")
+                modifier = Modifier.testTag("folder_menu_${folder.name}")
             ) {
                 Icon(
                     imageVector = Icons.Filled.MoreHoriz,
@@ -267,32 +266,19 @@ fun FolderTabTile(
                     modifier = Modifier.size(18.dp)
                 )
             }
-            DropdownMenu(
+            FolderOptionsMenu(
                 expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false },
-                containerColor = SurfaceElevated
-            ) {
-                DropdownMenuItem(
-                    text = { Text("Rescan folder", color = InkPrimary) },
-                    onClick = {
-                        menuExpanded = false
-                        onRescan()
-                    }
-                )
-                DropdownMenuItem(
-                    text = { Text("Unlink folder", color = Color(0xFFFF4D1E)) },
-                    onClick = {
-                        menuExpanded = false
-                        onRemove()
-                    }
-                )
-            }
+                onDismiss = { menuExpanded = false },
+                onRescan = onRescan,
+                onRemove = onRemove
+            )
         }
     }
 }
 
 /**
- * Clean flat Folder Row for list view — directly on plain background (no outer wrapper cards).
+ * Default crisp flat Folder Row for List view — directly on plain Obsidian background,
+ * ZERO wrapper cards underneath, balanced MX-style proportions & 48.dp menu target.
  */
 @Composable
 fun FolderFlatRow(
@@ -303,21 +289,29 @@ fun FolderFlatRow(
     modifier: Modifier = Modifier
 ) {
     val accent = FolderPalette[folder.colorIndex.mod(FolderPalette.size)]
+    val iconShape = remember { RoundedCornerShape(14.dp) }
+    val subtitleText = remember(folder.videoCount, folder.totalDurationMs) {
+        buildString {
+            append(if (folder.videoCount == 1) "1 video" else "${folder.videoCount} videos")
+            if (folder.totalDurationMs > 0L) {
+                append("  ·  ${formatDurationMs(folder.totalDurationMs)}")
+            }
+        }
+    }
     var menuExpanded by remember { mutableStateOf(false) }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 12.dp)
+            .padding(vertical = 12.dp)
             .testTag("folder_list_row_${folder.name}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .size(54.dp)
+                .clip(iconShape)
                 .background(accent),
             contentAlignment = Alignment.Center
         ) {
@@ -325,78 +319,80 @@ fun FolderFlatRow(
                 imageVector = Icons.Filled.Folder,
                 contentDescription = folder.name,
                 tint = InkOnAccent,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.size(28.dp)
             )
         }
 
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(16.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = folder.name,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 16.sp
+                ),
                 color = InkPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(3.dp))
             Text(
-                text = buildString {
-                    append("${folder.videoCount} videos")
-                    if (folder.totalDurationMs > 0L) {
-                        append("  ·  ${formatDurationMs(folder.totalDurationMs)}")
-                    }
-                },
-                style = MaterialTheme.typography.labelMedium,
-                color = InkSecondary
-            )
-        }
-
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(SurfaceCarbon)
-                .padding(horizontal = 10.dp, vertical = 6.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.PlayArrow,
-                contentDescription = null,
-                tint = accent,
-                modifier = Modifier.size(16.dp)
+                text = subtitleText,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                color = InkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
         Box {
             IconButton(
                 onClick = { menuExpanded = true },
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.testTag("folder_row_menu_${folder.name}")
             ) {
                 Icon(
-                    imageVector = Icons.Filled.MoreHoriz,
+                    imageVector = Icons.Filled.MoreVert,
                     contentDescription = "Folder options",
-                    tint = InkSecondary
+                    tint = InkSecondary,
+                    modifier = Modifier.size(20.dp)
                 )
             }
-            DropdownMenu(
+            FolderOptionsMenu(
                 expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false },
-                containerColor = SurfaceElevated
-            ) {
-                DropdownMenuItem(
-                    text = { Text("Rescan folder", color = InkPrimary) },
-                    onClick = {
-                        menuExpanded = false
-                        onRescan()
-                    }
-                )
-                DropdownMenuItem(
-                    text = { Text("Unlink folder", color = Color(0xFFFF4D1E)) },
-                    onClick = {
-                        menuExpanded = false
-                        onRemove()
-                    }
-                )
-            }
+                onDismiss = { menuExpanded = false },
+                onRescan = onRescan,
+                onRemove = onRemove
+            )
         }
+    }
+}
+
+@Composable
+private fun FolderOptionsMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onRescan: () -> Unit,
+    onRemove: () -> Unit
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        containerColor = SurfaceElevated
+    ) {
+        DropdownMenuItem(
+            text = { Text("Rescan folder", color = InkPrimary) },
+            onClick = {
+                onDismiss()
+                onRescan()
+            }
+        )
+        DropdownMenuItem(
+            text = { Text("Unlink folder", color = SignalCoral) },
+            onClick = {
+                onDismiss()
+                onRemove()
+            }
+        )
     }
 }

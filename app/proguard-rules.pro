@@ -1,21 +1,70 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# KinoX Release R8 / ProGuard Configuration
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Keep libmpv native JNI bridge & callbacks intact (CRITICAL for release APK playback)
+-keep class is.xyz.mpv.** { *; }
+-keepclassmembers class is.xyz.mpv.** {
+    native <methods>;
+    <init>(...);
+    public *;
+    protected *;
+}
+-keep class com.example.player.KinoXMpvView { *; }
+-keepclassmembers class com.example.player.KinoXMpvView {
+    public void event*(...);
+    protected void initOptions();
+    protected void postInitOptions();
+    protected void observeProperties();
+}
+-keep class com.example.player.MpvModelsKt { *; }
+-keep class com.example.player.TrackItem { *; }
+-keep class com.example.player.MediaStats { *; }
+-keep class com.example.player.PlaybackUiState { *; }
+-keep class com.example.player.DecoderMode { *; }
+-keep class com.example.player.AspectMode { *; }
+-keep class com.example.player.LoopMode { *; }
+-keep class com.example.player.ResumeMode { *; }
+-keep class com.example.player.SortOrder { *; }
+-keep class com.example.player.FolderViewSize { *; }
+-keep class com.example.player.HomeQuickFilter { *; }
+-keep class com.example.player.VideoOrientationMode { *; }
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Keep Room database, DAOs, entities & generated implementations
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep @androidx.room.Entity class * { *; }
+-keepclassmembers class * {
+    @androidx.room.* <methods>;
+}
+-keep class com.example.data.local.** { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep Coil image/video decoder components
+-keep class coil.decode.VideoFrameDecoder** { *; }
+-keepclassmembers class * implements coil.decode.Decoder$Factory { *; }
+
+# Keep AndroidX DataStore Preferences & Lifecycle ViewModels
+-keep class * extends androidx.lifecycle.ViewModel {
+    <init>(...);
+}
+-keepclassmembers class * extends androidx.lifecycle.AndroidViewModel {
+    <init>(android.app.Application);
+}
+
+# Keep Kotlin Metadata & Coroutines safe under R8
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
+-keep class kotlin.Metadata { *; }
+
+# Strip Android Log.v / Log.d calls in release builds for lean, fast bytecode
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+}
+
+# Preserve line numbers safely without leaking source file names
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+
+# Ignore benign optional transitive warnings
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.slf4j.**
+-dontwarn java.lang.instrument.**
