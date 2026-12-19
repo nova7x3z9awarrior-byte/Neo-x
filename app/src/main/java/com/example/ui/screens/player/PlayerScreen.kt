@@ -5,6 +5,8 @@ import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.SystemClock
@@ -35,6 +37,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,13 +52,20 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.preferences.PlayerSettings
 import com.example.player.KinoXMpvView
 import com.example.player.ResumeMode
 import com.example.player.VideoOrientationMode
 import com.example.ui.ActivePlaybackQueue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
 @Composable
 fun PlayerScreen(
@@ -74,8 +84,13 @@ fun PlayerScreen(
     val context = LocalContext.current
     val activity = context as? Activity
     val view = LocalView.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val coroutineScope = rememberCoroutineScope()
     val currentVideo = queue.currentVideo ?: return
     val latestOnSaveProgress by rememberUpdatedState(onSaveProgress)
+    val latestOnSaveBrightness by rememberUpdatedState(onSaveBrightness)
+    val latestRememberBrightness by rememberUpdatedState(settings.rememberBrightness)
+    val latestIsInPipMode by rememberUpdatedState(isInPipMode)
     val latestVideo by rememberUpdatedState(currentVideo)
 
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
@@ -124,6 +139,9 @@ fun PlayerScreen(
     var sleepTimerMinutes by remember { mutableStateOf<Int?>(null) }
     var lastScreenshot by remember { mutableStateOf<Bitmap?>(null) }
 
+    var lastSavedPosMs by remember(currentVideo.uri) { mutableLongStateOf(-1L) }
+    var lastAppliedLandscape by remember(currentVideo.uri) { mutableStateOf<Boolean?>(null) }
+
     var currentBrightness by remember {
         mutableFloatStateOf(
             if (settings.rememberBrightness && settings.savedBrightness in 0.01f..1.0f) {
@@ -132,6 +150,34 @@ fun PlayerScreen(
                 0.55f
             }
         )
+    }
+    val latestBrightness by rememberUpdatedState(currentBrightness)
+
+    val audioFocusListener = remember {
+        AudioManager.OnAudioFocusChangeListener { focusChange ->
+            when (focusChange) {
+                AudioManager.AUDIOFOCUS_LOSS,
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                    mpvView.setPaused(true)
+                }
+            }
+        }
+    }
+
+    val audioFocusRequest = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                        .build()
+                )
+                .setAcceptsDelayedFocusGain(false)
+                .setOnAudioFocusChangeListener(audioFocusListener)
+                .build()
+        } else null
     }
 
     val subtitlePicker = rememberLauncherForActivityResult(
@@ -154,14 +200,43 @@ fun PlayerScreen(
         }
     }
 
-    fun saveCurrentProgress() {
+    fun saveCurrentProgress(force: Boolean = false) {
         val posMs = (mpvView.positionSec.value * 1000.0).toLong()
         val durMs = (mpvView.playbackState.value.durationSec * 1000.0).toLong()
-        if (posMs > 0L) latestOnSaveProgress(latestVideo.uri, posMs, durMs)
+        if (posMs <= 0L) return
+        if (!force && lastSavedPosMs >= 0L && abs(posMs - lastSavedPosMs) < 1_000L) return
+        lastSavedPosMs = posMs
+        latestOnSaveProgress(latestVideo.uri, posMs, durMs)
+    }
+
+    fun requestAudioFocus() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+                audioManager.requestAudioFocus(audioFocusRequest)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(
+                    audioFocusListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN
+                )
+            }
+        }
+    }
+
+    fun abandonAudioFocus() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+                audioManager.abandonAudioFocusRequest(audioFocusRequest)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.abandonAudioFocus(audioFocusListener)
+            }
+        }
     }
 
     fun exitSafely() {
-        saveCurrentProgress()
+        saveCurrentProgress(force = true)
         if (settings.rememberBrightness) onSaveBrightness(currentBrightness)
         onExitPlayer()
     }
@@ -188,6 +263,7 @@ fun PlayerScreen(
         }
 
         onDispose {
+            abandonAudioFocus()
             controller?.show(WindowInsetsCompat.Type.systemBars())
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             window?.let { win ->
@@ -196,8 +272,30 @@ fun PlayerScreen(
                 win.attributes = lp
             }
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            saveCurrentProgress()
+            if (latestRememberBrightness) latestOnSaveBrightness(latestBrightness)
+            saveCurrentProgress(force = true)
             mpvView.releaseEngine()
+        }
+    }
+
+    // Pause playback and persist progress when app moves to background (unless in PiP mode)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && !latestIsInPipMode) {
+                mpvView.setPaused(true)
+                saveCurrentProgress(force = true)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Keep AudioFocus synced with actual playback state
+    LaunchedEffect(playbackState.isPaused, playbackState.isCompleted) {
+        if (!playbackState.isPaused && !playbackState.isCompleted) {
+            requestAudioFocus()
+        } else {
+            abandonAudioFocus()
         }
     }
 
@@ -256,21 +354,30 @@ fun PlayerScreen(
                 val h = playbackState.stats.height.takeIf { it > 0 } ?: currentVideo.height
                 if (w > 0 && h > 0) {
                     val shouldBeLandscape = w > h
-                    isLandscapeForced = shouldBeLandscape
-                    activity.requestedOrientation = if (shouldBeLandscape) {
-                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                    } else {
-                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    if (lastAppliedLandscape != shouldBeLandscape) {
+                        lastAppliedLandscape = shouldBeLandscape
+                        isLandscapeForced = shouldBeLandscape
+                        activity.requestedOrientation = if (shouldBeLandscape) {
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        } else {
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                        }
                     }
                 }
             }
             VideoOrientationMode.LANDSCAPE -> {
-                isLandscapeForced = true
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                if (lastAppliedLandscape != true) {
+                    lastAppliedLandscape = true
+                    isLandscapeForced = true
+                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                }
             }
             VideoOrientationMode.PORTRAIT -> {
-                isLandscapeForced = false
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                if (lastAppliedLandscape != false) {
+                    lastAppliedLandscape = false
+                    isLandscapeForced = false
+                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                }
             }
             VideoOrientationMode.SENSOR -> {
                 activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
@@ -278,8 +385,13 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(currentVideo.uri, playbackState.isPaused) {
-        while (!playbackState.isPaused) {
+    LaunchedEffect(
+        currentVideo.uri,
+        playbackState.isPaused,
+        playbackState.isBuffering,
+        playbackState.isCompleted
+    ) {
+        while (!playbackState.isPaused && !playbackState.isBuffering && !playbackState.isCompleted) {
             delay(2500L)
             saveCurrentProgress()
         }
@@ -287,7 +399,7 @@ fun PlayerScreen(
 
     LaunchedEffect(playbackState.isCompleted) {
         if (playbackState.isCompleted && settings.autoPlayNextEnabled && queue.hasNext) {
-            saveCurrentProgress()
+            saveCurrentProgress(force = true)
             onNextVideo()
         }
     }
@@ -322,12 +434,12 @@ fun PlayerScreen(
             factory = { mpvView },
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer(
-                    scaleX = videoScale,
-                    scaleY = videoScale,
-                    translationX = videoOffset.x,
+                .graphicsLayer {
+                    scaleX = videoScale
+                    scaleY = videoScale
+                    translationX = videoOffset.x
                     translationY = videoOffset.y
-                )
+                }
         )
 
         if (!isInPipMode) {
@@ -534,7 +646,14 @@ fun PlayerScreen(
                     runCatching { activity.enterPictureInPictureMode(params) }
                 }
             },
-            onCaptureFrame = { lastScreenshot = mpvView.captureFrame(1080) },
+            onCaptureFrame = {
+                coroutineScope.launch {
+                    val captured = withContext(Dispatchers.IO) {
+                        mpvView.captureFrame(1080)
+                    }
+                    if (captured != null) lastScreenshot = captured
+                }
+            },
             onOpenMediaInfo = {
                 mpvView.refreshTelemetry()
                 activeSheet = ActivePlayerSheet.MEDIA_INFO

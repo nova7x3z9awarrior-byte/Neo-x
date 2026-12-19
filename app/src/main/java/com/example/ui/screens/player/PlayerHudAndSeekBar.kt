@@ -1,8 +1,5 @@
 package com.example.ui.screens.player
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -114,35 +111,29 @@ internal fun LongPress2xPill(
     accentColor: Color,
     modifier: Modifier = Modifier
 ) {
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(),
-        exit = fadeOut(),
+    if (!visible) return
+    Row(
         modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(SurfaceCarbon)
+            .border(1.5.dp, accentColor, RoundedCornerShape(50))
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(SurfaceCarbon)
-                .border(1.5.dp, accentColor, RoundedCornerShape(50))
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.FastForward,
-                contentDescription = null,
-                tint = accentColor,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = "2.0x  SPEED BOOST",
-                style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily),
-                color = accentColor,
-                maxLines = 1,
-                softWrap = false
-            )
-        }
+        Icon(
+            imageVector = Icons.Rounded.FastForward,
+            contentDescription = null,
+            tint = accentColor,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = "2.0x  SPEED BOOST",
+            style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily),
+            color = accentColor,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -153,38 +144,32 @@ internal fun UnlockScreenPill(
     onUnlock: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(),
-        exit = fadeOut(),
+    if (!visible) return
+    Row(
         modifier = modifier
+            .height(44.dp)
+            .clip(RoundedCornerShape(50))
+            .background(SurfaceCarbon)
+            .border(1.2.dp, accentColor, RoundedCornerShape(50))
+            .clickable(onClick = onUnlock)
+            .padding(horizontal = 14.dp)
+            .testTag("unlock_screen_button"),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .height(44.dp)
-                .clip(RoundedCornerShape(50))
-                .background(SurfaceCarbon)
-                .border(1.2.dp, accentColor, RoundedCornerShape(50))
-                .clickable(onClick = onUnlock)
-                .padding(horizontal = 14.dp)
-                .testTag("unlock_screen_button"),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.LockOpen,
-                contentDescription = "Unlock",
-                tint = accentColor,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = "Unlock",
-                style = MaterialTheme.typography.labelLarge,
-                color = InkPrimary,
-                maxLines = 1,
-                softWrap = false
-            )
-        }
+        Icon(
+            imageVector = Icons.Rounded.LockOpen,
+            contentDescription = "Unlock",
+            tint = accentColor,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = "Unlock",
+            style = MaterialTheme.typography.labelLarge,
+            color = InkPrimary,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 

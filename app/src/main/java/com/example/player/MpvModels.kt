@@ -84,7 +84,6 @@ data class PlaybackUiState(
     val isPaused: Boolean = false,
     val isBuffering: Boolean = false,
     val isCompleted: Boolean = false,
-    val positionSec: Double = 0.0,
     val durationSec: Double = 0.0,
     val speed: Float = 1.0f,
     val mpvVolume: Int = 100,

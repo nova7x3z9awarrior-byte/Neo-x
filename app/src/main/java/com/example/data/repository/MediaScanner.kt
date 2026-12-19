@@ -27,7 +27,8 @@ internal class MediaScanner(private val context: Context) {
 
     fun scanDeviceMediaStore(
         existingVideosByUri: Map<String, VideoEntity>,
-        existingFoldersByUri: Map<String, FolderEntity>
+        existingFoldersByUri: Map<String, FolderEntity>,
+        hiddenUris: Set<String> = emptySet()
     ): ScanResult {
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -77,6 +78,7 @@ internal class MediaScanner(private val context: Context) {
                         MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                         id
                     ).toString()
+                    if (contentUri in hiddenUris) continue
                     val rawName = if (nameCol >= 0) cursor.getString(nameCol) else null
                     val cleanTitle = (rawName ?: "Video $id")
                         .substringBeforeLast('.')

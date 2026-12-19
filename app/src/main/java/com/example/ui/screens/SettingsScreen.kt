@@ -183,7 +183,27 @@ fun SettingsScreen(
                     )
                 }
             }
+            Spacer(modifier = Modifier.height(14.dp))
+            Text("Default Playback Speed", style = MaterialTheme.typography.titleMedium, color = InkPrimary)
+            Spacer(modifier = Modifier.height(8.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0.75f to "0.75x", 1.0f to "1.0x", 1.25f to "1.25x", 1.5f to "1.5x", 2.0f to "2.0x").forEach { (spd, label) ->
+                    SettingChoiceChip(
+                        label = label,
+                        selected = kotlin.math.abs(settings.defaultSpeed - spd) < 0.01f,
+                        accentColor = accentColor,
+                        onClick = { viewModel.updateDefaultSpeed(spd) }
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(12.dp))
+            SettingsToggleRow(
+                title = "Keep Screen On During Playback",
+                subtitle = "Prevent display timeout while a video is playing",
+                checked = settings.keepScreenOn,
+                accentColor = accentColor,
+                onCheckedChange = viewModel::updateKeepScreenOn
+            )
             SettingsToggleRow(
                 title = "Auto-Play Next Video",
                 subtitle = "Advance automatically to next item in folder",

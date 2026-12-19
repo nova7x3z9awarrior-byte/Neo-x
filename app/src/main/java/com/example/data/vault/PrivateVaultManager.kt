@@ -34,11 +34,19 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
+sealed class VaultAuthResult {
+    data object Success : VaultAuthResult()
+    data class LockedOut(val remainingSeconds: Int) : VaultAuthResult()
+    data class InvalidPin(val attemptsRemaining: Int) : VaultAuthResult()
+    data object KeystoreError : VaultAuthResult()
+}
+
 /**
- * High-throughput chunked AES-256-GCM Private Vault manager.
- * - PIN is stored using PBKDF2WithHmacSHA256 + 16-byte random salt (never plaintext).
- * - Data encryption key (256-bit AES) is wrapped at rest by AndroidKeyStore hardware key.
- * - Videos are encrypted in 256 KB buffered chunks using AES/GCM/NoPadding with unique 12-byte IVs.
+ * Chunked AES-256-GCM Private Vault manager:
+ * - 4-digit PIN hashed with PBKDF2WithHmacSHA256 + 16-byte random salt (PBEKeySpec cleared immediately).
+ * - Persistent brute-force cooldown after 5 consecutive wrong PIN attempts.
+ * - Wrapped data key is NEVER overwritten if unwrapping fails, protecting existing encrypted videos.
+ * - Byte-size-capped thumbnail LRU cache (4 MB max).
  */
 class PrivateVaultManager(
     private val context: Context,
@@ -52,7 +60,9 @@ class PrivateVaultManager(
     @Volatile
     private var activeDataKey: SecretKeySpec? = null
 
-    private val thumbCache = object : LruCache<String, Bitmap>(24) {}
+    private val thumbCache = object : LruCache<String, Bitmap>(MAX_THUMB_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount.coerceAtLeast(1)
+    }
 
     fun isUnlocked(): Boolean = activeDataKey != null
 
@@ -69,40 +79,65 @@ class PrivateVaultManager(
     }
 
     suspend fun setupPinAndUnlock(pin: String): Boolean = withContext(Dispatchers.IO) {
-        if (pin.length < 4) return@withContext false
+        if (!isValidPinFormat(pin)) return@withContext false
         val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
         val hash = hashPin(pin, salt)
         preferences.saveVaultPinHash(
             hashBase64 = Base64.encodeToString(hash, Base64.NO_WRAP),
             saltBase64 = Base64.encodeToString(salt, Base64.NO_WRAP)
         )
+        preferences.saveVaultLockoutState(attempts = 0, lockoutUntilMs = 0L)
         activeDataKey = loadOrCreateDataKey()
         activeDataKey != null
     }
 
-    suspend fun verifyPinAndUnlock(pin: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun verifyPinAndUnlock(pin: String): VaultAuthResult = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val (failedAttempts, lockoutUntilMs) = preferences.getVaultLockoutState()
+        if (lockoutUntilMs > now) {
+            val remaining = (((lockoutUntilMs - now) + 999L) / 1000L).toInt().coerceAtLeast(1)
+            return@withContext VaultAuthResult.LockedOut(remaining)
+        }
+
         val (storedHashB64, storedSaltB64, _) = preferences.getVaultCredentials()
-        if (storedHashB64.isBlank() || storedSaltB64.isBlank()) return@withContext false
+        if (storedHashB64.isBlank() || storedSaltB64.isBlank()) {
+            return@withContext VaultAuthResult.InvalidPin(MAX_PIN_ATTEMPTS)
+        }
         val salt = Base64.decode(storedSaltB64, Base64.NO_WRAP)
         val expectedHash = Base64.decode(storedHashB64, Base64.NO_WRAP)
         val actualHash = hashPin(pin, salt)
         val valid = MessageDigest.isEqual(expectedHash, actualHash)
-        if (valid) {
-            activeDataKey = loadOrCreateDataKey()
+        if (!valid) {
+            val nextAttempts = failedAttempts + 1
+            return@withContext if (nextAttempts >= MAX_PIN_ATTEMPTS) {
+                preferences.saveVaultLockoutState(
+                    attempts = 0,
+                    lockoutUntilMs = now + LOCKOUT_DURATION_MS
+                )
+                VaultAuthResult.LockedOut((LOCKOUT_DURATION_MS / 1000L).toInt())
+            } else {
+                preferences.saveVaultLockoutState(attempts = nextAttempts, lockoutUntilMs = 0L)
+                VaultAuthResult.InvalidPin(MAX_PIN_ATTEMPTS - nextAttempts)
+            }
         }
-        valid && activeDataKey != null
+
+        preferences.saveVaultLockoutState(attempts = 0, lockoutUntilMs = 0L)
+        val key = loadOrCreateDataKey() ?: return@withContext VaultAuthResult.KeystoreError
+        activeDataKey = key
+        VaultAuthResult.Success
     }
 
-    suspend fun changePin(currentPin: String, newPin: String): Boolean = withContext(Dispatchers.IO) {
-        if (newPin.length < 4) return@withContext false
-        if (!verifyPinAndUnlock(currentPin)) return@withContext false
+    suspend fun changePin(currentPin: String, newPin: String): VaultAuthResult = withContext(Dispatchers.IO) {
+        if (!isValidPinFormat(newPin)) return@withContext VaultAuthResult.InvalidPin(MAX_PIN_ATTEMPTS)
+        val authResult = verifyPinAndUnlock(currentPin)
+        if (authResult !is VaultAuthResult.Success) return@withContext authResult
         val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
         val hash = hashPin(newPin, salt)
         preferences.saveVaultPinHash(
             hashBase64 = Base64.encodeToString(hash, Base64.NO_WRAP),
             saltBase64 = Base64.encodeToString(salt, Base64.NO_WRAP)
         )
-        true
+        VaultAuthResult.Success
     }
 
     suspend fun encryptVideoIntoVault(
@@ -186,12 +221,14 @@ class PrivateVaultManager(
 
         if (!success) {
             encVideoFile.delete()
+            thumbCache.remove(itemId)
             return@withContext null
         }
 
-        if (thumbBytes != null) {
+        val localThumb = thumbBytes
+        if (localThumb != null) {
             runCatching {
-                val encryptedThumb = encryptSmallBlob(key, thumbBytes!!)
+                val encryptedThumb = encryptSmallBlob(key, localThumb)
                 FileOutputStream(encThumbFile).use { it.write(encryptedThumb) }
             }
         }
@@ -203,8 +240,9 @@ class PrivateVaultManager(
             val srcPath = sourceUri.path
             if (srcPath != null) {
                 val srcFile = File(srcPath)
-                val canonical = srcFile.canonicalPath
-                if (canonical.startsWith(context.filesDir.canonicalPath + File.separator)) {
+                val canonical = runCatching { srcFile.canonicalPath }.getOrNull()
+                val filesCanonical = runCatching { context.filesDir.canonicalPath }.getOrNull()
+                if (canonical != null && filesCanonical != null && canonical.startsWith(filesCanonical + File.separator)) {
                     runCatching { srcFile.delete() }
                 }
             }
@@ -328,8 +366,9 @@ class PrivateVaultManager(
         val (wrappedKeyB64, keyIvB64) = wrappedPair
         val masterKey = getOrCreateAndroidKeyStoreMasterKey() ?: return null
 
+        // NEVER overwrite an existing wrapped key if unwrapping fails — that would permanently lose encrypted files
         if (wrappedKeyB64.isNotBlank() && keyIvB64.isNotBlank()) {
-            val unwrapped = runCatching {
+            return runCatching {
                 val cipher = Cipher.getInstance(AES_GCM)
                 val iv = Base64.decode(keyIvB64, Base64.NO_WRAP)
                 val wrapped = Base64.decode(wrappedKeyB64, Base64.NO_WRAP)
@@ -337,7 +376,6 @@ class PrivateVaultManager(
                 val rawKey = cipher.doFinal(wrapped)
                 SecretKeySpec(rawKey, "AES")
             }.getOrNull()
-            if (unwrapped != null) return unwrapped
         }
 
         val keyGen = KeyGenerator.getInstance("AES").apply { init(256, secureRandom) }
@@ -390,9 +428,18 @@ class PrivateVaultManager(
     }
 
     private fun hashPin(pin: String, salt: ByteArray): ByteArray {
-        val spec = PBEKeySpec(pin.toCharArray(), salt, 100_000, 256)
-        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        val chars = pin.toCharArray()
+        val spec = PBEKeySpec(chars, salt, 100_000, 256)
+        return try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+            chars.fill('\u0000')
+        }
     }
+
+    private fun isValidPinFormat(pin: String): Boolean =
+        pin.length == PIN_LENGTH && pin.all(Char::isDigit)
 
     private fun safeChild(baseDir: File, fileName: String): File? {
         val candidate = File(baseDir, fileName)
@@ -408,12 +455,16 @@ class PrivateVaultManager(
     }
 
     companion object {
+        const val PIN_LENGTH = 4
+        private const val MAX_PIN_ATTEMPTS = 5
+        private const val LOCKOUT_DURATION_MS = 30_000L
+        private const val MAX_THUMB_CACHE_BYTES = 4 * 1024 * 1024 // 4 MB
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val MASTER_KEY_ALIAS = "kinox_vault_master_v1"
         private const val AES_GCM = "AES/GCM/NoPadding"
         private const val GCM_TAG_BITS = 128
         private const val IV_LENGTH = 12
-        private const val CHUNK_SIZE = 256 * 1024 // 256 KB chunks for high-speed streaming encryption
+        private const val CHUNK_SIZE = 256 * 1024
         private val MAGIC_HEADER = byteArrayOf('K'.code.toByte(), 'N'.code.toByte(), 'X'.code.toByte(), 'V'.code.toByte(), '1'.code.toByte())
     }
 }

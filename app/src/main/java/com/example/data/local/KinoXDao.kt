@@ -36,9 +36,6 @@ interface KinoXDao {
     @Query("SELECT * FROM videos")
     suspend fun getAllVideosOnce(): List<VideoEntity>
 
-    @Query("SELECT * FROM videos WHERE folderUri = :folderUri ORDER BY title COLLATE NOCASE ASC")
-    fun observeVideosInFolder(folderUri: String): Flow<List<VideoEntity>>
-
     @Query("SELECT * FROM videos WHERE uri = :uri LIMIT 1")
     suspend fun getVideoByUri(uri: String): VideoEntity?
 
@@ -90,15 +87,6 @@ interface KinoXDao {
 
     @Query("DELETE FROM videos WHERE folderUri = :folderUri")
     suspend fun deleteVideosInFolder(folderUri: String)
-
-    @Query("SELECT * FROM streams ORDER BY lastPlayedAt DESC")
-    fun observeStreams(): Flow<List<StreamEntity>>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertStream(stream: StreamEntity): Long
-
-    @Query("DELETE FROM streams WHERE id = :id")
-    suspend fun deleteStream(id: Long)
 
     // Playlists
     @Query(

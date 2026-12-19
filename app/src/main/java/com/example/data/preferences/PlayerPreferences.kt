@@ -2,6 +2,7 @@ package com.example.data.preferences
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -9,6 +10,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.player.AspectMode
 import com.example.player.DecoderMode
@@ -86,6 +88,9 @@ class PlayerPreferencesRepository(private val context: Context) {
         val VAULT_PIN_SALT = stringPreferencesKey("vault_pin_salt")
         val VAULT_WRAPPED_KEY = stringPreferencesKey("vault_wrapped_key")
         val VAULT_KEY_IV = stringPreferencesKey("vault_key_iv")
+        val VAULT_FAILED_ATTEMPTS = intPreferencesKey("vault_failed_attempts")
+        val VAULT_LOCKOUT_UNTIL_MS = longPreferencesKey("vault_lockout_until_ms")
+        val HIDDEN_VIDEO_URIS = stringSetPreferencesKey("hidden_video_uris")
         val DEMO_DISMISSED = booleanPreferencesKey("demo_dismissed")
     }
 
@@ -125,7 +130,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         )
     }
 
-    suspend fun update(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
+    suspend fun update(block: (MutablePreferences) -> Unit) {
         context.dataStore.edit { block(it) }
     }
 
@@ -133,7 +138,7 @@ class PlayerPreferencesRepository(private val context: Context) {
     suspend fun setDefaultDecoder(mode: DecoderMode) = update { it[Keys.DEFAULT_DECODER] = mode.name }
     suspend fun setDefaultAspectMode(mode: AspectMode) = update { it[Keys.DEFAULT_ASPECT] = mode.name }
     suspend fun setOrientationMode(mode: VideoOrientationMode) = update { it[Keys.ORIENTATION_MODE] = mode.name }
-    suspend fun setDefaultSpeed(speed: Float) = update { it[Keys.DEFAULT_SPEED] = speed }
+    suspend fun setDefaultSpeed(speed: Float) = update { it[Keys.DEFAULT_SPEED] = speed.coerceIn(0.25f, 4.0f) }
     suspend fun setDoubleTapSeekSeconds(sec: Int) = update { it[Keys.DOUBLE_TAP_SEEK_SEC] = sec }
     suspend fun setGestureBrightness(enabled: Boolean) = update { it[Keys.GESTURE_BRIGHTNESS] = enabled }
     suspend fun setGestureVolume(enabled: Boolean) = update { it[Keys.GESTURE_VOLUME] = enabled }
@@ -173,6 +178,29 @@ class PlayerPreferencesRepository(private val context: Context) {
     suspend fun saveVaultWrappedKey(wrappedKeyBase64: String, ivBase64: String) = update {
         it[Keys.VAULT_WRAPPED_KEY] = wrappedKeyBase64
         it[Keys.VAULT_KEY_IV] = ivBase64
+    }
+
+    suspend fun getVaultLockoutState(): Pair<Int, Long> {
+        val prefs = context.dataStore.data.first()
+        return (prefs[Keys.VAULT_FAILED_ATTEMPTS] ?: 0) to (prefs[Keys.VAULT_LOCKOUT_UNTIL_MS] ?: 0L)
+    }
+
+    suspend fun saveVaultLockoutState(attempts: Int, lockoutUntilMs: Long) = update {
+        it[Keys.VAULT_FAILED_ATTEMPTS] = attempts
+        it[Keys.VAULT_LOCKOUT_UNTIL_MS] = lockoutUntilMs
+    }
+
+    suspend fun getHiddenVideoUris(): Set<String> {
+        return context.dataStore.data.first()[Keys.HIDDEN_VIDEO_URIS] ?: emptySet()
+    }
+
+    suspend fun addHiddenVideoUri(uri: String) = update {
+        val current = it[Keys.HIDDEN_VIDEO_URIS] ?: emptySet()
+        it[Keys.HIDDEN_VIDEO_URIS] = current + uri
+    }
+
+    suspend fun clearHiddenVideoUris() = update {
+        it[Keys.HIDDEN_VIDEO_URIS] = emptySet()
     }
 
     suspend fun isDemoDismissed(): Boolean {

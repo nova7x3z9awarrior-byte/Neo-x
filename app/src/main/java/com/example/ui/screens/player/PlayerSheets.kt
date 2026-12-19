@@ -4,15 +4,19 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,14 +26,12 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,7 +63,6 @@ internal enum class ActivePlayerSheet {
     MEDIA_INFO
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PlayerSheetHost(
     activeSheet: ActivePlayerSheet,
@@ -91,33 +92,50 @@ internal fun PlayerSheetHost(
     onOpenMediaInfo: () -> Unit
 ) {
     if (activeSheet == ActivePlayerSheet.NONE) return
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val dismissInteraction = remember { MutableInteractionSource() }
+    val panelInteraction = remember { MutableInteractionSource() }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = SurfaceCarbon,
-        contentColor = InkPrimary,
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-        dragHandle = {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.55f))
+            .clickable(
+                interactionSource = dismissInteraction,
+                indication = null,
+                onClick = onDismiss
+            )
+            .statusBarsPadding()
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .heightIn(max = 520.dp)
+                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                .background(SurfaceCarbon)
+                .clickable(
+                    interactionSource = panelInteraction,
+                    indication = null,
+                    onClick = {}
+                )
+        ) {
             Box(
                 modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
                     .padding(vertical = 8.dp)
                     .width(34.dp)
                     .height(3.dp)
                     .clip(RoundedCornerShape(50))
                     .background(SurfaceBorder)
             )
-        }
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 14.dp)
-                .navigationBarsPadding()
-        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 14.dp)
+                    .navigationBarsPadding()
+            ) {
             when (activeSheet) {
                 ActivePlayerSheet.SPEED -> SpeedSheetContent(
                     speed = playbackState.speed,
@@ -169,6 +187,7 @@ internal fun PlayerSheetHost(
                     accentColor = accentColor
                 )
                 ActivePlayerSheet.NONE -> Unit
+            }
             }
         }
     }

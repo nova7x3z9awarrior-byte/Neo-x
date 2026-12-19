@@ -1,8 +1,5 @@
 package com.example.ui.screens.player
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -116,18 +113,19 @@ internal fun PlayerOsdOverlay(
     val bottomScrim = remember {
         Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f)))
     }
-    val topBarInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout)
-        .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
-    val bottomBarInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
-        .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+    val statusBars = WindowInsets.statusBars
+    val navBars = WindowInsets.navigationBars
+    val cutout = WindowInsets.displayCutout
+    val topBarInsets = remember(statusBars, cutout) {
+        statusBars.union(cutout).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+    }
+    val bottomBarInsets = remember(navBars, cutout) {
+        navBars.union(cutout).only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+    }
 
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(),
-        exit = fadeOut(),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+    if (!visible) return
+
+    Box(modifier = Modifier.fillMaxSize()) {
             // Top Edge Scrim + Cardless Top Controls
             Row(
                 modifier = Modifier
@@ -186,7 +184,7 @@ internal fun PlayerOsdOverlay(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(onClick = onCycleDecoder)
-                        .padding(horizontal = 8.dp, vertical = 10.dp)
+                        .padding(horizontal = 6.dp, vertical = 10.dp)
                         .testTag("decoder_pill_button")
                 )
 
@@ -202,7 +200,7 @@ internal fun PlayerOsdOverlay(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { onOpenSheet(ActivePlayerSheet.SPEED) }
-                        .padding(horizontal = 8.dp, vertical = 10.dp)
+                        .padding(horizontal = 6.dp, vertical = 10.dp)
                         .testTag("speed_pill_button")
                 )
 
@@ -300,7 +298,7 @@ internal fun PlayerOsdOverlay(
                     .fillMaxWidth()
                     .background(bottomScrim)
                     .windowInsetsPadding(bottomBarInsets)
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = 8.dp, vertical = 10.dp)
             ) {
                 PlayerSeekbarRow(
                     positionSecFlow = positionSecFlow,
@@ -309,70 +307,108 @@ internal fun PlayerOsdOverlay(
                     showRemainingTime = showRemainingTime,
                     onToggleRemainingTime = onToggleRemainingTime,
                     onSeekPreview = onSeekPreview,
-                    onSeekCommit = onSeekCommit
+                    onSeekCommit = onSeekCommit,
+                    modifier = Modifier.padding(horizontal = 4.dp)
                 )
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // Spacious 6-button transport row: Lock | Prev | Play/Pause | Next | Aspect | Rotate
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                // Balanced 3-zone transport bar: Lock flush-left | Prev · Play/Pause · Next dead-center | Aspect & Rotate flush-right
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
                 ) {
-                    IconButton(onClick = onLockScreen, modifier = Modifier.testTag("lock_screen_button")) {
-                        Icon(Icons.Rounded.Lock, contentDescription = "Lock screen", tint = InkSecondary)
-                    }
                     IconButton(
-                        onClick = onPrevious,
-                        enabled = hasPrevious,
-                        modifier = Modifier.testTag("previous_video_button")
-                    ) {
-                        Icon(
-                            Icons.Rounded.SkipPrevious,
-                            contentDescription = "Previous video",
-                            tint = if (hasPrevious) InkPrimary else InkSecondary.copy(alpha = 0.35f),
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                    Box(
+                        onClick = onLockScreen,
                         modifier = Modifier
-                            .size(50.dp)
-                            .clip(CircleShape)
-                            .background(accentColor)
-                            .clickable(onClick = onTogglePlayPause)
-                            .testTag("play_pause_button"),
-                        contentAlignment = Alignment.Center
+                            .align(Alignment.CenterStart)
+                            .testTag("lock_screen_button")
                     ) {
                         Icon(
-                            imageVector = if (playbackState.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                            contentDescription = if (playbackState.isPaused) "Play" else "Pause",
-                            tint = InkOnAccent,
-                            modifier = Modifier.size(28.dp)
+                            Icons.Rounded.Lock,
+                            contentDescription = "Lock screen",
+                            tint = InkSecondary,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
-                    IconButton(
-                        onClick = onNext,
-                        enabled = hasNext,
-                        modifier = Modifier.testTag("next_video_button")
+
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            Icons.Rounded.SkipNext,
-                            contentDescription = "Next video",
-                            tint = if (hasNext) InkPrimary else InkSecondary.copy(alpha = 0.35f),
-                            modifier = Modifier.size(28.dp)
-                        )
+                        IconButton(
+                            onClick = onPrevious,
+                            enabled = hasPrevious,
+                            modifier = Modifier.testTag("previous_video_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.SkipPrevious,
+                                contentDescription = "Previous video",
+                                tint = if (hasPrevious) InkPrimary else InkSecondary.copy(alpha = 0.35f),
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(accentColor)
+                                .clickable(onClick = onTogglePlayPause)
+                                .testTag("play_pause_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (playbackState.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                contentDescription = if (playbackState.isPaused) "Play" else "Pause",
+                                tint = InkOnAccent,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onNext,
+                            enabled = hasNext,
+                            modifier = Modifier.testTag("next_video_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.SkipNext,
+                                contentDescription = "Next video",
+                                tint = if (hasNext) InkPrimary else InkSecondary.copy(alpha = 0.35f),
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
                     }
-                    IconButton(onClick = onCycleAspect, modifier = Modifier.testTag("aspect_ratio_button")) {
-                        Icon(Icons.Rounded.AspectRatio, contentDescription = "Aspect ratio", tint = InkPrimary)
-                    }
-                    IconButton(onClick = onRotate, modifier = Modifier.testTag("rotate_screen_button")) {
-                        Icon(Icons.Rounded.ScreenRotation, contentDescription = "Rotate screen", tint = InkPrimary)
+
+                    Row(
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(
+                            onClick = onCycleAspect,
+                            modifier = Modifier.testTag("aspect_ratio_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.AspectRatio,
+                                contentDescription = "Aspect ratio",
+                                tint = InkPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onRotate,
+                            modifier = Modifier.testTag("rotate_screen_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.ScreenRotation,
+                                contentDescription = "Rotate screen",
+                                tint = InkPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
                 }
             }
         }
-    }
 }
 
 /**
@@ -387,7 +423,8 @@ private fun PlayerSeekbarRow(
     showRemainingTime: Boolean,
     onToggleRemainingTime: () -> Unit,
     onSeekPreview: (Double) -> Unit,
-    onSeekCommit: (Double) -> Unit
+    onSeekCommit: (Double) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val livePosSec by positionSecFlow.collectAsStateWithLifecycle()
     var isScrubbing by remember { mutableStateOf(false) }
@@ -400,7 +437,7 @@ private fun PlayerSeekbarRow(
     }
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(

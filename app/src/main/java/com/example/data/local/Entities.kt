@@ -2,6 +2,7 @@ package com.example.data.local
 
 import androidx.compose.runtime.Immutable
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Immutable
@@ -16,7 +17,14 @@ data class FolderEntity(
 )
 
 @Immutable
-@Entity(tableName = "videos")
+@Entity(
+    tableName = "videos",
+    indices = [
+        Index(value = ["folderUri"]),
+        Index(value = ["lastPlayedAt"]),
+        Index(value = ["addedAt"])
+    ]
+)
 data class VideoEntity(
     @PrimaryKey val uri: String,
     val folderUri: String? = null,
@@ -30,16 +38,6 @@ data class VideoEntity(
     val lastPlayedAt: Long = 0L,
     val addedAt: Long = System.currentTimeMillis(),
     val isFavorite: Boolean = false
-)
-
-@Immutable
-@Entity(tableName = "streams")
-data class StreamEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
-    val title: String,
-    val url: String,
-    val lastPositionMs: Long = 0L,
-    val lastPlayedAt: Long = System.currentTimeMillis()
 )
 
 @Immutable

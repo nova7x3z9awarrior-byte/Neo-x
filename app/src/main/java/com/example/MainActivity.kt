@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -13,6 +14,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -42,7 +45,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -179,6 +185,14 @@ class MainActivity : ComponentActivity() {
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent?.action == Intent.ACTION_VIEW) {
             val dataUri = intent.data ?: return
+            if (dataUri.scheme.equals("file", ignoreCase = true)) {
+                val rawPath = dataUri.path ?: return
+                val canonical = runCatching { File(rawPath).canonicalPath }.getOrNull() ?: return
+                val appDataDir = runCatching { File(applicationInfo.dataDir).canonicalPath }.getOrNull()
+                if (appDataDir != null && canonical.startsWith(appDataDir + File.separator)) {
+                    return
+                }
+            }
             viewModel.openExternalUri(dataUri)
         }
     }
@@ -220,15 +234,30 @@ private fun MainShell(
         }
     }
 
-    // Re-scan automatically on resume; keep vault auto-locked when leaving app
+    val playbackQueue by viewModel.playbackQueue.collectAsStateWithLifecycle()
+    val isInPipMode by viewModel.isInPipMode.collectAsStateWithLifecycle()
+    val latestIsPlaying by rememberUpdatedState(playbackQueue != null)
+    val latestIsInPip by rememberUpdatedState(isInPipMode)
+    var suppressNextAutoLock by remember { mutableStateOf(false) }
+
+    // Re-scan automatically on resume; auto-lock vault when leaving app (not during playback, PiP, or picker)
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                val granted = ContextCompat.checkSelfPermission(
-                    context,
-                    requiredVideoPermission
-                ) == PackageManager.PERMISSION_GRANTED
-                viewModel.setMediaPermissionGranted(granted)
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    suppressNextAutoLock = false
+                    val granted = ContextCompat.checkSelfPermission(
+                        context,
+                        requiredVideoPermission
+                    ) == PackageManager.PERMISSION_GRANTED
+                    viewModel.setMediaPermissionGranted(granted)
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    if (!suppressNextAutoLock && !latestIsPlaying && !latestIsInPip) {
+                        viewModel.lockVault()
+                    }
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -292,6 +321,10 @@ private fun MainShell(
         NavHost(
             navController = navController,
             startDestination = KinoXRoutes.HOME,
+            enterTransition = { EnterTransition.None },
+            exitTransition = { ExitTransition.None },
+            popEnterTransition = { EnterTransition.None },
+            popExitTransition = { ExitTransition.None },
             modifier = Modifier
                 .fillMaxSize()
                 .background(ObsidianBg)
@@ -330,7 +363,7 @@ private fun MainShell(
                     },
                     onSearchQueryChange = viewModel::setSearchQuery,
                     onRequestPermission = { permissionLauncher.launch(requiredVideoPermission) },
-                    onRescanAll = { viewModel.scanDeviceFolders(forceDemoIfEmpty = folders.isEmpty()) },
+                    onRescanAll = { viewModel.scanDeviceFolders() },
                     onRescanFolder = viewModel::rescanFolder,
                     onRemoveFolder = viewModel::removeFolder,
                     onPlayVideo = { video: VideoEntity, queue: List<VideoEntity> ->
@@ -393,6 +426,7 @@ private fun MainShell(
                     onRestoreVaultVideo = viewModel::restoreVaultVideo,
                     onDeleteVaultVideo = viewModel::deleteVaultVideo,
                     onClearError = viewModel::clearVaultError,
+                    onSuppressNextAutoLock = { suppressNextAutoLock = true },
                     onBack = { navController.popBackStack() }
                 )
             }

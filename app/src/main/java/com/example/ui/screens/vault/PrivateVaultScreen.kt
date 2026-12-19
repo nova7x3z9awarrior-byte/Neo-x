@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockReset
 import androidx.compose.material.icons.rounded.Shield
@@ -71,13 +72,14 @@ fun PrivateVaultScreen(
     loadThumbnail: suspend (VaultVideoEntity) -> Bitmap?,
     onSetupPin: (String) -> Unit,
     onUnlockPin: (String) -> Unit,
-    onChangePin: (String, String) -> Unit,
+    onChangePin: (String, String, (Boolean) -> Unit) -> Unit,
     onLockVault: () -> Unit,
     onImportPickedVideos: (List<Uri>) -> Unit,
     onPlayVaultVideo: (VaultVideoEntity) -> Unit,
     onRestoreVaultVideo: (VaultVideoEntity) -> Unit,
     onDeleteVaultVideo: (VaultVideoEntity) -> Unit,
     onClearError: () -> Unit,
+    onSuppressNextAutoLock: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -124,6 +126,7 @@ fun PrivateVaultScreen(
             if (!isVaultLocked && hasVaultPin) {
                 IconButton(
                     onClick = {
+                        onSuppressNextAutoLock()
                         mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                     },
                     modifier = Modifier.testTag("vault_add_button")
@@ -154,6 +157,33 @@ fun PrivateVaultScreen(
                 CircularProgressIndicator(color = accentColor, strokeWidth = 2.5.dp, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(10.dp))
                 Text("Encrypting / decrypting securely...", style = MaterialTheme.typography.labelMedium, color = InkSecondary)
+            }
+        }
+
+        if (!isVaultLocked && hasVaultPin && !vaultError.isNullOrBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(SurfaceElevated)
+                    .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = vaultError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onClearError) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Dismiss message",
+                        tint = InkSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
 
@@ -194,6 +224,7 @@ fun PrivateVaultScreen(
                         .clip(RoundedCornerShape(12.dp))
                         .background(accentColor)
                         .clickable {
+                            onSuppressNextAutoLock()
                             mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
                         }
                         .padding(horizontal = 20.dp, vertical = 12.dp),
@@ -227,11 +258,19 @@ fun PrivateVaultScreen(
     if (showChangePinDialog) {
         ChangePinDialog(
             accentColor = accentColor,
+            errorMessage = vaultError,
+            isBusy = isBusy,
+            onClearError = onClearError,
             onSave = { oldPin, newPin ->
-                onChangePin(oldPin, newPin)
-                showChangePinDialog = false
+                onClearError()
+                onChangePin(oldPin, newPin) { ok ->
+                    if (ok) showChangePinDialog = false
+                }
             },
-            onDismiss = { showChangePinDialog = false }
+            onDismiss = {
+                onClearError()
+                showChangePinDialog = false
+            }
         )
     }
 }
@@ -239,11 +278,17 @@ fun PrivateVaultScreen(
 @Composable
 private fun ChangePinDialog(
     accentColor: Color,
+    errorMessage: String?,
+    isBusy: Boolean,
+    onClearError: () -> Unit,
     onSave: (String, String) -> Unit,
     onDismiss: () -> Unit
 ) {
     var oldPin by remember { mutableStateOf("") }
     var newPin by remember { mutableStateOf("") }
+    var localError by remember { mutableStateOf<String?>(null) }
+    val displayError = localError ?: errorMessage
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = SurfaceElevated,
@@ -252,21 +297,49 @@ private fun ChangePinDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = oldPin,
-                    onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) oldPin = it },
-                    label = { Text("Current PIN") },
-                    singleLine = true
+                    onValueChange = {
+                        if (it.length <= 4 && it.all(Char::isDigit)) {
+                            oldPin = it
+                            localError = null
+                            onClearError()
+                        }
+                    },
+                    label = { Text("Current 4-digit PIN") },
+                    singleLine = true,
+                    isError = !displayError.isNullOrBlank()
                 )
                 OutlinedTextField(
                     value = newPin,
-                    onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) newPin = it },
-                    label = { Text("New PIN (4–6 digits)") },
+                    onValueChange = {
+                        if (it.length <= 4 && it.all(Char::isDigit)) {
+                            newPin = it
+                            localError = null
+                            onClearError()
+                        }
+                    },
+                    label = { Text("New 4-digit PIN") },
                     singleLine = true
                 )
+                if (!displayError.isNullOrBlank()) {
+                    Text(
+                        text = displayError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SignalCoral
+                    )
+                }
             }
         },
         confirmButton = {
             TextButton(
-                onClick = { if (oldPin.length >= 4 && newPin.length >= 4) onSave(oldPin, newPin) }
+                enabled = !isBusy,
+                onClick = {
+                    when {
+                        oldPin.length != 4 -> localError = "Enter your 4-digit current PIN."
+                        newPin.length != 4 -> localError = "New PIN must be exactly 4 digits."
+                        oldPin == newPin -> localError = "New PIN must be different from current PIN."
+                        else -> onSave(oldPin, newPin)
+                    }
+                }
             ) {
                 Text("Save PIN", color = accentColor)
             }

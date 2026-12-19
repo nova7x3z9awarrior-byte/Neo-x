@@ -9,7 +9,6 @@ import com.example.data.local.KinoXDao
 import com.example.data.local.PlaylistEntity
 import com.example.data.local.PlaylistVideoCrossRef
 import com.example.data.local.PlaylistWithCount
-import com.example.data.local.StreamEntity
 import com.example.data.local.VaultVideoEntity
 import com.example.data.local.VideoEntity
 import com.example.data.preferences.PlayerPreferencesRepository
@@ -32,7 +31,6 @@ class MediaRepository(
 
     val foldersFlow: Flow<List<FolderEntity>> = dao.observeFolders()
     val videosFlow: Flow<List<VideoEntity>> = dao.observeAllVideos()
-    val streamsFlow: Flow<List<StreamEntity>> = dao.observeStreams()
     val playlistsFlow: Flow<List<PlaylistWithCount>> = dao.observePlaylistsWithCounts()
     val vaultVideosFlow: Flow<List<VaultVideoEntity>> = dao.observeVaultVideos()
     val vaultCountFlow: Flow<Int> = dao.observeVaultCount()
@@ -44,7 +42,8 @@ class MediaRepository(
         scanMutex.withLock {
             val existingVideosByUri = dao.getAllVideosOnce().associateBy { it.uri }
             val existingFoldersByUri = dao.getFoldersOnce().associateBy { it.treeUri }
-            val result = scanner.scanDeviceMediaStore(existingVideosByUri, existingFoldersByUri)
+            val hiddenUris = preferences.getHiddenVideoUris()
+            val result = scanner.scanDeviceMediaStore(existingVideosByUri, existingFoldersByUri, hiddenUris)
             dao.replaceMediaStoreSnapshot(result.videos, result.folders)
             result.videos.size
         }
@@ -135,8 +134,13 @@ class MediaRepository(
     }
 
     suspend fun removeVideo(uri: String) = withContext(Dispatchers.IO) {
+        val folderUri = dao.getVideoByUri(uri)?.folderUri
+        if (uri.startsWith("content://")) {
+            preferences.addHiddenVideoUri(uri)
+        }
         dao.removeVideoFromAllPlaylists(uri)
         dao.deleteVideo(uri)
+        folderUri?.let { refreshFolderCount(it) }
     }
 
     // Playlists

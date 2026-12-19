@@ -66,7 +66,15 @@ class KinoXMpvView @JvmOverloads constructor(
         initialSubColor = subColorHex
         initialSubBold = subBold
 
-        runCatching { Utils.copyAssets(context) }
+        if (!assetsCopied) {
+            synchronized(this@KinoXMpvView::class.java) {
+                if (!assetsCopied) {
+                    if (runCatching { Utils.copyAssets(context.applicationContext) }.isSuccess) {
+                        assetsCopied = true
+                    }
+                }
+            }
+        }
 
         val configDir = File(context.filesDir, "mpv_config").apply { mkdirs() }.absolutePath
         val cacheDir = File(context.cacheDir, "mpv_cache").apply { mkdirs() }.absolutePath
@@ -177,7 +185,6 @@ class KinoXMpvView @JvmOverloads constructor(
                 isFileLoaded = false,
                 isCompleted = false,
                 isBuffering = true,
-                positionSec = startPositionSec,
                 errorMessage = null,
                 abRepeatA = null,
                 abRepeatB = null
@@ -619,6 +626,8 @@ class KinoXMpvView @JvmOverloads constructor(
     }
 
     companion object {
+        @Volatile
+        private var assetsCopied: Boolean = false
         private const val STATS_THROTTLE_MS = 800L
         private const val POS_UPDATE_DELTA_SEC = 0.20
         private const val SEEK_PREVIEW_THROTTLE_MS = 85L
