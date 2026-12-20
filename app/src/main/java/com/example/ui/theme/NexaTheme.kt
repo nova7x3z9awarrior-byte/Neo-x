@@ -388,25 +388,29 @@ fun NexaFolderLockIcon(
         val stroke = 1.9f * sx
 
         val folderPath = Path().apply {
-            moveTo(2.5f * sx, 6.5f * sy)
-            quadraticTo(2.5f * sx, 4.5f * sy, 4.5f * sx, 4.5f * sy)
-            lineTo(9.2f * sx, 4.5f * sy)
-            lineTo(11.3f * sx, 6.8f * sy)
-            lineTo(19.5f * sx, 6.8f * sy)
-            quadraticTo(21.5f * sx, 6.8f * sy, 21.5f * sx, 8.8f * sy)
-            lineTo(21.5f * sx, 17.5f * sy)
-            quadraticTo(21.5f * sx, 19.5f * sy, 19.5f * sx, 19.5f * sy)
-            lineTo(4.5f * sx, 19.5f * sy)
-            quadraticTo(2.5f * sx, 19.5f * sy, 2.5f * sx, 17.5f * sy)
+            moveTo(2.4f * sx, 6.2f * sy)
+            quadraticTo(2.4f * sx, 4.4f * sy, 4.2f * sx, 4.4f * sy)
+            lineTo(9.0f * sx, 4.4f * sy)
+            lineTo(11.1f * sx, 6.7f * sy)
+            lineTo(19.8f * sx, 6.7f * sy)
+            quadraticTo(21.6f * sx, 6.7f * sy, 21.6f * sx, 8.5f * sy)
+            lineTo(21.6f * sx, 17.8f * sy)
+            quadraticTo(21.6f * sx, 19.6f * sy, 19.8f * sx, 19.6f * sy)
+            lineTo(4.2f * sx, 19.6f * sy)
+            quadraticTo(2.4f * sx, 19.6f * sy, 2.4f * sx, 17.8f * sy)
             close()
         }
-        drawPath(folderPath, color = tint, style = Stroke(width = stroke))
+        drawPath(
+            folderPath,
+            color = tint,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
+        )
 
-        // Inner padlock body + shackle in lower-right inside folder
+        // Solid lock body + crisp arch in lower-right inside folder
         drawRoundRect(
             color = tint,
-            topLeft = Offset(13.2f * sx, 13.0f * sy),
-            size = Size(5.6f * sx, 4.2f * sy),
+            topLeft = Offset(13.0f * sx, 12.8f * sy),
+            size = Size(5.8f * sx, 4.4f * sy),
             cornerRadius = CornerRadius(1.0f * sx, 1.0f * sy)
         )
         drawArc(
@@ -414,10 +418,11 @@ fun NexaFolderLockIcon(
             startAngle = 180f,
             sweepAngle = 180f,
             useCenter = false,
-            topLeft = Offset(14.3f * sx, 10.2f * sy),
-            size = Size(3.4f * sx, 3.6f * sy),
-            style = Stroke(width = 1.4f * sx, cap = StrokeCap.Round)
+            topLeft = Offset(14.15f * sx, 9.9f * sy),
+            size = Size(3.5f * sx, 3.8f * sy),
+            style = Stroke(width = 1.45f * sx, cap = StrokeCap.Round)
         )
     }
 }
+
 

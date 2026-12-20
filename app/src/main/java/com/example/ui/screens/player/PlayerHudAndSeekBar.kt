@@ -57,6 +57,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import android.os.SystemClock
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -412,10 +413,56 @@ internal fun CenterGestureHud(
     intValue: Int,
     seekTargetSec: Double,
     seekDeltaSec: Double,
+    durationSec: Double = 0.0,
     badgeText: String,
     accentColor: Color,
     modifier: Modifier = Modifier
 ) {
+    if (hudType == GestureHudType.SEEK) {
+        val textShadow = remember {
+            Shadow(
+                color = Color.Black.copy(alpha = 0.85f),
+                offset = Offset(0f, 2f),
+                blurRadius = 10f
+            )
+        }
+        val targetText = formatDurationSeconds(seekTargetSec)
+        val timeLine = if (durationSec > 0.0) {
+            "$targetText / ${formatDurationSeconds(durationSec)}"
+        } else {
+            targetText
+        }
+        Column(
+            modifier = modifier.padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = "[${formatSignedDeltaSeconds(seekDeltaSec)}]",
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 23.sp,
+                    shadow = textShadow
+                ),
+                color = Color.White,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = timeLine,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 18.sp,
+                    shadow = textShadow
+                ),
+                color = Color.White.copy(alpha = 0.84f),
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+        return
+    }
+
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(22.dp))
@@ -425,31 +472,6 @@ internal fun CenterGestureHud(
         contentAlignment = Alignment.Center
     ) {
         when (hudType) {
-            GestureHudType.SEEK -> {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = formatDurationSeconds(seekTargetSec),
-                        style = MaterialTheme.typography.headlineMedium.copy(
-                            fontFamily = JetBrainsMonoFamily,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = InkPrimary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = formatSignedDeltaSeconds(seekDeltaSec),
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontFamily = JetBrainsMonoFamily,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = accentColor,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
             GestureHudType.DOUBLE_TAP_REW -> {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -590,7 +612,7 @@ internal fun KinoXDotSeekBar(
             cornerRadius = corner
         )
 
-        // Active fill: #FF4518
+        // Active fill
         if (cx > 0f) {
             drawRoundRect(
                 color = accentColor,
@@ -600,8 +622,9 @@ internal fun KinoXDotSeekBar(
             )
         }
 
-        // Thumb: 16dp white circle with 3dp #FF4518 border
+        // Thumb with soft contrast halo + ring
         val center = Offset(cx, cy)
+        drawCircle(color = Color.Black.copy(alpha = 0.35f), radius = outerRadius + 1.5.dp.toPx(), center = center)
         drawCircle(color = Color.White, radius = innerRadius, center = center)
         drawCircle(
             color = accentColor,

@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -32,7 +33,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
@@ -41,7 +41,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,6 +88,9 @@ internal fun FoldersContent(
     isScanning: Boolean,
     selectedFolderUris: Set<String>,
     accentColor: Color,
+    scrollKey: String = "folders_${viewSize.name}",
+    onGetSavedScroll: (String) -> Pair<Int, Int> = { 0 to 0 },
+    onSaveScroll: (String, Int, Int) -> Unit = { _, _, _ -> },
     onOpenFolder: (FolderEntity) -> Unit,
     onToggleSelectFolder: (FolderEntity) -> Unit,
     onLongPressFolder: (FolderEntity) -> Unit,
@@ -131,27 +137,89 @@ internal fun FoldersContent(
     }
 
     val isSelectionMode = selectedFolderUris.isNotEmpty()
-    val listState = rememberLazyListState()
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val isWide = maxWidth >= 600.dp
-        when (viewSize) {
-            FolderViewSize.LIST -> {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    LazyColumn(
-                        state = listState,
+    key(scrollKey) {
+        val initialScroll = remember(scrollKey) { onGetSavedScroll(scrollKey) }
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isWide = maxWidth >= 600.dp
+            when (viewSize) {
+                FolderViewSize.LIST -> {
+                    val listState = rememberLazyListState(
+                        initialFirstVisibleItemIndex = initialScroll.first,
+                        initialFirstVisibleItemScrollOffset = initialScroll.second
+                    )
+                    LaunchedEffect(scrollKey, listState) {
+                        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                            .collect { (idx, off) -> onSaveScroll(scrollKey, idx, off) }
+                    }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(bottom = 96.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            itemsIndexed(
+                                items = folders,
+                                key = { _, it -> it.treeUri },
+                                contentType = { _, _ -> "folder_list" }
+                            ) { index, folder ->
+                                FolderFlatRow(
+                                    folder = folder,
+                                    folderSizeBytes = folderSizesBytes[folder.treeUri] ?: 0L,
+                                    colorIndex = index,
+                                    isSelectionMode = isSelectionMode,
+                                    isSelected = folder.treeUri in selectedFolderUris,
+                                    onClick = {
+                                        if (isSelectionMode) onToggleSelectFolder(folder)
+                                        else onOpenFolder(folder)
+                                    },
+                                    onLongClick = { onLongPressFolder(folder) },
+                                    onMoreClick = { onFolderMoreClick(folder) }
+                                )
+                            }
+                        }
+                        LazyColumnFastScroller(
+                            listState = listState,
+                            totalItems = folders.size,
+                            accentColor = accentColor,
+                            modifier = Modifier.align(Alignment.CenterEnd)
+                        )
+                    }
+                }
+                FolderViewSize.COMPACT, FolderViewSize.LARGE -> {
+                    val isLarge = viewSize == FolderViewSize.LARGE
+                    val columns = when {
+                        isLarge && isWide -> 2
+                        isLarge -> 1
+                        isWide -> 3
+                        else -> 2
+                    }
+                    val gridState = rememberLazyGridState(
+                        initialFirstVisibleItemIndex = initialScroll.first,
+                        initialFirstVisibleItemScrollOffset = initialScroll.second
+                    )
+                    LaunchedEffect(scrollKey, gridState) {
+                        snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+                            .collect { (idx, off) -> onSaveScroll(scrollKey, idx, off) }
+                    }
+                    LazyVerticalGrid(
+                        state = gridState,
+                        columns = GridCells.Fixed(columns),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                         contentPadding = PaddingValues(bottom = 96.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         itemsIndexed(
                             items = folders,
                             key = { _, it -> it.treeUri },
-                            contentType = { _, _ -> "folder_list" }
+                            contentType = { _, _ -> if (isLarge) "folder_large" else "folder_compact" }
                         ) { index, folder ->
-                            FolderFlatRow(
+                            FolderTabTile(
                                 folder = folder,
                                 folderSizeBytes = folderSizesBytes[folder.treeUri] ?: 0L,
                                 colorIndex = index,
+                                isLarge = isLarge,
                                 isSelectionMode = isSelectionMode,
                                 isSelected = folder.treeUri in selectedFolderUris,
                                 onClick = {
@@ -163,49 +231,6 @@ internal fun FoldersContent(
                             )
                         }
                     }
-                    LazyColumnFastScroller(
-                        listState = listState,
-                        totalItems = folders.size,
-                        accentColor = accentColor,
-                        modifier = Modifier.align(Alignment.CenterEnd)
-                    )
-                }
-            }
-            FolderViewSize.COMPACT, FolderViewSize.LARGE -> {
-                val isLarge = viewSize == FolderViewSize.LARGE
-                val columns = when {
-                    isLarge && isWide -> 2
-                    isLarge -> 1
-                    isWide -> 3
-                    else -> 2
-                }
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(columns),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(bottom = 96.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    itemsIndexed(
-                        items = folders,
-                        key = { _, it -> it.treeUri },
-                        contentType = { _, _ -> if (isLarge) "folder_large" else "folder_compact" }
-                    ) { index, folder ->
-                        FolderTabTile(
-                            folder = folder,
-                            folderSizeBytes = folderSizesBytes[folder.treeUri] ?: 0L,
-                            colorIndex = index,
-                            isLarge = isLarge,
-                            isSelectionMode = isSelectionMode,
-                            isSelected = folder.treeUri in selectedFolderUris,
-                            onClick = {
-                                if (isSelectionMode) onToggleSelectFolder(folder)
-                                else onOpenFolder(folder)
-                            },
-                            onLongClick = { onLongPressFolder(folder) },
-                            onMoreClick = { onFolderMoreClick(folder) }
-                        )
-                    }
                 }
             }
         }
@@ -216,15 +241,29 @@ internal fun FoldersContent(
 internal fun PlaylistsContent(
     playlists: List<PlaylistWithCount>,
     accentColor: Color,
+    scrollKey: String = "playlists_root",
+    onGetSavedScroll: (String) -> Pair<Int, Int> = { 0 to 0 },
+    onSaveScroll: (String, Int, Int) -> Unit = { _, _, _ -> },
     onCreateNewClick: () -> Unit,
     onOpenPlaylist: (PlaylistWithCount) -> Unit,
     onDeletePlaylist: (PlaylistWithCount) -> Unit
 ) {
     val palette = NexaTheme.colors
-    LazyColumn(
-        contentPadding = PaddingValues(bottom = 96.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
+    key(scrollKey) {
+        val initialScroll = remember(scrollKey) { onGetSavedScroll(scrollKey) }
+        val listState = rememberLazyListState(
+            initialFirstVisibleItemIndex = initialScroll.first,
+            initialFirstVisibleItemScrollOffset = initialScroll.second
+        )
+        LaunchedEffect(scrollKey, listState) {
+            snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                .collect { (idx, off) -> onSaveScroll(scrollKey, idx, off) }
+        }
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(bottom = 96.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
         item(key = "new_playlist_action", contentType = "action") {
             Row(
                 modifier = Modifier
@@ -330,6 +369,7 @@ internal fun PlaylistsContent(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -340,6 +380,9 @@ internal fun VideoFlatList(
     selectedVideoUris: Set<String>,
     imageLoader: ImageLoader,
     accentColor: Color,
+    scrollKey: String = "videos",
+    onGetSavedScroll: (String) -> Pair<Int, Int> = { 0 to 0 },
+    onSaveScroll: (String, Int, Int) -> Unit = { _, _, _ -> },
     emptyTitle: String,
     emptySubtitle: String,
     emptyActionLabel: String,
@@ -365,41 +408,52 @@ internal fun VideoFlatList(
         videos.filter { it.lastPlayedAt > 0L }.maxByOrNull { it.lastPlayedAt }?.uri
     }
     val isSelectionMode = selectedVideoUris.isNotEmpty()
-    val listState = rememberLazyListState()
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            contentPadding = PaddingValues(bottom = 96.dp),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            items(videos, key = { it.uri }, contentType = { "video_row" }) { video ->
-                val folderName = video.folderUri?.let { folderNamesByUri[it] }.orEmpty()
-                VideoFlatRow(
-                    video = video,
-                    folderName = folderName,
-                    detailedBadges = detailedBadges,
-                    isActiveResume = video.uri == lastPlayedUri,
-                    isSelectionMode = isSelectionMode,
-                    isSelected = video.uri in selectedVideoUris,
-                    imageLoader = imageLoader,
-                    accentColor = accentColor,
-                    onClick = {
-                        if (isSelectionMode) onToggleSelectVideo(video)
-                        else onPlayVideo(video)
-                    },
-                    onLongClick = { onLongPressVideo(video) },
-                    onMoreClick = { onMoreClick(video) }
-                )
-                HorizontalDivider(color = palette.lineSubtle, thickness = 0.8.dp)
-            }
-        }
-        LazyColumnFastScroller(
-            listState = listState,
-            totalItems = videos.size,
-            accentColor = accentColor,
-            modifier = Modifier.align(Alignment.CenterEnd)
+    key(scrollKey) {
+        val initialScroll = remember(scrollKey) { onGetSavedScroll(scrollKey) }
+        val listState = rememberLazyListState(
+            initialFirstVisibleItemIndex = initialScroll.first,
+            initialFirstVisibleItemScrollOffset = initialScroll.second
         )
+        LaunchedEffect(scrollKey, listState) {
+            snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                .collect { (idx, off) -> onSaveScroll(scrollKey, idx, off) }
+        }
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(bottom = 96.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(videos, key = { it.uri }, contentType = { "video_row" }) { video ->
+                    val folderName = video.folderUri?.let { folderNamesByUri[it] }.orEmpty()
+                    VideoFlatRow(
+                        video = video,
+                        folderName = folderName,
+                        detailedBadges = detailedBadges,
+                        isActiveResume = video.uri == lastPlayedUri,
+                        isSelectionMode = isSelectionMode,
+                        isSelected = video.uri in selectedVideoUris,
+                        imageLoader = imageLoader,
+                        accentColor = accentColor,
+                        onClick = {
+                            if (isSelectionMode) onToggleSelectVideo(video)
+                            else onPlayVideo(video)
+                        },
+                        onLongClick = { onLongPressVideo(video) },
+                        onMoreClick = { onMoreClick(video) }
+                    )
+                    HorizontalDivider(color = palette.lineSubtle, thickness = 0.8.dp)
+                }
+            }
+            LazyColumnFastScroller(
+                listState = listState,
+                totalItems = videos.size,
+                accentColor = accentColor,
+                modifier = Modifier.align(Alignment.CenterEnd)
+            )
+        }
     }
 }
 

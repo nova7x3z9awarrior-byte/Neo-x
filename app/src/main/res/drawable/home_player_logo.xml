@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Home Player Logo (Android Vector Drawable)
+  ============================================================
+  Designed for:
+    1) Launcher / Adaptive Icon (108dp x 108dp with 66dp safe zone)
+    2) Android 12+ Splash Screen (windowSplashScreenAnimatedIcon)
+
+  Splash Screen Background (colors.xml):
+    <color name="home_player_bg">#0A0A0A</color>
+
+  themes.xml (Android 12+ SplashScreen API):
+    <item name="windowSplashScreenBackground">@color/home_player_bg</item>
+    <item name="windowSplashScreenAnimatedIcon">@drawable/home_player_logo</item>
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Solid Dark Background (#0A0A0A) matching player & splash screen -->
+    <path
+        android:name="background"
+        android:fillColor="#0A0A0A"
+        android:pathData="M 0,0 L 108,0 L 108,108 L 0,108 Z" />
+
+    <!-- Centered Play Triangle (#C7FF2E) inside 66dp safe zone -->
+    <group
+        android:name="logo_group"
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.96"
+        android:scaleY="0.96">
+
+        <path
+            android:name="play_triangle"
+            android:fillColor="#C7FF2E"
+            android:pathData="M 33.50,33.50 Q 33.50,25.00 40.83,29.30 L 75.67,49.70 Q 83.00,54.00 75.67,58.30 L 40.83,78.70 Q 33.50,83.00 33.50,74.50 Z" />
+
+        <!-- Smooth Minimalist Off-White Sound Wave (#F7F7F1) -->
+        <path
+            android:name="sound_wave"
+            android:fillColor="#00000000"
+            android:strokeColor="#F7F7F1"
+            android:strokeWidth="3.3"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M 39.2,54.5 C 42.2,54.5 43.2,52.8 44.6,49.8 C 46.2,46.2 47.4,43.8 49.4,43.8 C 51.6,43.8 52.8,47.8 53.9,54.4 C 55.0,60.8 56.1,64.8 58.1,64.8 C 60.0,64.8 61.1,60.5 62.3,55.2 C 63.3,50.8 64.4,48.6 66.0,48.6 C 67.6,48.6 68.7,51.6 69.8,54.6 C 70.6,56.8 71.5,57.4 72.8,56.4 C 73.9,55.5 74.9,54.2 76.2,54.2" />
+    </group>
+
+</vector>

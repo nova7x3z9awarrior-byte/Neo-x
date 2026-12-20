@@ -125,6 +125,15 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     var sessionGeneration: Int = 0
         private set
 
+    private val savedScrollPositions = mutableMapOf<String, Pair<Int, Int>>()
+
+    fun getSavedScrollPosition(key: String): Pair<Int, Int> =
+        savedScrollPositions[key] ?: (0 to 0)
+
+    fun saveScrollPosition(key: String, index: Int, offset: Int) {
+        savedScrollPositions[key] = index to offset
+    }
+
     // Unfiltered videos with applied user rename overrides, hidden-item filtering & extension display
     val rawVideos: StateFlow<List<VideoEntity>> = combine(
         repository.videosFlow,
@@ -947,7 +956,27 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveVideoProgress(uri: String, positionMs: Long, durationMs: Long) {
         if (isVaultStreamUri(uri)) return
-        viewModelScope.launch { repository.saveProgress(uri, positionMs, durationMs) }
+        val safePos = positionMs.coerceAtLeast(0L)
+        val now = System.currentTimeMillis()
+        _playbackQueue.value?.let { q ->
+            var changed = false
+            val updatedItems = q.items.map { item ->
+                if (item.uri == uri) {
+                    changed = true
+                    item.copy(
+                        lastPositionMs = safePos,
+                        durationMs = if (durationMs > 0L) durationMs else item.durationMs,
+                        lastPlayedAt = now
+                    )
+                } else {
+                    item
+                }
+            }
+            if (changed) {
+                _playbackQueue.value = q.copy(items = updatedItems)
+            }
+        }
+        viewModelScope.launch { repository.saveProgress(uri, safePos, durationMs) }
     }
 
     fun deleteVideoEntry(video: VideoEntity) {
@@ -1066,8 +1095,8 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         return when (order) {
             SortOrder.NAME_ASC -> list.sortedBy { it.title.lowercase() }
             SortOrder.NAME_DESC -> list.sortedByDescending { it.title.lowercase() }
-            SortOrder.DATE_DESC -> list.sortedByDescending { maxOf(it.lastPlayedAt, it.addedAt) }
-            SortOrder.DATE_ASC -> list.sortedBy { maxOf(it.lastPlayedAt, it.addedAt) }
+            SortOrder.DATE_DESC -> list.sortedByDescending { it.addedAt }
+            SortOrder.DATE_ASC -> list.sortedBy { it.addedAt }
             SortOrder.SIZE_DESC -> list.sortedByDescending { it.sizeBytes }
             SortOrder.SIZE_ASC -> list.sortedBy { it.sizeBytes }
         }

@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.io.File
+import java.util.Locale
 import kotlin.math.abs
 
 class KinoXMpvView @JvmOverloads constructor(
@@ -256,6 +257,12 @@ class KinoXMpvView @JvmOverloads constructor(
                 val queuedPath = pendingFilePath
                 pendingFilePath = null
                 if (queuedPath != null) {
+                    val startOpt = if (pendingStartSec > 0.5) {
+                        String.format(Locale.US, "%.2f", pendingStartSec)
+                    } else {
+                        "none"
+                    }
+                    mpv.setPropertyString("start", startOpt)
                     mpv.command("loadfile", queuedPath)
                     mpv.setPropertyBoolean("pause", false)
                 }
@@ -361,6 +368,12 @@ class KinoXMpvView @JvmOverloads constructor(
             if (!isEngineInitialized || isDestroyed) return@synchronized false
             runCatching {
                 if (isSurfaceAttached) {
+                    val startOpt = if (pendingStartSec > 0.5) {
+                        String.format(Locale.US, "%.2f", pendingStartSec)
+                    } else {
+                        "none"
+                    }
+                    mpv.setPropertyString("start", startOpt)
                     mpv.command("loadfile", targetPath)
                     mpv.setPropertyBoolean("pause", false)
                 } else {
@@ -821,6 +834,9 @@ class KinoXMpvView @JvmOverloads constructor(
             "time-pos" -> {
                 val now = SystemClock.elapsedRealtime()
                 if (now < seekLockUntilMs) return
+                if (pendingStartSec > 0.5 && !_playbackState.value.isFileLoaded && value < (pendingStartSec - 2.0)) {
+                    return
+                }
                 if (lastEmittedPosSec < 0.0 || abs(value - lastEmittedPosSec) >= POS_UPDATE_DELTA_SEC) {
                     lastEmittedPosSec = value
                     _positionSec.value = value
@@ -864,10 +880,20 @@ class KinoXMpvView @JvmOverloads constructor(
             }
             MPV.mpvEvent.MPV_EVENT_FILE_LOADED -> {
                 _playbackState.update { it.copy(isFileLoaded = true, isBuffering = false, isCompleted = false) }
-                if (pendingStartSec > 1.0) {
-                    val startAt = pendingStartSec
-                    pendingStartSec = 0.0
-                    seekTo(startAt)
+                val startAt = pendingStartSec
+                pendingStartSec = 0.0
+                withMpv { mpv.setPropertyString("start", "none") }
+                if (startAt > 0.5) {
+                    val actualPos = synchronized(mpvLock) {
+                        if (!isEngineInitialized || isDestroyed) null
+                        else runCatching { mpv.getPropertyDouble("time-pos") }.getOrNull()
+                    }
+                    if (actualPos == null || abs(actualPos - startAt) > 2.0) {
+                        seekTo(startAt)
+                    } else {
+                        lastEmittedPosSec = actualPos
+                        _positionSec.value = actualPos
+                    }
                 }
                 refreshTracks()
                 refreshStats(force = true)

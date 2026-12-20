@@ -42,7 +42,6 @@ import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lock
@@ -52,7 +51,6 @@ import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -80,8 +78,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,13 +101,13 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Exact HTML Reference Video Player UI (ZERO animations, Queue removed):
+ * Interactive Video Player HUD Overlay:
  * - Scrims: top 36%, radial center, bottom 44%
- * - Top single header-row: Back chevron + HW pill + right-fading Title + Screenshot / Mute / Rotate
- * - Center controls: pure white Prev / Play-Pause (NO orange circle box) / Next
- * - Bottom Row 1 (above-bar-row): Lock (left, stays anchored when locked) + 7 tool icons (right)
- * - Bottom Row 2 (bottom-progress-area): inline current time + 4dp/#FF4518/16dp-white-thumb SeekBar + remaining time
- * - Respects display cutout & ignoring-visibility status/navigation bars on all edges (safe in landscape 3-button nav).
+ * - Top single header-row: Back chevron + theme-tinted HW pill + right-fading Title + Screenshot / Mute / Rotate
+ * - Bottom Row 1 (above-bar-row): Right-aligned 6 tools (Audio, CC, Night/Audio, PiP, Speed, Playback Tools)
+ * - Bottom Row 2 (bottom-progress-area): inline current time + pure white SeekBar + remaining/total time
+ * - Bottom Row 3 (below-bar-row): Lock (left, stays anchored when locked) + white Prev / Play-Pause / Next (center) + Aspect Ratio (right)
+ * - Respects display cutout & ignoring-visibility status/navigation bars on all edges.
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -205,11 +206,13 @@ internal fun PlayerOsdOverlay(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isLandscape = maxWidth >= maxHeight
+        val isCompactWidth = maxWidth < 360.dp
         val hPadding = if (isLandscape) 22.dp else 14.dp
-        val bottomPadding = if (isLandscape) 14.dp else 16.dp
+        val bottomPadding = if (isLandscape) 12.dp else 14.dp
         val topPadding = if (isLandscape) 12.dp else 10.dp
-        val centerGap = if (isLandscape) 56.dp else 32.dp
+        val transportGap = if (isLandscape) 32.dp else 18.dp
         val iconClusterGap = if (isLandscape) 8.dp else 2.dp
+        val edgeInsetHorizontal = if (isLandscape) 42.dp else 0.dp
 
         if (showMainControls) {
             // Contrast Scrims matching HTML reference
@@ -375,72 +378,12 @@ internal fun PlayerOsdOverlay(
                     )
                 }
             }
-
-            // --- CENTER PLAYBACK CONTROLS (Pure white, NO orange circle box!) ---
-            Row(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 24.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(centerGap)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(CircleShape)
-                        .clickable(enabled = hasPrevious, onClick = onPrevious)
-                        .testTag("previous_video_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipPrevious,
-                        contentDescription = "Previous video",
-                        tint = if (hasPrevious) InkPrimary else InkPrimary.copy(alpha = 0.35f),
-                        modifier = Modifier.size(34.dp)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onTogglePlayPause)
-                        .testTag("play_pause_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (playbackState.isPaused) {
-                            Icons.Rounded.PlayArrow
-                        } else {
-                            Icons.Rounded.Pause
-                        },
-                        contentDescription = if (playbackState.isPaused) "Play" else "Pause",
-                        tint = InkPrimary,
-                        modifier = Modifier.size(58.dp)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .size(54.dp)
-                        .clip(CircleShape)
-                        .clickable(enabled = hasNext, onClick = onNext)
-                        .testTag("next_video_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "Next video",
-                        tint = if (hasNext) InkPrimary else InkPrimary.copy(alpha = 0.35f),
-                        modifier = Modifier.size(34.dp)
-                    )
-                }
-            }
         }
 
         // --- BOTTOM REGION ---
-        // Row 1: Lock (left — stays anchored in place when locked!) + 7 Tool Icons (right)
-        // Row 2: Progress bar strictly at bottom with inline edge timestamps
+        // Row 1 (above-bar-row): 6 Playback tools (right)
+        // Row 2 (bottom-progress-area): Progress bar with inline edge timestamps (pure white)
+        // Row 3 (below-bar-row): Lock (left, anchored when locked) + Prev/Play-Pause/Next (center) + Aspect Ratio (right)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -448,14 +391,143 @@ internal fun PlayerOsdOverlay(
                 .onSizeChanged { if (showMainControls) onBottomHeightChanged(it.height) }
                 .windowInsetsPadding(bottomBarInsets)
                 .padding(start = hPadding, end = hPadding, bottom = bottomPadding),
-            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 8.dp else 4.dp)
+            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 4.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            if (showMainControls) {
+                // Row 1: Tools right-aligned
+                val toolsRowModifier = if (!isCompactWidth) {
+                    Modifier.fillMaxWidth()
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                }
+                Row(
+                    modifier = toolsRowModifier.padding(horizontal = edgeInsetHorizontal),
+                    horizontalArrangement = Arrangement.spacedBy(
+                        space = if (isLandscape) 0.dp else (-4).dp,
+                        alignment = Alignment.End
+                    ),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { onOpenSheet(ActivePlayerSheet.AUDIO) },
+                        modifier = Modifier.testTag("audio_track_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MusicNote,
+                            contentDescription = "Audio track",
+                            tint = InkPrimary,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { onOpenSheet(ActivePlayerSheet.SUBTITLES) },
+                        modifier = Modifier.testTag("subtitle_track_button")
+                    ) {
+                        Icon(
+                            imageVector = if (hasActiveSubtitle) {
+                                Icons.Rounded.ClosedCaption
+                            } else {
+                                Icons.Outlined.ClosedCaption
+                            },
+                            contentDescription = "Subtitles (CC)",
+                            tint = if (hasActiveSubtitle) accentColor else InkPrimary,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onToggleNightMode,
+                        modifier = Modifier.testTag("night_mode_button")
+                    ) {
+                        Icon(
+                            imageVector = if (nightMode) {
+                                Icons.Rounded.Headphones
+                            } else {
+                                Icons.Outlined.Headphones
+                            },
+                            contentDescription = "Night mode",
+                            tint = if (nightMode) accentColor else InkPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onEnterPip,
+                        modifier = Modifier.testTag("pip_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PictureInPictureAlt,
+                            contentDescription = "Picture-in-Picture",
+                            tint = InkPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    // Playback Speed with compact accent pill chip when != 1.0x
+                    Box(contentAlignment = Alignment.Center) {
+                        IconButton(
+                            onClick = { onOpenSheet(ActivePlayerSheet.SPEED) },
+                            modifier = Modifier
+                                .semantics { contentDescription = "Playback speed" }
+                                .testTag("speed_pill_button")
+                        ) {
+                            ModernSpeedIcon(
+                                tint = if (speedChanged) accentColor else InkPrimary
+                            )
+                        }
+                        if (speedChanged) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = (-2).dp, y = 4.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(accentColor)
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = speedChipText,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        lineHeight = 9.sp
+                                    ),
+                                    color = onAccentColor(accentColor),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                    // Playback Tools (3 horizontal sliders)
+                    IconButton(
+                        onClick = { onOpenSheet(ActivePlayerSheet.TOOLS) },
+                        modifier = Modifier
+                            .semantics { contentDescription = "Playback tools" }
+                            .testTag("more_tools_button")
+                    ) {
+                        ModernPlaybackToolsIcon(tint = InkPrimary)
+                    }
+                }
+
+                // Row 2: Pure white seekbar + edge timestamps
+                PlayerSeekbarWithTimestamps(
+                    positionSecFlow = positionSecFlow,
+                    durationSec = playbackState.durationSec.coerceAtLeast(0.0),
+                    showRemainingTime = showRemainingTime,
+                    onToggleRemainingTime = onToggleRemainingTime,
+                    onSeekPreview = onSeekPreview,
+                    onSeekCommit = onSeekCommit
+                )
+            } else {
+                // Reserve height of Row 1 + Row 2 so Lock button stays anchored vertically when locked
+                Spacer(modifier = Modifier.height(if (isLandscape) 94.dp else 90.dp))
+            }
+
+            // Row 3 (below-bar-row): Lock (left) + Prev / Play-Pause / Next (center) + Aspect Ratio (right)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = edgeInsetHorizontal)
             ) {
-                // Lock / Unlock button stays anchored in exact same position when locked
                 val lockBg = if (isLocked) Color.Black.copy(alpha = 0.55f) else Color.Transparent
                 val lockBorder = when {
                     isLocked && isKidsLock -> accentColor
@@ -464,6 +536,7 @@ internal fun PlayerOsdOverlay(
                 }
                 Box(
                     modifier = Modifier
+                        .align(Alignment.CenterStart)
                         .size(48.dp)
                         .clip(CircleShape)
                         .background(lockBg)
@@ -496,152 +569,82 @@ internal fun PlayerOsdOverlay(
                 }
 
                 if (showMainControls) {
-                    // 7 tool icons matching HTML reference order with tighter spacing & >=48dp touch targets
-                    val toolsRowModifier = if (isLandscape) {
-                        Modifier
-                    } else {
-                        Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState())
-                    }
+                    // Centered pure-white Prev / Play-Pause / Next
                     Row(
-                        modifier = toolsRowModifier,
-                        horizontalArrangement = Arrangement.spacedBy(
-                            space = if (isLandscape) (-4).dp else (-8).dp,
-                            alignment = Alignment.End
-                        ),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.align(Alignment.Center),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(transportGap)
                     ) {
-                        IconButton(
-                            onClick = { onOpenSheet(ActivePlayerSheet.AUDIO) },
-                            modifier = Modifier.testTag("audio_track_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MusicNote,
-                                contentDescription = "Audio track",
-                                tint = InkPrimary,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = { onOpenSheet(ActivePlayerSheet.SUBTITLES) },
-                            modifier = Modifier.testTag("subtitle_track_button")
-                        ) {
-                            Icon(
-                                imageVector = if (hasActiveSubtitle) {
-                                    Icons.Rounded.ClosedCaption
-                                } else {
-                                    Icons.Outlined.ClosedCaption
-                                },
-                                contentDescription = "Subtitles (CC)",
-                                tint = if (hasActiveSubtitle) accentColor else InkPrimary,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = onToggleNightMode,
-                            modifier = Modifier.testTag("night_mode_button")
-                        ) {
-                            Icon(
-                                imageVector = if (nightMode) {
-                                    Icons.Rounded.Headphones
-                                } else {
-                                    Icons.Outlined.Headphones
-                                },
-                                contentDescription = "Night mode",
-                                tint = if (nightMode) accentColor else InkPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = onEnterPip,
-                            modifier = Modifier.testTag("pip_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PictureInPictureAlt,
-                                contentDescription = "Picture-in-Picture",
-                                tint = InkPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        // Playback Speed with compact accent pill chip when != 1.0x
-                        Box(contentAlignment = Alignment.Center) {
-                            IconButton(
-                                onClick = { onOpenSheet(ActivePlayerSheet.SPEED) },
-                                modifier = Modifier.testTag("speed_pill_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Speed,
-                                    contentDescription = "Playback speed",
-                                    tint = if (speedChanged) accentColor else InkPrimary,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            }
-                            if (speedChanged) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .offset(x = (-2).dp, y = 4.dp)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(accentColor)
-                                        .padding(horizontal = 4.dp, vertical = 1.dp)
-                                ) {
-                                    Text(
-                                        text = speedChipText,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 8.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            lineHeight = 9.sp
-                                        ),
-                                        color = onAccentColor(accentColor),
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        }
-                        // Playback Tools
-                        IconButton(
-                            onClick = { onOpenSheet(ActivePlayerSheet.TOOLS) },
-                            modifier = Modifier.testTag("more_tools_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.PlayCircleOutline,
-                                contentDescription = "Playback tools",
-                                tint = InkPrimary,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-                        // Aspect Ratio (tap cycles, long-press opens Aspect & Zoom sheet)
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .combinedClickable(
-                                    onClick = onCycleAspect,
-                                    onLongClick = { onOpenSheet(ActivePlayerSheet.ASPECT_ZOOM) }
-                                )
-                                .testTag("aspect_ratio_button"),
+                                .clickable(enabled = hasPrevious, onClick = onPrevious)
+                                .testTag("previous_video_button"),
                             contentAlignment = Alignment.Center
                         ) {
-                            ModernAspectRatioIcon(tint = InkPrimary)
+                            Icon(
+                                imageVector = Icons.Rounded.SkipPrevious,
+                                contentDescription = "Previous video",
+                                tint = if (hasPrevious) InkPrimary else InkPrimary.copy(alpha = 0.35f),
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onTogglePlayPause)
+                                .testTag("play_pause_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (playbackState.isPaused) {
+                                    Icons.Rounded.PlayArrow
+                                } else {
+                                    Icons.Rounded.Pause
+                                },
+                                contentDescription = if (playbackState.isPaused) "Play" else "Pause",
+                                tint = InkPrimary,
+                                modifier = Modifier.size(42.dp)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = hasNext, onClick = onNext)
+                                .testTag("next_video_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipNext,
+                                contentDescription = "Next video",
+                                tint = if (hasNext) InkPrimary else InkPrimary.copy(alpha = 0.35f),
+                                modifier = Modifier.size(30.dp)
+                            )
                         }
                     }
-                }
-            }
 
-            if (showMainControls) {
-                PlayerSeekbarWithTimestamps(
-                    positionSecFlow = positionSecFlow,
-                    durationSec = playbackState.durationSec.coerceAtLeast(0.0),
-                    showRemainingTime = showRemainingTime,
-                    onToggleRemainingTime = onToggleRemainingTime,
-                    onSeekPreview = onSeekPreview,
-                    onSeekCommit = onSeekCommit
-                )
-            } else {
-                // Keep exact height placeholder so locked icon does not jump vertically
-                Spacer(modifier = Modifier.height(34.dp))
+                    // Aspect Ratio on right (tap cycles, long-press opens Aspect & Zoom sheet)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .combinedClickable(
+                                onClick = onCycleAspect,
+                                onLongClick = { onOpenSheet(ActivePlayerSheet.ASPECT_ZOOM) }
+                            )
+                            .semantics { contentDescription = "Aspect ratio" }
+                            .testTag("aspect_ratio_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ModernAspectRatioIcon(tint = InkPrimary)
+                    }
+                }
             }
         }
     }
@@ -652,57 +655,137 @@ private fun ModernRotateIcon(tint: Color) {
     Canvas(modifier = Modifier.size(21.dp)) {
         val sx = size.width / 24f
         val sy = size.height / 24f
-        val stroke = 1.85.dp.toPx()
+        val strokePx = 1.9f * sx
+        val strokeStyle = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-        // Inner rounded screen frame
-        drawRoundRect(
-            color = tint,
-            topLeft = Offset(7.2f * sx, 6.2f * sy),
-            size = Size(9.6f * sx, 11.6f * sy),
-            cornerRadius = CornerRadius(2.2f * sx, 2.2f * sy),
-            style = Stroke(width = stroke)
-        )
-        // Curved rotation arc at top-right
+        // Top-right rotation arc (12, 3.4) -> (20.6, 12)
         drawArc(
             color = tint,
-            startAngle = -75f,
-            sweepAngle = 70f,
+            startAngle = -90f,
+            sweepAngle = 90f,
             useCenter = false,
-            topLeft = Offset(2.5f * sx, 2.5f * sy),
-            size = Size(19f * sx, 19f * sy),
-            style = Stroke(width = stroke, cap = StrokeCap.Round)
+            topLeft = Offset(3.4f * sx, 3.4f * sy),
+            size = Size(17.2f * sx, 17.2f * sy),
+            style = strokeStyle
         )
-        // Arrowhead
-        val arrowTop = Path().apply {
-            moveTo(18.5f * sx, 6.2f * sy)
-            lineTo(20.6f * sx, 8.6f * sy)
-            lineTo(21.5f * sx, 5.4f * sy)
+        val topArrow = Path().apply {
+            moveTo(18.2f * sx, 9.6f * sy)
+            lineTo(20.6f * sx, 12.0f * sy)
+            lineTo(22.6f * sx, 9.6f * sy)
         }
-        drawPath(
-            arrowTop,
-            color = tint,
-            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-        // Curved rotation arc at bottom-left
+        drawPath(topArrow, color = tint, style = strokeStyle)
+
+        // Bottom-left rotation arc (12, 20.6) -> (3.4, 12)
         drawArc(
             color = tint,
-            startAngle = 105f,
-            sweepAngle = 70f,
+            startAngle = 90f,
+            sweepAngle = 90f,
             useCenter = false,
-            topLeft = Offset(2.5f * sx, 2.5f * sy),
-            size = Size(19f * sx, 19f * sy),
-            style = Stroke(width = stroke, cap = StrokeCap.Round)
+            topLeft = Offset(3.4f * sx, 3.4f * sy),
+            size = Size(17.2f * sx, 17.2f * sy),
+            style = strokeStyle
         )
-        val arrowBottom = Path().apply {
-            moveTo(5.5f * sx, 17.8f * sy)
-            lineTo(3.4f * sx, 15.4f * sy)
-            lineTo(2.5f * sx, 18.6f * sy)
+        val bottomArrow = Path().apply {
+            moveTo(1.4f * sx, 14.4f * sy)
+            lineTo(3.4f * sx, 12.0f * sy)
+            lineTo(5.8f * sx, 14.4f * sy)
         }
-        drawPath(
-            arrowBottom,
-            color = tint,
-            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawPath(bottomArrow, color = tint, style = strokeStyle)
+
+        // Tilted rounded screen silhouette (-45 deg)
+        rotate(degrees = -45f, pivot = Offset(12f * sx, 12f * sy)) {
+            drawRoundRect(
+                color = tint.copy(alpha = 0.22f),
+                topLeft = Offset(9f * sx, 6.5f * sy),
+                size = Size(6f * sx, 11f * sy),
+                cornerRadius = CornerRadius(1.5f * sx, 1.5f * sy)
+            )
+            drawRoundRect(
+                color = tint,
+                topLeft = Offset(9f * sx, 6.5f * sy),
+                size = Size(6f * sx, 11f * sy),
+                cornerRadius = CornerRadius(1.5f * sx, 1.5f * sy),
+                style = strokeStyle
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModernSpeedIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(21.dp)) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val strokePx = 2.05f * sx
+        val strokeStyle = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        // Subtle outer completion arc
+        drawArc(
+            color = tint.copy(alpha = 0.35f),
+            startAngle = 0f,
+            sweepAngle = 270f,
+            useCenter = false,
+            topLeft = Offset(3f * sx, 3f * sy),
+            size = Size(18f * sx, 18f * sy),
+            style = strokeStyle
         )
+        // Bright gauge speedometer arc (5.64,18.36 -> top -> 18.36,5.64)
+        drawArc(
+            color = tint,
+            startAngle = 135f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(3f * sx, 3f * sy),
+            size = Size(18f * sx, 18f * sy),
+            style = strokeStyle
+        )
+        // Needle pointing fast upper-right
+        drawLine(
+            color = tint,
+            start = Offset(12f * sx, 12f * sy),
+            end = Offset(16.8f * sx, 7.2f * sy),
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round
+        )
+        // Center hub
+        drawCircle(
+            color = tint,
+            radius = 2.2f * sx,
+            center = Offset(12f * sx, 12f * sy)
+        )
+        // Bottom dial tick
+        drawLine(
+            color = tint.copy(alpha = 0.55f),
+            start = Offset(12f * sx, 19f * sy),
+            end = Offset(12f * sx, 20.5f * sy),
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
+private fun ModernPlaybackToolsIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(21.dp)) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val strokePx = 1.95f * sx
+        val strokeStyle = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        // Row 1 (knob center at x=12, y=6)
+        drawLine(tint, Offset(4f * sx, 6f * sy), Offset(9.8f * sx, 6f * sy), strokeWidth = strokePx, cap = StrokeCap.Round)
+        drawLine(tint, Offset(14.2f * sx, 6f * sy), Offset(20f * sx, 6f * sy), strokeWidth = strokePx, cap = StrokeCap.Round)
+        drawCircle(tint, radius = 2.0f * sx, center = Offset(12f * sx, 6f * sy), style = strokeStyle)
+
+        // Row 2 (knob center at x=8, y=12)
+        drawLine(tint, Offset(4f * sx, 12f * sy), Offset(5.8f * sx, 12f * sy), strokeWidth = strokePx, cap = StrokeCap.Round)
+        drawLine(tint, Offset(10.2f * sx, 12f * sy), Offset(20f * sx, 12f * sy), strokeWidth = strokePx, cap = StrokeCap.Round)
+        drawCircle(tint, radius = 2.0f * sx, center = Offset(8f * sx, 12f * sy), style = strokeStyle)
+
+        // Row 3 (knob center at x=16, y=18)
+        drawLine(tint, Offset(4f * sx, 18f * sy), Offset(13.8f * sx, 18f * sy), strokeWidth = strokePx, cap = StrokeCap.Round)
+        drawLine(tint, Offset(18.2f * sx, 18f * sy), Offset(20f * sx, 18f * sy), strokeWidth = strokePx, cap = StrokeCap.Round)
+        drawCircle(tint, radius = 2.0f * sx, center = Offset(16f * sx, 18f * sy), style = strokeStyle)
     }
 }
 
@@ -711,37 +794,51 @@ private fun ModernAspectRatioIcon(tint: Color) {
     Canvas(modifier = Modifier.size(21.dp)) {
         val sx = size.width / 24f
         val sy = size.height / 24f
-        val stroke = 1.85.dp.toPx()
+        val strokePx = 2.05f * sx
+        val strokeStyle = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-        // Rounded outer frame
-        drawRoundRect(
-            color = tint,
-            topLeft = Offset(2.5f * sx, 4.5f * sy),
-            size = Size(19f * sx, 15f * sy),
-            cornerRadius = CornerRadius(3.2f * sx, 3.2f * sy),
-            style = Stroke(width = stroke)
-        )
-        // Top-left inner expand L-bracket
+        // Top-left corner bracket
         val tl = Path().apply {
-            moveTo(6.2f * sx, 10.2f * sy)
-            lineTo(6.2f * sx, 8.0f * sy)
-            lineTo(8.8f * sx, 8.0f * sy)
+            moveTo(4f * sx, 9f * sy)
+            lineTo(4f * sx, 5f * sy)
+            quadraticTo(4f * sx, 4f * sy, 5f * sx, 4f * sy)
+            lineTo(9f * sx, 4f * sy)
         }
-        drawPath(
-            tl,
-            color = tint,
-            style = Stroke(width = stroke * 0.9f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-        // Bottom-right inner expand L-bracket
+        drawPath(tl, color = tint, style = strokeStyle)
+
+        // Top-right corner bracket
+        val tr = Path().apply {
+            moveTo(20f * sx, 9f * sy)
+            lineTo(20f * sx, 5f * sy)
+            quadraticTo(20f * sx, 4f * sy, 19f * sx, 4f * sy)
+            lineTo(15f * sx, 4f * sy)
+        }
+        drawPath(tr, color = tint, style = strokeStyle)
+
+        // Bottom-left corner bracket
+        val bl = Path().apply {
+            moveTo(4f * sx, 15f * sy)
+            lineTo(4f * sx, 19f * sy)
+            quadraticTo(4f * sx, 20f * sy, 5f * sx, 20f * sy)
+            lineTo(9f * sx, 20f * sy)
+        }
+        drawPath(bl, color = tint, style = strokeStyle)
+
+        // Bottom-right corner bracket
         val br = Path().apply {
-            moveTo(17.8f * sx, 13.8f * sy)
-            lineTo(17.8f * sx, 16.0f * sy)
-            lineTo(15.2f * sx, 16.0f * sy)
+            moveTo(20f * sx, 15f * sy)
+            lineTo(20f * sx, 19f * sy)
+            quadraticTo(20f * sx, 20f * sy, 19f * sx, 20f * sy)
+            lineTo(15f * sx, 20f * sy)
         }
-        drawPath(
-            br,
-            color = tint,
-            style = Stroke(width = stroke * 0.9f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawPath(br, color = tint, style = strokeStyle)
+
+        // Inner screen fill rectangle
+        drawRoundRect(
+            color = tint.copy(alpha = 0.28f),
+            topLeft = Offset(8.5f * sx, 9f * sy),
+            size = Size(7f * sx, 6f * sy),
+            cornerRadius = CornerRadius(1.1f * sx, 1.1f * sy)
         )
     }
 }

@@ -215,7 +215,8 @@ fun PlayerScreen(
 
     var showStartOverPill by remember(currentVideo.uri) {
         mutableStateOf(
-            settings.resumeMode != ResumeMode.NEVER && currentVideo.lastPositionMs > 5_000L
+            settings.resumeMode != ResumeMode.NEVER &&
+                shouldResumeFromPosition(currentVideo.lastPositionMs, currentVideo.durationMs)
         )
     }
 
@@ -294,9 +295,9 @@ fun PlayerScreen(
     }
 
     fun saveCurrentProgress(force: Boolean = false) {
-        val posMs = (mpvView.positionSec.value * 1000.0).toLong()
+        if (!mpvView.playbackState.value.isFileLoaded) return
+        val posMs = (mpvView.positionSec.value * 1000.0).toLong().coerceAtLeast(0L)
         val durMs = (mpvView.playbackState.value.durationSec * 1000.0).toLong()
-        if (posMs <= 0L) return
         if (!force && lastSavedPosMs >= 0L && abs(posMs - lastSavedPosMs) < 1_000L) return
         lastSavedPosMs = posMs
         latestOnSaveProgress(latestVideo.uri, posMs, durMs)
@@ -505,9 +506,11 @@ fun PlayerScreen(
     LaunchedEffect(currentVideo.uri) {
         val startAtSec = when (settings.resumeMode) {
             ResumeMode.ALWAYS, ResumeMode.ASK -> {
-                if (currentVideo.lastPositionMs > 5_000L &&
-                    (currentVideo.durationMs == 0L || currentVideo.lastPositionMs < currentVideo.durationMs - 10_000L)
-                ) currentVideo.lastPositionMs / 1000.0 else 0.0
+                if (shouldResumeFromPosition(currentVideo.lastPositionMs, currentVideo.durationMs)) {
+                    currentVideo.lastPositionMs / 1000.0
+                } else {
+                    0.0
+                }
             }
             ResumeMode.NEVER -> 0.0
         }
@@ -826,6 +829,7 @@ fun PlayerScreen(
 
             GestureOverlayHost(
                 hudState = hudState,
+                durationSec = playbackState.durationSec,
                 accentColor = accentColor
             )
         }
@@ -908,7 +912,7 @@ fun PlayerScreen(
                 bumpInteraction()
             },
             onPrevious = {
-                saveCurrentProgress()
+                saveCurrentProgress(force = true)
                 onPreviousVideo()
                 bumpInteraction()
             },
@@ -917,7 +921,7 @@ fun PlayerScreen(
                 bumpInteraction()
             },
             onNext = {
-                saveCurrentProgress()
+                saveCurrentProgress(force = true)
                 onNextVideo()
                 bumpInteraction()
             },
@@ -1159,6 +1163,7 @@ fun PlayerScreen(
 @Composable
 private fun BoxScope.GestureOverlayHost(
     hudState: GestureHudState,
+    durationSec: Double,
     accentColor: Color
 ) {
     val type = hudState.type
@@ -1233,12 +1238,20 @@ private fun BoxScope.GestureOverlayHost(
                 intValue = hudState.intValue,
                 seekTargetSec = hudState.seekTargetSec,
                 seekDeltaSec = hudState.seekDeltaSec,
+                durationSec = durationSec,
                 badgeText = hudState.badgeText,
                 accentColor = accentColor,
                 modifier = Modifier.align(Alignment.Center)
             )
         }
     }
+}
+
+private fun shouldResumeFromPosition(positionMs: Long, durationMs: Long): Boolean {
+    if (positionMs < 2_000L) return false
+    if (durationMs <= 0L) return true
+    val endCutoffMs = (durationMs - 3_000L).coerceAtLeast((durationMs * 0.92).toLong())
+    return positionMs < endCutoffMs
 }
 
 private fun saveBitmapToMediaStore(context: Context, bitmap: Bitmap, title: String): Boolean {

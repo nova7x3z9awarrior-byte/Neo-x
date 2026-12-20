@@ -21,12 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,7 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,6 +39,8 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.VideoEntity
 import com.example.player.HomeQuickFilter
 import com.example.ui.theme.InterFamily
+import com.example.ui.theme.NexaQuickFilterIcon
+import com.example.ui.theme.NexaSettingsGearIcon
 import com.example.ui.theme.NexaTheme
 import com.example.utils.formatFileSize
 import java.text.SimpleDateFormat
@@ -411,12 +406,17 @@ fun MeScreen(
                 else -> "$vaultCount unlocked"
             }
             QuickAccessTile(
-                icon = Icons.Rounded.Lock,
+                icon = {
+                    NexaQuickFilterIcon(
+                        filter = HomeQuickFilter.PRIVATE_VAULT,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
                 title = "Private Vault",
                 subtitle = vaultSubtitle,
                 containerColor = VaultViolet,
                 borderColor = VaultViolet,
-                iconTint = Color.White,
                 titleColor = Color.White,
                 subtitleColor = Color.White.copy(alpha = 0.82f),
                 onClick = onOpenVault,
@@ -424,12 +424,17 @@ fun MeScreen(
                 modifier = Modifier.weight(1f)
             )
             QuickAccessTile(
-                icon = Icons.Rounded.FavoriteBorder,
+                icon = {
+                    NexaQuickFilterIcon(
+                        filter = HomeQuickFilter.FAVORITES,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
                 title = "Favorites",
                 subtitle = "$favoritesCount saved",
                 containerColor = FavoritesRose,
                 borderColor = FavoritesRose,
-                iconTint = Color.White,
                 titleColor = Color.White,
                 subtitleColor = Color.White.copy(alpha = 0.82f),
                 onClick = { onOpenQuickFilter(HomeQuickFilter.FAVORITES) },
@@ -443,12 +448,16 @@ fun MeScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             QuickAccessTile(
-                icon = Icons.Rounded.Settings,
+                icon = {
+                    NexaSettingsGearIcon(
+                        tint = accentColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
                 title = "Settings",
                 subtitle = "Preferences",
                 containerColor = palette.cardBg,
                 borderColor = cardBorderColor,
-                iconTint = accentColor,
                 titleColor = palette.inkPrimary,
                 subtitleColor = palette.inkSecondary,
                 onClick = onOpenSettings,
@@ -456,12 +465,17 @@ fun MeScreen(
                 modifier = Modifier.weight(1f)
             )
             QuickAccessTile(
-                icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                icon = {
+                    NexaQuickFilterIcon(
+                        filter = HomeQuickFilter.PLAYLISTS,
+                        tint = ContinueGreen,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
                 title = "Playlists",
                 subtitle = "$playlistsCount lists",
                 containerColor = palette.cardBg,
                 borderColor = cardBorderColor,
-                iconTint = ContinueGreen,
                 titleColor = palette.inkPrimary,
                 subtitleColor = palette.inkSecondary,
                 onClick = { onOpenQuickFilter(HomeQuickFilter.PLAYLISTS) },
@@ -505,12 +519,11 @@ private fun StorageLegendItem(
 
 @Composable
 private fun QuickAccessTile(
-    icon: ImageVector,
+    icon: @Composable () -> Unit,
     title: String,
     subtitle: String,
     containerColor: Color,
     borderColor: Color,
-    iconTint: Color,
     titleColor: Color,
     subtitleColor: Color,
     onClick: () -> Unit,
@@ -528,12 +541,7 @@ private fun QuickAccessTile(
             .testTag(testTag),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = title,
-            tint = iconTint,
-            modifier = Modifier.size(19.dp)
-        )
+        icon()
         Spacer(modifier = Modifier.height(10.dp))
         Column {
             Text(

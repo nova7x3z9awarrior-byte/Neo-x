@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,7 +27,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -55,6 +55,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,7 +73,9 @@ import com.example.player.HomeQuickFilter
 import com.example.player.SortOrder
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaFolderLockIcon
+import com.example.ui.theme.NexaPlayTriangleIcon
 import com.example.ui.theme.NexaTheme
+import com.example.ui.theme.NexaTrashIcon
 import com.example.ui.theme.onAccentColor
 import com.example.utils.formatFileSize
 import java.io.File
@@ -128,6 +132,8 @@ fun LibraryScreen(
     onChangeHomeShowAllVideos: (Boolean) -> Unit,
     onChangeSortOrder: (SortOrder) -> Unit,
     onOpenSettings: () -> Unit,
+    onGetSavedScroll: (String) -> Pair<Int, Int> = { 0 to 0 },
+    onSaveScroll: (String, Int, Int) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val palette = NexaTheme.colors
@@ -258,7 +264,8 @@ fun LibraryScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(palette.bgPlain)
-                        .padding(horizontal = 6.dp, vertical = 10.dp)
+                        .padding(start = 6.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("selection_toolbar"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -289,7 +296,9 @@ fun LibraryScreen(
                             }
                             if (vids.isNotEmpty()) vaultConfirmVideos = vids
                         },
-                        modifier = Modifier.testTag("selection_move_to_vault")
+                        modifier = Modifier
+                            .semantics { contentDescription = "Move selected to Private Vault" }
+                            .testTag("selection_move_to_vault")
                     ) {
                         NexaFolderLockIcon(
                             tint = palette.inkPrimary,
@@ -315,9 +324,14 @@ fun LibraryScreen(
                                 }
                             }
                         },
-                        modifier = Modifier.testTag("selection_delete")
+                        modifier = Modifier
+                            .semantics { contentDescription = "Delete selected" }
+                            .testTag("selection_delete")
                     ) {
-                        Icon(Icons.Outlined.Delete, contentDescription = "Delete selected", tint = palette.inkPrimary)
+                        NexaTrashIcon(
+                            tint = palette.inkPrimary,
+                            modifier = Modifier.size(21.dp)
+                        )
                     }
                     Box {
                         IconButton(
@@ -658,7 +672,7 @@ fun LibraryScreen(
             }
 
             // --- HORIZONTAL QUICK-ACTION PILLS (Home root) ---
-            if (isHomeRoot && !isAnySelectionMode) {
+            if (isHomeRoot) {
                 Spacer(modifier = Modifier.height(6.dp))
                 QuickFilterStrip(
                     activeFilter = activeQuickFilter,
@@ -671,7 +685,7 @@ fun LibraryScreen(
             }
 
             // --- SUB-HEADER ROW (Left Folders / All Videos toggle | Right Sort button) ---
-            if (activeQuickFilter != HomeQuickFilter.PLAYLISTS && selectedPlaylist == null && !isAnySelectionMode) {
+            if (activeQuickFilter != HomeQuickFilter.PLAYLISTS && selectedPlaylist == null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -818,7 +832,7 @@ fun LibraryScreen(
                 }
             }
 
-            if (isHomeRoot && activeQuickFilter != null && !isAnySelectionMode) {
+            if (isHomeRoot && activeQuickFilter != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -863,6 +877,9 @@ fun LibraryScreen(
                         selectedVideoUris = selectedVideoUris,
                         imageLoader = videoImageLoader,
                         accentColor = accentColor,
+                        scrollKey = "folder_${selectedFolder.treeUri}",
+                        onGetSavedScroll = onGetSavedScroll,
+                        onSaveScroll = onSaveScroll,
                         emptyTitle = "Folder Is Empty",
                         emptySubtitle = "No matching videos found in this folder.",
                         emptyActionLabel = "Rescan",
@@ -914,6 +931,9 @@ fun LibraryScreen(
                             selectedVideoUris = selectedVideoUris,
                             imageLoader = videoImageLoader,
                             accentColor = accentColor,
+                            scrollKey = "playlist_${selectedPlaylist.id}",
+                            onGetSavedScroll = onGetSavedScroll,
+                            onSaveScroll = onSaveScroll,
                             emptyTitle = "Playlist Is Empty",
                             emptySubtitle = "Open any video's menu and choose Add to Playlist.",
                             emptyActionLabel = "Browse Folders",
@@ -942,6 +962,9 @@ fun LibraryScreen(
                         selectedVideoUris = selectedVideoUris,
                         imageLoader = videoImageLoader,
                         accentColor = accentColor,
+                        scrollKey = "filter_RECENTLY_PLAYED",
+                        onGetSavedScroll = onGetSavedScroll,
+                        onSaveScroll = onSaveScroll,
                         emptyTitle = "No Recently Played Videos",
                         emptySubtitle = "Play any video from your library and it will appear here.",
                         emptyActionLabel = "View All Folders",
@@ -963,6 +986,9 @@ fun LibraryScreen(
                         selectedVideoUris = selectedVideoUris,
                         imageLoader = videoImageLoader,
                         accentColor = accentColor,
+                        scrollKey = "filter_RECENTLY_ADDED",
+                        onGetSavedScroll = onGetSavedScroll,
+                        onSaveScroll = onSaveScroll,
                         emptyTitle = "No Videos Found",
                         emptySubtitle = "Rescan device folders to load videos.",
                         emptyActionLabel = "Rescan Folders",
@@ -984,6 +1010,9 @@ fun LibraryScreen(
                         selectedVideoUris = selectedVideoUris,
                         imageLoader = videoImageLoader,
                         accentColor = accentColor,
+                        scrollKey = "filter_FAVORITES",
+                        onGetSavedScroll = onGetSavedScroll,
+                        onSaveScroll = onSaveScroll,
                         emptyTitle = "No Favorites Yet",
                         emptySubtitle = "Open any video menu and tap Add to Favorites.",
                         emptyActionLabel = "Browse Folders",
@@ -1005,6 +1034,9 @@ fun LibraryScreen(
                         selectedVideoUris = selectedVideoUris,
                         imageLoader = videoImageLoader,
                         accentColor = accentColor,
+                        scrollKey = "filter_CONTINUE_PLAY",
+                        onGetSavedScroll = onGetSavedScroll,
+                        onSaveScroll = onSaveScroll,
                         emptyTitle = "Nothing in Progress",
                         emptySubtitle = "Videos you pause partway through will appear here to resume.",
                         emptyActionLabel = "View All Folders",
@@ -1022,6 +1054,9 @@ fun LibraryScreen(
                     activeQuickFilter == HomeQuickFilter.PLAYLISTS -> PlaylistsContent(
                         playlists = playlists,
                         accentColor = accentColor,
+                        scrollKey = "playlists_root",
+                        onGetSavedScroll = onGetSavedScroll,
+                        onSaveScroll = onSaveScroll,
                         onCreateNewClick = { showNewPlaylistDialog = true },
                         onOpenPlaylist = onOpenPlaylist,
                         onDeletePlaylist = onDeletePlaylist
@@ -1033,6 +1068,9 @@ fun LibraryScreen(
                         selectedVideoUris = selectedVideoUris,
                         imageLoader = videoImageLoader,
                         accentColor = accentColor,
+                        scrollKey = "all_videos",
+                        onGetSavedScroll = onGetSavedScroll,
+                        onSaveScroll = onSaveScroll,
                         emptyTitle = "No Videos Found",
                         emptySubtitle = "No matching videos were found on your device.",
                         emptyActionLabel = "Rescan Folders",
@@ -1055,6 +1093,9 @@ fun LibraryScreen(
                         isScanning = isScanning,
                         selectedFolderUris = selectedFolderUris,
                         accentColor = accentColor,
+                        scrollKey = "folders_${settings.folderViewSize.name}",
+                        onGetSavedScroll = onGetSavedScroll,
+                        onSaveScroll = onSaveScroll,
                         onOpenFolder = { onOpenFolder(it) },
                         onToggleSelectFolder = { f ->
                             selectedFolderUris = if (f.treeUri in selectedFolderUris) selectedFolderUris - f.treeUri
@@ -1071,7 +1112,7 @@ fun LibraryScreen(
             }
         }
 
-        // --- FLOATING RESUME FAB (Exact HTML 52dp rounded-16dp square Acid Lime play icon) ---
+        // --- FLOATING RESUME FAB (Exact HTML 52dp rounded-16dp square play triangle icon) ---
         if (resumeCandidate != null && !searchExpanded && !sortSheetOpen && actionTarget == null && !isAnySelectionMode) {
             val (video, queueList) = resumeCandidate
             Box(
@@ -1083,14 +1124,15 @@ fun LibraryScreen(
                     .clip(RoundedCornerShape(16.dp))
                     .background(accentColor)
                     .clickable { onPlayVideo(video, queueList) }
+                    .semantics { contentDescription = "Resume ${video.title}" }
                     .testTag("floating_resume_button"),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = "Resume ${video.title}",
+                NexaPlayTriangleIcon(
                     tint = onAccentColor(accentColor),
-                    modifier = Modifier.size(26.dp)
+                    modifier = Modifier
+                        .size(20.dp)
+                        .offset(x = 1.5.dp)
                 )
             }
         }

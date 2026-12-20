@@ -22,13 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.LibraryAdd
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -49,7 +43,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import com.example.player.HomeQuickFilter
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaFolderPermissionIcon
+import com.example.ui.theme.NexaQuickFilterIcon
 import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.onAccentColor
 
@@ -77,12 +71,12 @@ internal fun QuickFilterStrip(
     val palette = NexaTheme.colors
     val items = remember {
         listOf(
-            Triple(HomeQuickFilter.RECENTLY_PLAYED, Icons.Rounded.History, true),
-            Triple(HomeQuickFilter.PRIVATE_VAULT, Icons.Rounded.Lock, false),
-            Triple(HomeQuickFilter.RECENTLY_ADDED, Icons.Rounded.LibraryAdd, true),
-            Triple(HomeQuickFilter.PLAYLISTS, Icons.AutoMirrored.Rounded.PlaylistPlay, false),
-            Triple(HomeQuickFilter.FAVORITES, Icons.Rounded.FavoriteBorder, true),
-            Triple(HomeQuickFilter.CONTINUE_PLAY, Icons.Rounded.PlayCircleOutline, true)
+            HomeQuickFilter.RECENTLY_PLAYED to true,
+            HomeQuickFilter.PRIVATE_VAULT to false,
+            HomeQuickFilter.RECENTLY_ADDED to true,
+            HomeQuickFilter.PLAYLISTS to false,
+            HomeQuickFilter.FAVORITES to true,
+            HomeQuickFilter.CONTINUE_PLAY to true
         )
     }
 
@@ -93,11 +87,11 @@ internal fun QuickFilterStrip(
             .fillMaxWidth()
             .testTag("quick_filter_strip")
     ) {
-        items(items, key = { it.first.name }) { (filter, icon, accentIconWhenIdle) ->
+        items(items, key = { it.first.name }) { (filter, accentIconWhenIdle) ->
             val selected = activeFilter == filter
             QuickFilterTile(
+                filter = filter,
                 label = filter.label,
-                icon = icon,
                 selected = selected,
                 iconTint = if (selected || accentIconWhenIdle) accentColor else palette.inkSilver,
                 accentColor = accentColor,
@@ -109,8 +103,8 @@ internal fun QuickFilterStrip(
 
 @Composable
 private fun QuickFilterTile(
+    filter: HomeQuickFilter,
     label: String,
-    icon: ImageVector,
     selected: Boolean,
     iconTint: Color,
     accentColor: Color,
@@ -121,7 +115,7 @@ private fun QuickFilterTile(
     val tag = remember(label) { "quick_filter_${label.lowercase().replace(' ', '_')}" }
     Box(
         modifier = Modifier
-            .heightIn(min = 38.dp)
+            .heightIn(min = 48.dp)
             .clip(shape)
             .background(palette.pillBg)
             .border(
@@ -138,9 +132,8 @@ private fun QuickFilterTile(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
+            NexaQuickFilterIcon(
+                filter = filter,
                 tint = iconTint,
                 modifier = Modifier.size(16.dp)
             )

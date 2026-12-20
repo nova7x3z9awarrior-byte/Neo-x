@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,10 +39,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.HorizontalDivider
@@ -63,7 +60,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -97,6 +93,8 @@ import com.example.ui.screens.player.PlayerScreen
 import com.example.ui.screens.vault.PrivateVaultScreen
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.KinoXTheme
+import com.example.ui.theme.NexaHomeNavIcon
+import com.example.ui.theme.NexaMeNavIcon
 import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.onAccentColor
@@ -644,7 +642,9 @@ private fun MainShell(
                     onChangeSortOrder = viewModel::updateSortOrder,
                     onOpenSettings = {
                         navController.navigate(KinoXRoutes.SETTINGS) { launchSingleTop = true }
-                    }
+                    },
+                    onGetSavedScroll = viewModel::getSavedScrollPosition,
+                    onSaveScroll = viewModel::saveScrollPosition
                 )
             }
 
@@ -748,27 +748,39 @@ private fun NexaBottomBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+                .padding(horizontal = 24.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val homeSelected = currentRoute == KinoXRoutes.HOME
             NexaBottomNavItem(
-                selected = currentRoute == KinoXRoutes.HOME,
-                activeIcon = Icons.Filled.Home,
-                inactiveIcon = Icons.Outlined.Home,
+                selected = homeSelected,
                 label = "Home",
                 accentColor = accentColor,
                 onClick = onOpenHome,
-                testTag = "nav_home"
+                testTag = "nav_home",
+                icon = { tint ->
+                    NexaHomeNavIcon(
+                        filled = homeSelected,
+                        tint = tint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             )
+            val meSelected = currentRoute == KinoXRoutes.ME
             NexaBottomNavItem(
-                selected = currentRoute == KinoXRoutes.ME,
-                activeIcon = Icons.Filled.Person,
-                inactiveIcon = Icons.Outlined.Person,
+                selected = meSelected,
                 label = "Me",
                 accentColor = accentColor,
                 onClick = onOpenMe,
-                testTag = "nav_me"
+                testTag = "nav_me",
+                icon = { tint ->
+                    NexaMeNavIcon(
+                        filled = meSelected,
+                        tint = tint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             )
         }
     }
@@ -777,35 +789,30 @@ private fun NexaBottomBar(
 @Composable
 private fun NexaBottomNavItem(
     selected: Boolean,
-    activeIcon: ImageVector,
-    inactiveIcon: ImageVector,
     label: String,
     accentColor: Color,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    icon: @Composable (tint: Color) -> Unit
 ) {
     val palette = NexaTheme.colors
     val tint = if (selected) accentColor else palette.inkSecondary
     Column(
         modifier = Modifier
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 28.dp, vertical = 6.dp)
+            .padding(horizontal = 32.dp, vertical = 4.dp)
             .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
     ) {
-        Icon(
-            imageVector = if (selected) activeIcon else inactiveIcon,
-            contentDescription = label,
-            tint = tint,
-            modifier = Modifier.size(22.dp)
-        )
+        icon(tint)
         Text(
             text = label,
             fontFamily = InterFamily,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            fontSize = 11.5.sp,
+            fontSize = 11.sp,
             color = tint
         )
     }
