@@ -297,6 +297,7 @@ internal fun PlayerSheetHost(
                         audioDelaySec = playbackState.audioDelaySec,
                         mpvVolume = playbackState.mpvVolume,
                         volumeBoostEnabled = settings.volumeBoostEnabled,
+                        maxVolumeLimit = settings.maxVolumeLimit,
                         accentColor = accentColor,
                         onSelectTrack = onSelectAudioTrack,
                         onAudioDelayChange = onAudioDelayChange,

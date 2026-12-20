@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,37 +24,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.AspectRatio
-import androidx.compose.material.icons.rounded.Brightness6
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.ColorLens
-import androidx.compose.material.icons.rounded.Contrast
-import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.Fingerprint
-import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.DisplaySettings
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayCircleOutline
-import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.StayCurrentPortrait
 import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.TouchApp
-import androidx.compose.material.icons.rounded.ZoomIn
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,74 +49,121 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import com.example.data.preferences.PlayerSettings
 import com.example.data.vault.BiometricHelper
-import com.example.player.AspectMode
-import com.example.player.DecoderMode
 import com.example.player.ResumeMode
+import com.example.player.SleepTimerAction
 import com.example.player.SubtitleFont
 import com.example.player.VideoOrientationMode
 import com.example.ui.KinoXViewModel
 import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.InterFamily
-import com.example.ui.theme.NexaPillSwitch
 import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.ThemeMode
-import kotlin.math.roundToInt
+import kotlin.math.abs
 
-private enum class SettingsChoiceKind {
-    THEME,
-    ACCENT,
-    DECODER,
-    ASPECT,
-    ORIENTATION,
-    SPEED,
+private enum class SettingsPickerKey {
     DOUBLE_TAP_SEEK,
-    AUTO_HIDE,
-    RESUME,
-    SUB_FONT,
-    SUB_COLOR
+    RESUME_PLAYBACK,
+    DEFAULT_SPEED,
+    APP_THEME,
+    ACCENT_COLOR,
+    SCREEN_ORIENTATION,
+    PREFERRED_SUB_LANG,
+    SUBTITLE_FONT,
+    SUBTITLE_COLOR,
+    SUBTITLE_BG_BOX,
+    SUBTITLE_ENCODING,
+    MAX_VOLUME_LIMIT,
+    SLEEP_TIMER_DEFAULT,
+    SWIPE_SEEK_SPAN,
+    VOLUME_SWIPE_SIDE,
+    BRIGHTNESS_SWIPE_SIDE,
+    VOL_BRIGHT_SENSITIVITY,
+    PINCH_ZOOM_SENSITIVITY,
+    LONG_PRESS_SPEED
 }
 
-private val SubtitleColorPresets = listOf(
+private enum class SettingsInfoSheet {
+    NONE,
+    SAF_FOLDERS,
+    PRIVACY_POLICY,
+    OFFLINE_ENGINE
+}
+
+private val SubtitleColorHtmlPresets = listOf(
     "White" to "#FFFFFFFF",
     "Yellow" to "#FFFFE066",
     "Cyan" to "#FF67E8F9",
-    "Green" to "#FF86EFAC",
-    "Orange" to "#FFFFB38A"
+    "Green" to "#FF86EFAC"
 )
+
+private val SubtitleBgBoxPresets = listOf(
+    "Off" to 0f,
+    "Light" to 0.25f,
+    "Medium" to 0.55f,
+    "Strong" to 0.85f
+)
+
+private val DoubleTapOptions = listOf(5, 10, 15, 30)
+private val SpeedOptions = listOf(0.75f to "0.75x", 1.0f to "1.0x (Default)", 1.25f to "1.25x", 1.5f to "1.5x", 2.0f to "2.0x")
+private val SubLangOptions = listOf("English", "Urdu", "Hindi", "Arabic", "Spanish", "French", "Off")
+private val SubEncodingOptions = listOf("UTF-8", "ISO-8859-1", "Windows-1256")
+private val MaxVolumeOptions = listOf(100, 125, 150, 175, 200)
+private val SwipeSeekOptions = listOf(60, 120, 180, 300, 600)
+private val VolBrightSensOptions = listOf(1.0f to "Normal (1x)", 2.5f to "High (2.5x)", 3.5f to "Ultra (3.5x)")
+private val PinchSensOptions = listOf("LOW" to "Low (1x)", "NORMAL" to "Normal (1.6x)", "HIGH" to "High (2.4x)", "ULTRA" to "Ultra (3.5x)")
+private val LongPressSpeedOptions = listOf(1.5f to "1.5x", 2.0f to "2.0x", 3.5f to "3.5x")
 
 @Composable
 fun SettingsScreen(
     settings: PlayerSettings,
     accentColor: Color,
     viewModel: KinoXViewModel,
+    onClearThumbCaches: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    if (onBack != null) {
-        BackHandler { onBack() }
-    }
     val palette = NexaTheme.colors
     val context = LocalContext.current
     val activity = context as? FragmentActivity
     val biometricAvailable = remember(context) { BiometricHelper.canUseBiometricWeak(context) }
 
     var searchQuery by remember { mutableStateOf("") }
-    var activeChoice by remember { mutableStateOf<SettingsChoiceKind?>(null) }
+    var searchFocused by remember { mutableStateOf(false) }
+    var activePicker by remember { mutableStateOf<SettingsPickerKey?>(null) }
+    var activeInfoSheet by remember { mutableStateOf(SettingsInfoSheet.NONE) }
     var showResetDialog by remember { mutableStateOf(false) }
-    var bioStatusMsg by remember { mutableStateOf<String?>(null) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var isStatusError by remember { mutableStateOf(false) }
+
+    val safFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            viewModel.addSafFolder(treeUri)
+            isStatusError = false
+            statusMessage = "Custom SAF folder added"
+        }
+    }
+
+    if (activePicker != null) {
+        BackHandler { activePicker = null }
+    } else if (activeInfoSheet != SettingsInfoSheet.NONE) {
+        BackHandler { activeInfoSheet = SettingsInfoSheet.NONE }
+    } else if (onBack != null) {
+        BackHandler { onBack() }
+    }
 
     fun matches(vararg terms: String): Boolean {
         val q = searchQuery.trim()
@@ -142,14 +177,17 @@ fun SettingsScreen(
         subtitle: String,
         onCommit: (Boolean) -> Unit
     ) {
-        bioStatusMsg = null
+        statusMessage = null
+        isStatusError = false
         if (!biometricAvailable) {
-            bioStatusMsg = "No biometric enrolled on this device."
+            statusMessage = "No biometric enrolled on this device."
+            isStatusError = true
             return
         }
         if (currentlyEnabled) {
             if (activity == null) {
-                bioStatusMsg = "Unable to open biometric prompt."
+                statusMessage = "Unable to open biometric prompt."
+                isStatusError = true
                 return
             }
             BiometricHelper.promptBiometric(
@@ -158,7 +196,12 @@ fun SettingsScreen(
                 subtitle = subtitle,
                 negativeButtonText = "Cancel",
                 onSuccess = { onCommit(false) },
-                onCancelOrError = { err -> if (err != null) bioStatusMsg = err }
+                onCancelOrError = { err ->
+                    if (err != null) {
+                        statusMessage = err
+                        isStatusError = true
+                    }
+                }
             )
         } else {
             onCommit(true)
@@ -170,158 +213,271 @@ fun SettingsScreen(
             .fillMaxSize()
             .background(palette.bgPlain)
     ) {
-        Row(
+        // Header + Search matching HTML #view-settings header
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .background(palette.bgPlain)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
-            if (onBack != null) {
-                IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back_button")) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Back",
-                        tint = palette.inkPrimary
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back_button")) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            tint = palette.inkPrimary
+                        )
+                    }
+                }
+                Text(
+                    text = "Settings",
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp,
+                    color = palette.inkPrimary,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = if (onBack == null) 4.dp else 2.dp)
+                )
+                TextButton(
+                    onClick = { showResetDialog = true },
+                    modifier = Modifier.testTag("settings_reset_button")
+                ) {
+                    Text(
+                        text = "Reset",
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.5.sp,
+                        color = accentColor
                     )
                 }
             }
-            Text(
-                text = "Settings",
-                fontFamily = InterFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
-                color = palette.inkPrimary,
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .padding(start = if (onBack == null) 10.dp else 2.dp)
-            )
-            TextButton(
-                onClick = { showResetDialog = true },
-                modifier = Modifier.testTag("settings_reset_button")
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.pillBg)
+                    .border(
+                        width = 1.dp,
+                        color = if (searchFocused) accentColor else palette.borderPopover,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    .padding(start = 12.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Reset",
-                    fontFamily = InterFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
-                    color = accentColor
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = "Search settings",
+                    tint = palette.inkSecondary,
+                    modifier = Modifier.size(17.dp)
                 )
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (searchQuery.isEmpty()) {
+                        Text(
+                            text = "Search settings...",
+                            fontFamily = InterFamily,
+                            fontSize = 13.5.sp,
+                            color = palette.inkSecondary
+                        )
+                    }
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        cursorBrush = SolidColor(accentColor),
+                        textStyle = TextStyle(
+                            fontFamily = InterFamily,
+                            fontSize = 13.5.sp,
+                            color = palette.inkPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { searchFocused = it.isFocused }
+                            .testTag("settings_search_input")
+                    )
+                }
+                if (searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Clear search",
+                            tint = palette.inkSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
             }
         }
 
         HorizontalDivider(color = palette.lineSubtle, thickness = 0.8.dp)
 
+        var anySectionMatched = false
+
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 32.dp)
         ) {
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(palette.pillBg)
-                        .padding(start = 14.dp, end = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = "Search settings",
-                        tint = palette.inkSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (searchQuery.isEmpty()) {
-                            Text(
-                                text = "Search settings...",
-                                fontFamily = InterFamily,
-                                fontSize = 13.5.sp,
-                                color = palette.inkSecondary
-                            )
-                        }
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            singleLine = true,
-                            cursorBrush = SolidColor(accentColor),
-                            textStyle = TextStyle(
-                                fontFamily = InterFamily,
-                                fontSize = 13.5.sp,
-                                color = palette.inkPrimary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("settings_search_input")
-                        )
-                    }
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Box(
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.surfaceElevated),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Clear search",
-                                    tint = palette.inkPrimary,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (!bioStatusMsg.isNullOrBlank()) {
+            if (!statusMessage.isNullOrBlank()) {
                 item {
                     Text(
-                        text = bioStatusMsg!!,
+                        text = statusMessage!!,
                         fontFamily = InterFamily,
                         fontSize = 12.sp,
-                        color = palette.danger,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp)
+                        color = if (isStatusError) palette.danger else accentColor,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
                     )
                 }
             }
 
-            val showAppearance = matches("appearance", "theme", "dark", "light", "system", "accent", "color")
-            if (showAppearance) {
-                item { SettingsSectionHeader("APPEARANCE") }
-                if (matches("app theme", "theme", "adaptive", "system", "light", "dark")) {
+            // 1. PLAYBACK
+            val showBgAudio = matches("playback", "background audio", "minimized")
+            val showAutoNext = matches("playback", "auto-play next video", "next", "queue")
+            val showDoubleTap = matches("playback", "double-tap to seek", "jump")
+            val showResume = matches("playback", "resume playback", "start over", "ask")
+            val showDefSpeed = matches("playback", "default playback speed", "speed")
+            val showPitch = matches("playback", "pitch preservation", "voice")
+            if (showBgAudio || showAutoNext || showDoubleTap || showResume || showDefSpeed || showPitch) {
+                anySectionMatched = true
+                item { SettingsSectionHeader("Playback") }
+                if (showBgAudio) {
                     item {
-                        SettingsChoiceRow(
-                            icon = Icons.Rounded.Contrast,
-                            title = "App theme",
-                            subtitle = "Applies to library, Me, Settings & Vault (player stays dark)",
-                            value = settings.themeMode.label,
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.MusicNote,
+                            title = "Background audio",
+                            subtitle = "Continue playing audio when app is minimized",
+                            checked = settings.backgroundAudio,
                             accentColor = accentColor,
-                            onClick = { activeChoice = SettingsChoiceKind.THEME },
+                            onCheckedChange = viewModel::updateBackgroundAudio,
+                            testTag = "setting_background_audio"
+                        )
+                    }
+                }
+                if (showAutoNext) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.PlayCircleOutline,
+                            title = "Auto-play next video",
+                            subtitle = "Automatically queue the next clip in folder",
+                            checked = settings.autoPlayNextEnabled,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updateAutoPlayNext
+                        )
+                    }
+                }
+                if (showDoubleTap) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsPickerRow(
+                            icon = Icons.Rounded.PlayCircleOutline,
+                            title = "Double-tap to seek",
+                            subtitle = "Jump duration on left or right double tap",
+                            value = "${settings.doubleTapSeekSeconds}s",
+                            accentColor = accentColor,
+                            onClick = { activePicker = SettingsPickerKey.DOUBLE_TAP_SEEK }
+                        )
+                    }
+                }
+                if (showResume) {
+                    val resumeLabel = when (settings.resumeMode) {
+                        ResumeMode.ASK -> "Ask every time"
+                        ResumeMode.ALWAYS -> "Always resume playback"
+                        ResumeMode.NEVER -> "Always start over"
+                    }
+                    item {
+                        SettingsItemDivider()
+                        SettingsPickerRow(
+                            icon = Icons.Rounded.PlayCircleOutline,
+                            title = "Resume playback",
+                            subtitle = "Choose how partially watched videos open",
+                            value = resumeLabel,
+                            accentColor = accentColor,
+                            onClick = { activePicker = SettingsPickerKey.RESUME_PLAYBACK }
+                        )
+                    }
+                }
+                if (showDefSpeed) {
+                    val speedLabel = SpeedOptions.firstOrNull { abs(it.first - settings.defaultSpeed) < 0.05f }?.second
+                        ?: "${settings.defaultSpeed}x"
+                    item {
+                        SettingsItemDivider()
+                        SettingsPickerRow(
+                            icon = Icons.Rounded.Speed,
+                            title = "Default playback speed",
+                            subtitle = "Starting speed when opening a video",
+                            value = speedLabel,
+                            accentColor = accentColor,
+                            onClick = { activePicker = SettingsPickerKey.DEFAULT_SPEED }
+                        )
+                    }
+                }
+                if (showPitch) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Speed,
+                            title = "Pitch preservation",
+                            subtitle = "Keep natural voice tone when changing speed",
+                            checked = settings.audioPitchCorrection,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updatePitchCorrection
+                        )
+                    }
+                }
+            }
+
+            // 2. DISPLAY & INTERFACE
+            val showTheme = matches("display", "interface", "app theme", "theme", "adaptive", "light", "dark")
+            val showAccent = matches("display", "interface", "accent", "color", "lime", "orange", "blue", "cyan", "violet", "rose")
+            val showOrient = matches("display", "interface", "screen orientation", "rotate", "portrait", "landscape", "sensor")
+            val showRemaining = matches("display", "interface", "show remaining time", "countdown", "duration")
+            if (showTheme || showAccent || showOrient || showRemaining) {
+                anySectionMatched = true
+                item { SettingsSectionHeader("Display & Interface") }
+                if (showTheme) {
+                    val themeLabel = when (settings.themeMode) {
+                        ThemeMode.ADAPTIVE -> "Adaptive"
+                        ThemeMode.LIGHT -> "Light"
+                        ThemeMode.DARK -> "Dark"
+                    }
+                    item {
+                        SettingsPickerRow(
+                            icon = Icons.Rounded.DisplaySettings,
+                            title = "App theme",
+                            subtitle = "Switch overall appearance mode",
+                            value = themeLabel,
+                            accentColor = accentColor,
+                            onClick = { activePicker = SettingsPickerKey.APP_THEME },
                             testTag = "setting_theme_mode"
                         )
                     }
                 }
-                if (matches("accent color", "accent", "color", "orange", "lime", "blue", "cyan", "violet", "rose")) {
+                if (showAccent) {
                     item {
-                        SettingsChoiceRow(
-                            icon = Icons.Rounded.ColorLens,
-                            title = "Accent Color",
-                            subtitle = "Choose highlight color across menus, badges & switches",
+                        SettingsItemDivider()
+                        SettingsPickerRow(
+                            icon = Icons.Rounded.DisplaySettings,
+                            title = "Accent color",
+                            subtitle = "Highlight color across menus, player & switches",
                             value = settings.accentPreset.label,
                             accentColor = accentColor,
                             swatchColor = settings.accentPreset.color,
-                            onClick = { activeChoice = SettingsChoiceKind.ACCENT },
+                            onClick = { activePicker = SettingsPickerKey.ACCENT_COLOR },
                             testTag = "setting_accent_color"
                         )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 62.dp, end = 16.dp, bottom = 10.dp),
+                                .padding(start = 64.dp, end = 16.dp, bottom = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -329,6 +485,7 @@ fun SettingsScreen(
                                 val selected = preset == settings.accentPreset
                                 Box(
                                     modifier = Modifier
+                                        .minimumInteractiveComponentSize()
                                         .size(28.dp)
                                         .clip(CircleShape)
                                         .background(preset.color)
@@ -344,20 +501,386 @@ fun SettingsScreen(
                         }
                     }
                 }
+                if (showOrient) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsPickerRow(
+                            icon = Icons.Rounded.DisplaySettings,
+                            title = "Screen orientation",
+                            subtitle = "Default player rotation behavior",
+                            value = settings.orientationMode.label,
+                            accentColor = accentColor,
+                            onClick = { activePicker = SettingsPickerKey.SCREEN_ORIENTATION }
+                        )
+                    }
+                }
+                if (showRemaining) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.DisplaySettings,
+                            title = "Show remaining time",
+                            subtitle = "Display countdown instead of total duration",
+                            checked = settings.showRemainingTime,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updateShowRemainingTime,
+                            testTag = "setting_remaining_time_toggle"
+                        )
+                    }
+                }
             }
 
-            val showSecurity = matches("security", "biometric", "fingerprint", "lock", "vault", "privacy")
-            if (showSecurity) {
-                item {
-                    SettingsDivider()
-                    SettingsSectionHeader("SECURITY & PRIVACY")
-                }
-                if (matches("app lock", "biometric app lock", "fingerprint", "lock")) {
+            // 3. SUBTITLES
+            val showAutoSub = matches("subtitles", "auto-load", "srt", "ass")
+            val showSubLang = matches("subtitles", "preferred subtitle language", "language", "english", "urdu")
+            val showSubFont = matches("subtitles", "subtitle font", "typeface", "roboto", "outfit")
+            val showSubColor = matches("subtitles", "subtitle color", "color", "white", "yellow")
+            val showSubBox = matches("subtitles", "subtitle background box", "backdrop", "opacity")
+            val showSubShadow = matches("subtitles", "subtitle drop shadow", "shadow")
+            val showSubBold = matches("subtitles", "bold subtitle text", "bold")
+            val showSubEnc = matches("subtitles", "subtitle encoding", "utf-8", "character")
+            if (showAutoSub || showSubLang || showSubFont || showSubColor || showSubBox || showSubShadow || showSubBold || showSubEnc) {
+                anySectionMatched = true
+                item { SettingsSectionHeader("Subtitles") }
+                if (showAutoSub) {
                     item {
                         SettingsToggleRow(
-                            icon = Icons.Rounded.Fingerprint,
-                            title = "Biometric App Lock",
-                            subtitle = if (biometricAvailable) "Require fingerprint or face when opening app" else "Set up biometric in device settings first",
+                            icon = Icons.Rounded.Subtitles,
+                            title = "Auto-load subtitles",
+                            subtitle = "Automatically attach matching .srt / .ass files",
+                            checked = settings.autoLoadSubtitles,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updateAutoLoadSubtitles
+                        )
+                    }
+                }
+                if (showSubLang) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsPickerRow(
+                            icon = Icons.Rounded.Subtitles,
+                            title = "Preferred subtitle language",
+                            subtitle = "Default track selected when available",
+                            value = settings.preferredSubLang,
+                            accentColor = accentColor,
+                            onClick = { activePicker = SettingsPickerKey.PREFERRED_SUB_LANG }
+                        )
+                    }
+                }
+                if (showSubFont) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsPickerRow(
+                            icon = Icons.Rounded.Subtitles,
+                            title = "Subtitle font",
+                            subtitle = "Typeface used for rendered captions",
+                            value = settings.subtitleFont.label,
+                            accentColor = accentColor,
+                            onClick = { activePicker = SettingsPickerKey.SUBTITLE_FONT }
+                        )
+                    }
+                }
+                if (showSubColor) {
+                    val colorLabel = SubtitleColorHtmlPresets.firstOrNull {
+                        it.second.equals(settings.subtitleColorHex, true)
+                    }?.first ?: "White"
+                    item {
+                        SettingsItemDivider()
+                        SettingsPickerRow(
+                            icon = Icons.Rounded.Subtitles,
+                            title = "Subtitle color",
+                            subtitle = "Primary caption text color",
+                            value = colorLabel,
+                            accentColor = accentColor,
+                            onClick = { activePicker = SettingsPickerKey.SUBTITLE_COLOR }
+                        )
+                    }
+                }
+                if (showSubBox) {
+                    val bgBoxLabel = SubtitleBgBoxPresets.minByOrNull {
+                        abs(it.second - settings.subtitleBoxOpacity)
+                    }?.first ?: "Off"
+                    item {
+                        SettingsItemDivider()
+                        SettingsPickerRow(
+                            icon = Icons.Rounded.Subtitles,
+                            title = "Subtitle background box",
+                            subtitle = "Contrast backdrop behind captions",
+                            value = bgBoxLabel,
+                            accentColor = accentColor,
+                            onClick = { activePicker = SettingsPickerKey.SUBTITLE_BG_BOX }
+                        )
+                    }
+                }
+                if (showSubShadow) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Subtitles,
+                            title = "Subtitle drop shadow",
+                            subtitle = "Soft shadow for brighter video scenes",
+                            checked = settings.subtitleDropShadow,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updateSubtitleDropShadow
+                        )
+                    }
+                }
+                if (showSubBold) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Subtitles,
+                            title = "Bold subtitle text",
+                            subtitle = "Improve legibility on small screens",
+                            checked = settings.subtitleBold,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updateSubtitleBold
+                        )
+                    }
+                }
+                if (showSubEnc) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsPickerRow(
+                            icon = Icons.Rounded.Subtitles,
+                            title = "Subtitle encoding",
+                            subtitle = "Character set for external subtitle files",
+                            value = settings.subtitleEncoding,
+                            accentColor = accentColor,
+                            onClick = { activePicker = SettingsPickerKey.SUBTITLE_ENCODING }
+                        )
+                    }
+                }
+            }
+
+            // 4. AUDIO
+            val showMaxVol = matches("audio", "maximum volume limit", "boost", "100%", "200%")
+            val showUnplug = matches("audio", "pause when headphones unplug", "unplug", "headphones")
+            val showFocus = matches("audio", "pause other audio apps", "focus")
+            val showSleep = matches("audio", "sleep timer default", "timer", "expires")
+            if (showMaxVol || showUnplug || showFocus || showSleep) {
+                anySectionMatched = true
+                item { SettingsSectionHeader("Audio") }
+                if (showMaxVol) {
+                    val limitLabel = if (!settings.volumeBoostEnabled) "100%" else "${settings.maxVolumeLimit}%"
+                    item {
+                        SettingsPickerRow(
+                            icon = Icons.Rounded.MusicNote,
+                            title = "Maximum volume limit",
+                            subtitle = "Allow software boost above 100%",
+                            value = limitLabel,
+                            accentColor = accentColor,
+                            onClick = { activePicker = SettingsPickerKey.MAX_VOLUME_LIMIT },
+                            testTag = "setting_max_volume_limit"
+                        )
+                    }
+                }
+                if (showUnplug) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.MusicNote,
+                            title = "Pause when headphones unplug",
+                            subtitle = "Prevent sudden speaker playback",
+                            checked = settings.pauseOnUnplug,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updatePauseOnUnplug
+                        )
+                    }
+                }
+                if (showFocus) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.MusicNote,
+                            title = "Pause other audio apps",
+                            subtitle = "Request audio focus on playback start",
+                            checked = settings.pauseOtherAudioApps,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updatePauseOtherAudioApps,
+                            testTag = "setting_pause_other_audio_toggle"
+                        )
+                    }
+                }
+                if (showSleep) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsPickerRow(
+                            icon = Icons.Rounded.MusicNote,
+                            title = "Sleep timer default",
+                            subtitle = "Action taken when timer expires",
+                            value = settings.sleepTimerDefault.label,
+                            accentColor = accentColor,
+                            onClick = { activePicker = SettingsPickerKey.SLEEP_TIMER_DEFAULT }
+                        )
+                    }
+                }
+            }
+
+            // 5. CONTROLS & GESTURES
+            val showSeekSpan = matches("controls", "gestures", "swipe seek span", "seek")
+            val showVolSide = matches("controls", "gestures", "volume swipe side", "edge")
+            val showBrightSide = matches("controls", "gestures", "brightness swipe side", "edge")
+            val showVolBrightSens = matches("controls", "gestures", "volume & brightness sensitivity", "sensitivity")
+            val showPinchSens = matches("controls", "gestures", "pinch-to-zoom sensitivity", "zoom", "sensitivity")
+            val showLongPressSpeed = matches("controls", "gestures", "long-press fast speed", "speed")
+            val showRemBright = matches("controls", "gestures", "remember brightness", "brightness")
+            val showPinchToggle = matches("controls", "gestures", "pinch to zoom", "zoom")
+            val showLongPressToggle = matches("controls", "gestures", "long-press fast speed enabled", "hold")
+            if (showSeekSpan || showVolSide || showBrightSide || showVolBrightSens || showPinchSens ||
+                showLongPressSpeed || showRemBright || showPinchToggle || showLongPressToggle
+            ) {
+                anySectionMatched = true
+                item { SettingsSectionHeader("Controls & Gestures") }
+                if (showSeekSpan) {
+                    item {
+                        SettingsPickerRow(
+                            icon = Icons.Rounded.TouchApp,
+                            title = "Swipe seek span",
+                            subtitle = "Total seconds across full screen width swipe",
+                            value = "${settings.swipeSeekSpanSeconds}s",
+                            accentColor = accentColor,
+                            onClick = { activePicker = SettingsPickerKey.SWIPE_SEEK_SPAN }
+                        )
+                    }
+                }
+                if (showVolSide) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsPickerRow(
+                            icon = Icons.Rounded.TouchApp,
+                            title = "Volume swipe side",
+                            subtitle = "Vertical swipe edge for volume control",
+                            value = if (settings.volumeSwipeOnRight) "Right side" else "Left side",
+                            accentColor = accentColor,
+                            onClick = { activePicker = SettingsPickerKey.VOLUME_SWIPE_SIDE }
+                        )
+                    }
+                }
+                if (showBrightSide) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsPickerRow(
+                            icon = Icons.Rounded.TouchApp,
+                            title = "Brightness swipe side",
+                            subtitle = "Vertical swipe edge for brightness control",
+                            value = if (settings.volumeSwipeOnRight) "Left side" else "Right side",
+                            accentColor = accentColor,
+                            onClick = { activePicker = SettingsPickerKey.BRIGHTNESS_SWIPE_SIDE }
+                        )
+                    }
+                }
+                if (showVolBrightSens) {
+                    val vbLabel = VolBrightSensOptions.minByOrNull {
+                        abs(it.first - settings.volBrightSensitivity)
+                    }?.second ?: "Normal (1x)"
+                    item {
+                        SettingsItemDivider()
+                        SettingsPickerRow(
+                            icon = Icons.Rounded.TouchApp,
+                            title = "Volume & brightness sensitivity",
+                            subtitle = "Gesture response speed multiplier",
+                            value = vbLabel,
+                            accentColor = accentColor,
+                            onClick = { activePicker = SettingsPickerKey.VOL_BRIGHT_SENSITIVITY }
+                        )
+                    }
+                }
+                if (showPinchSens) {
+                    val pzLabel = when (settings.pinchZoomSensitivity.uppercase()) {
+                        "LOW", "SLOW" -> "Low (1x)"
+                        "HIGH", "FAST" -> "High (2.4x)"
+                        "ULTRA" -> "Ultra (3.5x)"
+                        else -> "Normal (1.6x)"
+                    }
+                    item {
+                        SettingsItemDivider()
+                        SettingsPickerRow(
+                            icon = Icons.Rounded.TouchApp,
+                            title = "Pinch-to-zoom sensitivity",
+                            subtitle = "Scale responsiveness during video zoom",
+                            value = pzLabel,
+                            accentColor = accentColor,
+                            onClick = { activePicker = SettingsPickerKey.PINCH_ZOOM_SENSITIVITY }
+                        )
+                    }
+                }
+                if (showLongPressSpeed) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsPickerRow(
+                            icon = Icons.Rounded.Speed,
+                            title = "Long-press fast speed",
+                            subtitle = "Hold on screen to temporarily speed up",
+                            value = "${settings.longPressFastSpeed}x",
+                            accentColor = accentColor,
+                            onClick = { activePicker = SettingsPickerKey.LONG_PRESS_SPEED }
+                        )
+                    }
+                }
+                if (showRemBright) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.DisplaySettings,
+                            title = "Remember brightness",
+                            subtitle = "Keep last player brightness level",
+                            checked = settings.rememberBrightness,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updateRememberBrightness
+                        )
+                    }
+                }
+                if (showPinchToggle) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.TouchApp,
+                            title = "Pinch to zoom",
+                            subtitle = "Allow two-finger zoom on video canvas",
+                            checked = settings.gesturePinchZoomEnabled,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updateGesturePinchZoom
+                        )
+                    }
+                }
+                if (showLongPressToggle) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Speed,
+                            title = "Long-press fast speed enabled",
+                            subtitle = "Enable hold gesture for speed boost",
+                            checked = settings.gestureLongPress2xEnabled,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updateGestureLongPress2x
+                        )
+                    }
+                }
+            }
+
+            // 6. PRIVACY & STORAGE
+            val showAppLock = matches("privacy", "storage", "biometric app lock", "fingerprint", "face")
+            val showVaultBio = matches("privacy", "storage", "vault biometric unlock", "vault")
+            val showClearHist = matches("privacy", "storage", "clear watch history", "resume", "timestamps")
+            val showClearThumbs = matches("privacy", "storage", "clear thumbnail caches", "preview", "cache")
+            val showUnhide = matches("privacy", "storage", "unhide all hidden folders", "restore", "hidden")
+            val showExt = matches("privacy", "storage", "show file extensions", "mp4", "mkv", "mov")
+            val showHiddenFiles = matches("privacy", "storage", "show hidden files", "dot")
+            val showManageSaf = matches("privacy", "storage", "manage saf folders", "external", "saf")
+            val showAddSaf = matches("privacy", "storage", "add custom folder", "saf", "sd card")
+            val showPolicy = matches("privacy", "storage", "privacy policy", "offline", "tracking")
+            if (showAppLock || showVaultBio || showClearHist || showClearThumbs || showUnhide ||
+                showExt || showHiddenFiles || showManageSaf || showAddSaf || showPolicy
+            ) {
+                anySectionMatched = true
+                item { SettingsSectionHeader("Privacy & Storage") }
+                if (showAppLock) {
+                    item {
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Lock,
+                            title = "Biometric app lock",
+                            subtitle = if (biometricAvailable) "Require fingerprint or face on launch" else "Set up biometric in device settings first",
                             checked = settings.appLockEnabled,
                             accentColor = accentColor,
                             enabled = biometricAvailable || settings.appLockEnabled,
@@ -376,12 +899,13 @@ fun SettingsScreen(
                         )
                     }
                 }
-                if (matches("vault biometric", "vault", "fingerprint", "biometric")) {
+                if (showVaultBio) {
                     item {
+                        SettingsItemDivider()
                         SettingsToggleRow(
                             icon = Icons.Rounded.Lock,
                             title = "Vault biometric unlock",
-                            subtitle = "Allow biometric unlock & PIN recovery inside Private Vault",
+                            subtitle = "Use biometrics to open Private Vault",
                             checked = settings.vaultBiometricEnabled,
                             accentColor = accentColor,
                             enabled = biometricAvailable || settings.vaultBiometricEnabled,
@@ -400,328 +924,169 @@ fun SettingsScreen(
                         )
                     }
                 }
-            }
-
-            val showPlayback = matches("playback", "decoder", "aspect", "orientation", "speed", "resume", "auto play", "pitch", "volume boost", "screen on", "auto hide")
-            if (showPlayback) {
-                item {
-                    SettingsDivider()
-                    SettingsSectionHeader("PLAYBACK & DECODER")
-                }
-                if (matches("decoder", "hw", "sw", "hardware", "software")) {
+                if (showClearHist) {
                     item {
-                        SettingsChoiceRow(
-                            icon = Icons.Rounded.Memory,
-                            title = "Default decoder",
-                            subtitle = "Video decoding mode for libmpv playback",
-                            value = settings.defaultDecoder.label,
+                        SettingsItemDivider()
+                        SettingsActionRow(
+                            icon = Icons.Rounded.Info,
+                            title = "Clear watch history",
+                            subtitle = "Remove all resume timestamps",
+                            actionLabel = "Clear",
                             accentColor = accentColor,
-                            onClick = { activeChoice = SettingsChoiceKind.DECODER }
+                            onClick = {
+                                viewModel.clearWatchHistory()
+                                isStatusError = false
+                                statusMessage = "Watch history cleared"
+                            }
                         )
                     }
                 }
-                if (matches("aspect", "fit", "fill", "crop", "zoom")) {
+                if (showClearThumbs) {
                     item {
-                        SettingsChoiceRow(
-                            icon = Icons.Rounded.AspectRatio,
-                            title = "Default aspect ratio",
-                            subtitle = "Initial video scaling when playback starts",
-                            value = settings.defaultAspectMode.label,
+                        SettingsItemDivider()
+                        SettingsActionRow(
+                            icon = Icons.Rounded.Folder,
+                            title = "Clear thumbnail caches",
+                            subtitle = "Free temporary video preview images",
+                            actionLabel = "Clear",
                             accentColor = accentColor,
-                            onClick = { activeChoice = SettingsChoiceKind.ASPECT }
+                            onClick = {
+                                onClearThumbCaches()
+                                isStatusError = false
+                                statusMessage = "Thumbnail caches cleared"
+                            }
                         )
                     }
                 }
-                if (matches("orientation", "rotate", "portrait", "landscape", "sensor")) {
+                if (showUnhide) {
+                    val hiddenTotal = settings.hiddenFolderUris.size + settings.hiddenVideoUris.size
                     item {
-                        SettingsChoiceRow(
-                            icon = Icons.Rounded.ScreenRotation,
-                            title = "Player orientation",
-                            subtitle = "How the screen rotates when opening a video",
-                            value = settings.orientationMode.label,
+                        SettingsItemDivider()
+                        SettingsActionRow(
+                            icon = Icons.Rounded.Folder,
+                            title = "Unhide all hidden folders",
+                            subtitle = "Bring back excluded directories",
+                            actionLabel = if (hiddenTotal == 0) "Restore" else "Restore ($hiddenTotal)",
                             accentColor = accentColor,
-                            onClick = { activeChoice = SettingsChoiceKind.ORIENTATION }
+                            onClick = {
+                                viewModel.unhideAllHiddenItems()
+                                isStatusError = false
+                                statusMessage = if (hiddenTotal == 0) "All hidden folders restored" else "Restored $hiddenTotal hidden item(s)"
+                            },
+                            testTag = "setting_unhide_all"
                         )
                     }
                 }
-                if (matches("speed", "playback speed")) {
+                if (showExt) {
                     item {
-                        SettingsChoiceRow(
-                            icon = Icons.Rounded.Speed,
-                            title = "Default speed",
-                            subtitle = "Starting playback speed multiplier",
-                            value = "${settings.defaultSpeed}x",
-                            accentColor = accentColor,
-                            onClick = { activeChoice = SettingsChoiceKind.SPEED }
-                        )
-                    }
-                }
-                if (matches("resume", "continue")) {
-                    item {
-                        SettingsChoiceRow(
-                            icon = Icons.Rounded.Replay,
-                            title = "Resume mode",
-                            subtitle = "Continue from last saved playback position",
-                            value = settings.resumeMode.label,
-                            accentColor = accentColor,
-                            onClick = { activeChoice = SettingsChoiceKind.RESUME }
-                        )
-                    }
-                }
-                if (matches("auto hide", "controls", "timer", "hud")) {
-                    item {
-                        SettingsChoiceRow(
-                            icon = Icons.Rounded.Timer,
-                            title = "Auto-hide controls",
-                            subtitle = "Timeout before player HUD fades out",
-                            value = "${(settings.autoHideControlsMs / 1000L)}s",
-                            accentColor = accentColor,
-                            onClick = { activeChoice = SettingsChoiceKind.AUTO_HIDE }
-                        )
-                    }
-                }
-                if (matches("pitch", "audio pitch")) {
-                    item {
+                        SettingsItemDivider()
                         SettingsToggleRow(
-                            icon = Icons.Rounded.GraphicEq,
-                            title = "Audio pitch correction",
-                            subtitle = "Keep voices natural at different playback speeds",
-                            checked = settings.audioPitchCorrection,
+                            icon = Icons.Rounded.Folder,
+                            title = "Show file extensions",
+                            subtitle = "Display .mp4, .mkv, .mov in titles",
+                            checked = settings.showFileExtensions,
                             accentColor = accentColor,
-                            onCheckedChange = viewModel::updatePitchCorrection
+                            onCheckedChange = viewModel::updateShowFileExtensions
                         )
                     }
                 }
-                if (matches("volume boost", "boost", "loud")) {
+                if (showHiddenFiles) {
                     item {
+                        SettingsItemDivider()
                         SettingsToggleRow(
-                            icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                            title = "Volume boost (200%)",
-                            subtitle = "Allow vertical volume gesture above 100%",
-                            checked = settings.volumeBoostEnabled,
+                            icon = Icons.Rounded.Folder,
+                            title = "Show hidden files",
+                            subtitle = "Include dot-prefixed folders & files",
+                            checked = settings.showHiddenFiles,
                             accentColor = accentColor,
-                            onCheckedChange = viewModel::updateVolumeBoost
+                            onCheckedChange = viewModel::updateShowHiddenFiles
                         )
                     }
                 }
-                if (matches("auto play", "next")) {
+                if (showManageSaf) {
                     item {
-                        SettingsToggleRow(
-                            icon = Icons.Rounded.SkipNext,
-                            title = "Auto-play next video",
-                            subtitle = "Automatically advance when a video ends",
-                            checked = settings.autoPlayNextEnabled,
+                        SettingsItemDivider()
+                        SettingsActionRow(
+                            icon = Icons.Rounded.Folder,
+                            title = "Manage SAF folders",
+                            subtitle = "View connected external storage folders",
+                            actionLabel = "${settings.safFolderUris.size} added",
                             accentColor = accentColor,
-                            onCheckedChange = viewModel::updateAutoPlayNext
+                            onClick = { activeInfoSheet = SettingsInfoSheet.SAF_FOLDERS }
                         )
                     }
                 }
-                if (matches("keep screen on", "awake")) {
+                if (showAddSaf) {
                     item {
-                        SettingsToggleRow(
-                            icon = Icons.Rounded.StayCurrentPortrait,
-                            title = "Keep screen on",
-                            subtitle = "Prevent screen sleep during video playback",
-                            checked = settings.keepScreenOn,
+                        SettingsItemDivider()
+                        SettingsActionRow(
+                            icon = Icons.Rounded.Folder,
+                            title = "Add custom folder (SAF / SD card)",
+                            subtitle = "Pick any folder or external storage directory",
+                            actionLabel = "Add",
                             accentColor = accentColor,
-                            onCheckedChange = viewModel::updateKeepScreenOn
+                            onClick = {
+                                runCatching { safFolderLauncher.launch(null) }
+                                    .onFailure {
+                                        isStatusError = true
+                                        statusMessage = "Folder picker unavailable on this device"
+                                    }
+                            }
                         )
                     }
                 }
-                if (matches("brightness", "remember brightness")) {
+                if (showPolicy) {
                     item {
-                        SettingsToggleRow(
-                            icon = Icons.Rounded.Brightness6,
-                            title = "Remember brightness",
-                            subtitle = "Save custom gesture brightness between videos",
-                            checked = settings.rememberBrightness,
+                        SettingsItemDivider()
+                        SettingsActionRow(
+                            icon = Icons.Rounded.Lock,
+                            title = "Privacy policy",
+                            subtitle = "100% local offline playback, zero tracking",
+                            actionLabel = "View",
                             accentColor = accentColor,
-                            onCheckedChange = viewModel::updateRememberBrightness
+                            onClick = { activeInfoSheet = SettingsInfoSheet.PRIVACY_POLICY }
                         )
                     }
                 }
             }
 
-            val showGestures = matches("gesture", "seek", "double tap", "brightness", "volume", "pinch", "zoom", "2x", "long press")
-            if (showGestures) {
+            // 7. ABOUT
+            if (matches("about", "offline engine info", "ffmpeg", "decoder")) {
+                anySectionMatched = true
                 item {
-                    SettingsDivider()
-                    SettingsSectionHeader("GESTURES")
-                }
-                if (matches("double tap seek", "seek seconds")) {
-                    item {
-                        SettingsChoiceRow(
-                            icon = Icons.Rounded.FastForward,
-                            title = "Double-tap seek interval",
-                            subtitle = "Seconds jumped per double-tap on left/right",
-                            value = "${settings.doubleTapSeekSeconds}s",
-                            accentColor = accentColor,
-                            onClick = { activeChoice = SettingsChoiceKind.DOUBLE_TAP_SEEK }
-                        )
-                    }
-                }
-                if (matches("brightness gesture", "brightness")) {
-                    item {
-                        SettingsToggleRow(
-                            icon = Icons.Rounded.Brightness6,
-                            title = "Brightness swipe (left)",
-                            subtitle = "Swipe vertically on left edge to adjust brightness",
-                            checked = settings.gestureBrightnessEnabled,
-                            accentColor = accentColor,
-                            onCheckedChange = viewModel::updateGestureBrightness
-                        )
-                    }
-                }
-                if (matches("volume gesture", "volume")) {
-                    item {
-                        SettingsToggleRow(
-                            icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                            title = "Volume swipe (right)",
-                            subtitle = "Swipe vertically on right edge to adjust volume",
-                            checked = settings.gestureVolumeEnabled,
-                            accentColor = accentColor,
-                            onCheckedChange = viewModel::updateGestureVolume
-                        )
-                    }
-                }
-                if (matches("horizontal seek", "seek")) {
-                    item {
-                        SettingsToggleRow(
-                            icon = Icons.Rounded.TouchApp,
-                            title = "Horizontal swipe seek",
-                            subtitle = "Drag left/right anywhere to scrub playback",
-                            checked = settings.gestureSeekEnabled,
-                            accentColor = accentColor,
-                            onCheckedChange = viewModel::updateGestureSeek
-                        )
-                    }
-                }
-                if (matches("double tap", "play pause")) {
-                    item {
-                        SettingsToggleRow(
-                            icon = Icons.Rounded.PlayCircleOutline,
-                            title = "Double-tap to seek",
-                            subtitle = "Double-tap edges to jump backward or forward",
-                            checked = settings.gestureDoubleTapEnabled,
-                            accentColor = accentColor,
-                            onCheckedChange = viewModel::updateGestureDoubleTap
-                        )
-                    }
-                }
-                if (matches("long press", "2x")) {
-                    item {
-                        SettingsToggleRow(
-                            icon = Icons.Rounded.FastForward,
-                            title = "Long-press 2× speed",
-                            subtitle = "Hold screen for temporary 2× playback speed",
-                            checked = settings.gestureLongPress2xEnabled,
-                            accentColor = accentColor,
-                            onCheckedChange = viewModel::updateGestureLongPress2x
-                        )
-                    }
-                }
-                if (matches("pinch", "zoom")) {
-                    item {
-                        SettingsToggleRow(
-                            icon = Icons.Rounded.ZoomIn,
-                            title = "Pinch to zoom",
-                            subtitle = "Two-finger pinch to zoom and pan video",
-                            checked = settings.gesturePinchZoomEnabled,
-                            accentColor = accentColor,
-                            onCheckedChange = viewModel::updateGesturePinchZoom
-                        )
-                    }
+                    SettingsSectionHeader("About")
+                    SettingsActionRow(
+                        icon = Icons.Rounded.Info,
+                        title = "Offline engine info",
+                        subtitle = "Local decoder build v2.4 · FFmpeg HW+",
+                        actionLabel = "Info",
+                        accentColor = accentColor,
+                        onClick = { activeInfoSheet = SettingsInfoSheet.OFFLINE_ENGINE }
+                    )
                 }
             }
 
-            val showSubtitles = matches("subtitle", "caption", "font", "color", "outline", "shadow", "bold", "opacity", "margin")
-            if (showSubtitles) {
+            if (!anySectionMatched) {
                 item {
-                    SettingsDivider()
-                    SettingsSectionHeader("SUBTITLES")
-                }
-                if (matches("subtitle font", "font", "roboto", "outfit", "jakarta", "system")) {
-                    item {
-                        SettingsChoiceRow(
-                            icon = Icons.Rounded.Subtitles,
-                            title = "Font family",
-                            subtitle = "Default font for subtitle overlay",
-                            value = settings.subtitleFont.label,
-                            accentColor = accentColor,
-                            onClick = { activeChoice = SettingsChoiceKind.SUB_FONT }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 64.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "No settings found",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 14.sp,
+                            color = palette.inkSilver
                         )
-                    }
-                }
-                if (matches("subtitle color", "color")) {
-                    val colorLabel = SubtitleColorPresets.firstOrNull { it.second.equals(settings.subtitleColorHex, true) }?.first ?: "Custom"
-                    item {
-                        SettingsChoiceRow(
-                            icon = Icons.Rounded.ColorLens,
-                            title = "Text color",
-                            subtitle = "Color of caption text",
-                            value = colorLabel,
-                            accentColor = accentColor,
-                            onClick = { activeChoice = SettingsChoiceKind.SUB_COLOR }
-                        )
-                    }
-                }
-                if (matches("subtitle size", "font size")) {
-                    item {
-                        SettingsSliderRow(
-                            title = "Font size",
-                            valueLabel = "${settings.subtitleFontSize} sp",
-                            value = settings.subtitleFontSize.toFloat(),
-                            range = 12f..56f,
-                            accentColor = accentColor,
-                            onValueChange = { viewModel.updateSubtitleSize(it.roundToInt()) }
-                        )
-                    }
-                }
-                if (matches("outline", "stroke")) {
-                    item {
-                        SettingsSliderRow(
-                            title = "Outline thickness",
-                            valueLabel = "${String.format("%.1f", settings.subtitleOutlineDp)} dp",
-                            value = settings.subtitleOutlineDp,
-                            range = 0f..6f,
-                            accentColor = accentColor,
-                            onValueChange = { viewModel.updateSubtitleOutlineDp((it * 10f).roundToInt() / 10f) }
-                        )
-                    }
-                }
-                if (matches("box opacity", "background")) {
-                    item {
-                        SettingsSliderRow(
-                            title = "Background box opacity",
-                            valueLabel = "${(settings.subtitleBoxOpacity * 100).roundToInt()}%",
-                            value = settings.subtitleBoxOpacity,
-                            range = 0f..1f,
-                            accentColor = accentColor,
-                            onValueChange = { viewModel.updateSubtitleBoxOpacity(it) }
-                        )
-                    }
-                }
-                if (matches("bold")) {
-                    item {
-                        SettingsToggleRow(
-                            icon = Icons.Rounded.Subtitles,
-                            title = "Bold text",
-                            subtitle = "Render subtitles in bold weight",
-                            checked = settings.subtitleBold,
-                            accentColor = accentColor,
-                            onCheckedChange = viewModel::updateSubtitleBold
-                        )
-                    }
-                }
-                if (matches("shadow", "drop shadow")) {
-                    item {
-                        SettingsToggleRow(
-                            icon = Icons.Rounded.Subtitles,
-                            title = "Drop shadow",
-                            subtitle = "Add subtle legibility shadow beneath captions",
-                            checked = settings.subtitleDropShadow,
-                            accentColor = accentColor,
-                            onCheckedChange = viewModel::updateSubtitleDropShadow
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Try a different keyword",
+                            fontFamily = InterFamily,
+                            fontSize = 12.sp,
+                            color = palette.inkSecondary
                         )
                     }
                 }
@@ -729,407 +1094,226 @@ fun SettingsScreen(
         }
     }
 
-    activeChoice?.let { kind ->
-        val choice = when (kind) {
-            SettingsChoiceKind.THEME -> SettingsChoiceData(
-                "App theme",
-                ThemeMode.entries.map { it.label },
-                ThemeMode.entries.indexOf(settings.themeMode)
-            ) { idx -> viewModel.updateThemeMode(ThemeMode.entries[idx]) }
+    // #settings-picker-sheet
+    activePicker?.let { key ->
+        val pickerModel = buildPickerModel(key, settings, viewModel)
+        SettingsPickerBottomSheet(
+            model = pickerModel,
+            accentColor = accentColor,
+            onDismiss = { activePicker = null }
+        )
+    }
 
-            SettingsChoiceKind.ACCENT -> SettingsChoiceData(
-                "Accent Color",
-                AccentPreset.entries.map { it.label },
-                AccentPreset.entries.indexOf(settings.accentPreset)
-            ) { idx -> viewModel.updateAccent(AccentPreset.entries[idx]) }
-
-            SettingsChoiceKind.DECODER -> SettingsChoiceData(
-                "Default decoder",
-                DecoderMode.entries.map { "${it.label} (${it.mpvValue})" },
-                DecoderMode.entries.indexOf(settings.defaultDecoder)
-            ) { idx -> viewModel.updateDecoder(DecoderMode.entries[idx]) }
-
-            SettingsChoiceKind.ASPECT -> SettingsChoiceData(
-                "Default aspect ratio",
-                AspectMode.entries.map { it.label },
-                AspectMode.entries.indexOf(settings.defaultAspectMode)
-            ) { idx -> viewModel.updateAspectMode(AspectMode.entries[idx]) }
-
-            SettingsChoiceKind.ORIENTATION -> SettingsChoiceData(
-                "Player orientation",
-                VideoOrientationMode.entries.map { it.label },
-                VideoOrientationMode.entries.indexOf(settings.orientationMode)
-            ) { idx -> viewModel.updateOrientationMode(VideoOrientationMode.entries[idx]) }
-
-            SettingsChoiceKind.SPEED -> {
-                val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
-                SettingsChoiceData(
-                    "Default playback speed",
-                    speeds.map { "${it}x" },
-                    speeds.indexOfFirst { it == settings.defaultSpeed }.coerceAtLeast(2)
-                ) { idx -> viewModel.updateDefaultSpeed(speeds[idx]) }
-            }
-
-            SettingsChoiceKind.DOUBLE_TAP_SEEK -> {
-                val secs = listOf(5, 10, 15, 20, 30)
-                SettingsChoiceData(
-                    "Double-tap seek interval",
-                    secs.map { "${it} seconds" },
-                    secs.indexOf(settings.doubleTapSeekSeconds).coerceAtLeast(1)
-                ) { idx -> viewModel.updateDoubleTapSeek(secs[idx]) }
-            }
-
-            SettingsChoiceKind.AUTO_HIDE -> {
-                val msList = listOf(2000L, 3500L, 5000L, 7000L)
-                SettingsChoiceData(
-                    "Auto-hide controls",
-                    msList.map { "${it / 1000L} seconds" },
-                    msList.indexOf(settings.autoHideControlsMs).coerceAtLeast(1)
-                ) { idx -> viewModel.updateAutoHideMs(msList[idx]) }
-            }
-
-            SettingsChoiceKind.RESUME -> SettingsChoiceData(
-                "Resume mode",
-                ResumeMode.entries.map { it.label },
-                ResumeMode.entries.indexOf(settings.resumeMode)
-            ) { idx -> viewModel.updateResumeMode(ResumeMode.entries[idx]) }
-
-            SettingsChoiceKind.SUB_FONT -> SettingsChoiceData(
-                "Subtitle font",
-                SubtitleFont.entries.map { it.label },
-                SubtitleFont.entries.indexOf(settings.subtitleFont)
-            ) { idx -> viewModel.updateSubtitleFont(SubtitleFont.entries[idx]) }
-
-            SettingsChoiceKind.SUB_COLOR -> SettingsChoiceData(
-                "Subtitle color",
-                SubtitleColorPresets.map { it.first },
-                SubtitleColorPresets.indexOfFirst { it.second.equals(settings.subtitleColorHex, true) }.coerceAtLeast(0)
-            ) { idx -> viewModel.updateSubtitleColor(SubtitleColorPresets[idx].second) }
-        }
-
-        AlertDialog(
-            onDismissRequest = { activeChoice = null },
-            containerColor = palette.surfaceElevated,
-            title = {
-                Text(
-                    choice.title,
-                    fontFamily = InterFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.inkPrimary
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    choice.options.forEachIndexed { idx, label ->
-                        val isSel = idx == choice.selectedIndex
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isSel) palette.accentSoft else Color.Transparent)
-                                .clickable {
-                                    choice.onPick(idx)
-                                    activeChoice = null
-                                }
-                                .padding(horizontal = 12.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .border(
-                                        width = 2.dp,
-                                        color = if (isSel) accentColor else palette.inkSecondary.copy(alpha = 0.6f),
-                                        shape = CircleShape
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (isSel) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(9.dp)
-                                            .clip(CircleShape)
-                                            .background(accentColor)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = label,
-                                fontFamily = InterFamily,
-                                fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
-                                fontSize = 14.5.sp,
-                                color = if (isSel) accentColor else palette.inkPrimary
-                            )
-                        }
+    when (activeInfoSheet) {
+        SettingsInfoSheet.NONE -> Unit
+        SettingsInfoSheet.SAF_FOLDERS -> SafFoldersManageSheet(
+            safUris = settings.safFolderUris,
+            accentColor = accentColor,
+            onAddFolder = {
+                runCatching { safFolderLauncher.launch(null) }
+                    .onFailure {
+                        isStatusError = true
+                        statusMessage = "Folder picker unavailable on this device"
                     }
-                }
             },
-            confirmButton = {
-                TextButton(onClick = { activeChoice = null }) {
-                    Text("Close", fontFamily = InterFamily, color = palette.inkSecondary)
-                }
-            }
+            onRescanFolder = { uri ->
+                viewModel.rescanSafFolder(uri)
+                isStatusError = false
+                statusMessage = "Rescanning SAF folder..."
+            },
+            onRemoveFolder = { uri ->
+                viewModel.removeSafFolder(uri)
+                isStatusError = false
+                statusMessage = "SAF folder removed"
+            },
+            onDismiss = { activeInfoSheet = SettingsInfoSheet.NONE }
+        )
+        SettingsInfoSheet.PRIVACY_POLICY -> SettingsInfoBottomSheet(
+            title = "Privacy Policy",
+            bullets = listOf(
+                "100% Local Offline Playback" to "KinoX processes all media files, playlists, watch history, and subtitles strictly on your device.",
+                "Zero Analytics or Telemetry" to "No usage events, viewing history, or file names ever leave your device.",
+                "AES Encrypted Private Vault" to "Vault videos and thumbnails are encrypted locally in app-private storage with Android Keystore protection."
+            ),
+            accentColor = accentColor,
+            onDismiss = { activeInfoSheet = SettingsInfoSheet.NONE }
+        )
+        SettingsInfoSheet.OFFLINE_ENGINE -> SettingsInfoBottomSheet(
+            title = "Offline Engine Info",
+            bullets = listOf(
+                "Playback Core" to "libmpv · FFmpeg HW+ hardware & multi-threaded software fallback",
+                "Video Output" to "OpenGL ES GPU surface pipeline with 10-bit / HDR tone-mapping support",
+                "Audio & Subtitles" to "AudioTrack / OpenSL ES low-latency output, 10-band EQ, external .srt / .ass / .vtt captions"
+            ),
+            accentColor = accentColor,
+            onDismiss = { activeInfoSheet = SettingsInfoSheet.NONE }
         )
     }
 
     if (showResetDialog) {
-        AlertDialog(
-            onDismissRequest = { showResetDialog = false },
-            containerColor = palette.surfaceElevated,
-            title = {
-                Text(
-                    "Reset Settings",
-                    fontFamily = InterFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.inkPrimary
-                )
-            },
-            text = {
-                Text(
-                    "Reset theme, accent color, playback, gestures, and subtitle preferences to defaults? Your Vault PIN and videos will remain untouched.",
-                    fontFamily = InterFamily,
-                    fontSize = 13.5.sp,
-                    color = palette.inkSecondary
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.resetAllUiSettings()
-                    showResetDialog = false
-                }) {
-                    Text("Reset", fontFamily = InterFamily, fontWeight = FontWeight.Bold, color = accentColor)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showResetDialog = false }) {
-                    Text("Cancel", fontFamily = InterFamily, color = palette.inkSecondary)
-                }
-            }
-        )
-    }
-}
-
-private data class SettingsChoiceData(
-    val title: String,
-    val options: List<String>,
-    val selectedIndex: Int,
-    val onPick: (Int) -> Unit
-)
-
-@Composable
-private fun SettingsDivider() {
-    HorizontalDivider(
-        color = NexaTheme.colors.lineSubtle,
-        thickness = 0.8.dp,
-        modifier = Modifier.padding(top = 6.dp)
-    )
-}
-
-@Composable
-private fun SettingsSectionHeader(text: String) {
-    Text(
-        text = text.uppercase(),
-        fontFamily = InterFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 11.5.sp,
-        letterSpacing = 0.7.sp,
-        color = NexaTheme.colors.inkSecondary,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-    )
-}
-
-@Composable
-private fun SettingsChoiceRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    value: String,
-    accentColor: Color,
-    onClick: () -> Unit,
-    swatchColor: Color? = null,
-    testTag: String? = null
-) {
-    val palette = NexaTheme.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 11.dp)
-            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(palette.pillBg),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = palette.inkPrimary,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                fontFamily = InterFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.5.sp,
-                color = palette.inkPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                fontFamily = InterFamily,
-                fontWeight = FontWeight.Normal,
-                fontSize = 12.sp,
-                color = palette.inkSecondary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        if (swatchColor != null) {
-            Box(
-                modifier = Modifier
-                    .size(12.dp)
-                    .clip(CircleShape)
-                    .background(swatchColor)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-        }
-        Text(
-            text = value,
-            fontFamily = InterFamily,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 12.5.sp,
-            color = accentColor,
-            maxLines = 1
-        )
-        Icon(
-            imageVector = Icons.Rounded.ChevronRight,
-            contentDescription = null,
-            tint = palette.inkSecondary,
-            modifier = Modifier.size(18.dp)
-        )
-    }
-}
-
-@Composable
-private fun SettingsToggleRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    accentColor: Color,
-    enabled: Boolean = true,
-    onCheckedChange: (Boolean) -> Unit,
-    testTag: String? = null
-) {
-    val palette = NexaTheme.colors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = enabled) { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(32.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(palette.pillBg),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = if (enabled) palette.inkPrimary else palette.inkSecondary.copy(alpha = 0.5f),
-                modifier = Modifier.size(18.dp)
-            )
-        }
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                fontFamily = InterFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.5.sp,
-                color = if (enabled) palette.inkPrimary else palette.inkSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                fontFamily = InterFamily,
-                fontWeight = FontWeight.Normal,
-                fontSize = 12.sp,
-                color = palette.inkSecondary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        NexaPillSwitch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
+        SettingsConfirmDialog(
+            title = "Reset all settings?",
+            body = "Playback, theme, subtitle, audio, and gesture preferences will return to defaults. Private Vault PIN and hidden folders stay untouched.",
+            confirmLabel = "Reset",
             accentColor = accentColor,
-            enabled = enabled,
-            testTag = testTag
+            isDestructive = false,
+            onConfirm = {
+                viewModel.resetAllUiSettings()
+                isStatusError = false
+                statusMessage = "All settings reset to default"
+            },
+            onDismiss = { showResetDialog = false }
         )
     }
 }
 
-@Composable
-private fun SettingsSliderRow(
-    title: String,
-    valueLabel: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    accentColor: Color,
-    onValueChange: (Float) -> Unit
-) {
-    val palette = NexaTheme.colors
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = title,
-                fontFamily = InterFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp,
-                color = palette.inkPrimary
-            )
-            Text(
-                text = valueLabel,
-                fontFamily = InterFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 12.5.sp,
-                color = accentColor
-            )
-        }
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onValueChange,
-            valueRange = range,
-            colors = SliderDefaults.colors(
-                thumbColor = accentColor,
-                activeTrackColor = accentColor,
-                inactiveTrackColor = palette.pillBg
-            )
-        )
+private fun buildPickerModel(
+    key: SettingsPickerKey,
+    settings: PlayerSettings,
+    viewModel: KinoXViewModel
+): SettingsPickerModel = when (key) {
+    SettingsPickerKey.DOUBLE_TAP_SEEK -> SettingsPickerModel(
+        title = "Double-tap to seek",
+        options = DoubleTapOptions.map { "${it}s" },
+        selectedIndex = DoubleTapOptions.indexOf(settings.doubleTapSeekSeconds).coerceAtLeast(1)
+    ) { idx -> viewModel.updateDoubleTapSeek(DoubleTapOptions[idx]) }
+
+    SettingsPickerKey.RESUME_PLAYBACK -> {
+        val modes = listOf(ResumeMode.ASK, ResumeMode.ALWAYS, ResumeMode.NEVER)
+        SettingsPickerModel(
+            title = "Resume playback",
+            options = listOf("Ask every time", "Always resume playback", "Always start over"),
+            selectedIndex = modes.indexOf(settings.resumeMode).coerceAtLeast(0)
+        ) { idx -> viewModel.updateResumeMode(modes[idx]) }
     }
+
+    SettingsPickerKey.DEFAULT_SPEED -> SettingsPickerModel(
+        title = "Default playback speed",
+        options = SpeedOptions.map { it.second },
+        selectedIndex = SpeedOptions.indexOfFirst { abs(it.first - settings.defaultSpeed) < 0.05f }.coerceAtLeast(1)
+    ) { idx -> viewModel.updateDefaultSpeed(SpeedOptions[idx].first) }
+
+    SettingsPickerKey.APP_THEME -> {
+        val modes = listOf(ThemeMode.ADAPTIVE, ThemeMode.LIGHT, ThemeMode.DARK)
+        SettingsPickerModel(
+            title = "App theme",
+            options = listOf("Adaptive", "Light", "Dark"),
+            selectedIndex = modes.indexOf(settings.themeMode).coerceAtLeast(2)
+        ) { idx -> viewModel.updateThemeMode(modes[idx]) }
+    }
+
+    SettingsPickerKey.ACCENT_COLOR -> SettingsPickerModel(
+        title = "Accent color",
+        options = AccentPreset.entries.map { it.label },
+        selectedIndex = AccentPreset.entries.indexOf(settings.accentPreset).coerceAtLeast(0)
+    ) { idx -> viewModel.updateAccent(AccentPreset.entries[idx]) }
+
+    SettingsPickerKey.SCREEN_ORIENTATION -> SettingsPickerModel(
+        title = "Screen orientation",
+        options = VideoOrientationMode.entries.map { it.label },
+        selectedIndex = VideoOrientationMode.entries.indexOf(settings.orientationMode).coerceAtLeast(0)
+    ) { idx -> viewModel.updateOrientationMode(VideoOrientationMode.entries[idx]) }
+
+    SettingsPickerKey.PREFERRED_SUB_LANG -> SettingsPickerModel(
+        title = "Preferred subtitle language",
+        options = SubLangOptions,
+        selectedIndex = SubLangOptions.indexOfFirst { it.equals(settings.preferredSubLang, true) }.coerceAtLeast(0)
+    ) { idx -> viewModel.updatePreferredSubLang(SubLangOptions[idx]) }
+
+    SettingsPickerKey.SUBTITLE_FONT -> SettingsPickerModel(
+        title = "Subtitle font",
+        options = SubtitleFont.entries.map { it.label },
+        selectedIndex = SubtitleFont.entries.indexOf(settings.subtitleFont).coerceAtLeast(0)
+    ) { idx -> viewModel.updateSubtitleFont(SubtitleFont.entries[idx]) }
+
+    SettingsPickerKey.SUBTITLE_COLOR -> SettingsPickerModel(
+        title = "Subtitle color",
+        options = SubtitleColorHtmlPresets.map { it.first },
+        selectedIndex = SubtitleColorHtmlPresets.indexOfFirst {
+            it.second.equals(settings.subtitleColorHex, true)
+        }.coerceAtLeast(0)
+    ) { idx -> viewModel.updateSubtitleColor(SubtitleColorHtmlPresets[idx].second) }
+
+    SettingsPickerKey.SUBTITLE_BG_BOX -> {
+        val currentIdx = SubtitleBgBoxPresets.indices.minByOrNull {
+            abs(SubtitleBgBoxPresets[it].second - settings.subtitleBoxOpacity)
+        } ?: 0
+        SettingsPickerModel(
+            title = "Subtitle background box",
+            options = SubtitleBgBoxPresets.map { it.first },
+            selectedIndex = currentIdx
+        ) { idx -> viewModel.updateSubtitleBoxOpacity(SubtitleBgBoxPresets[idx].second) }
+    }
+
+    SettingsPickerKey.SUBTITLE_ENCODING -> SettingsPickerModel(
+        title = "Subtitle encoding",
+        options = SubEncodingOptions,
+        selectedIndex = SubEncodingOptions.indexOfFirst { it.equals(settings.subtitleEncoding, true) }.coerceAtLeast(0)
+    ) { idx -> viewModel.updateSubtitleEncoding(SubEncodingOptions[idx]) }
+
+    SettingsPickerKey.MAX_VOLUME_LIMIT -> {
+        val currentVal = if (!settings.volumeBoostEnabled) 100 else settings.maxVolumeLimit
+        SettingsPickerModel(
+            title = "Maximum volume limit",
+            options = MaxVolumeOptions.map { "$it%" },
+            selectedIndex = MaxVolumeOptions.indexOf(currentVal).coerceAtLeast(0)
+        ) { idx -> viewModel.updateMaxVolumeLimit(MaxVolumeOptions[idx]) }
+    }
+
+    SettingsPickerKey.SLEEP_TIMER_DEFAULT -> SettingsPickerModel(
+        title = "Sleep timer default",
+        options = SleepTimerAction.entries.map { it.label },
+        selectedIndex = SleepTimerAction.entries.indexOf(settings.sleepTimerDefault).coerceAtLeast(0)
+    ) { idx -> viewModel.updateSleepTimerDefault(SleepTimerAction.entries[idx]) }
+
+    SettingsPickerKey.SWIPE_SEEK_SPAN -> SettingsPickerModel(
+        title = "Swipe seek span",
+        options = SwipeSeekOptions.map { "${it}s" },
+        selectedIndex = SwipeSeekOptions.indexOf(settings.swipeSeekSpanSeconds).coerceAtLeast(1)
+    ) { idx -> viewModel.updateSwipeSeekSpanSeconds(SwipeSeekOptions[idx]) }
+
+    SettingsPickerKey.VOLUME_SWIPE_SIDE -> SettingsPickerModel(
+        title = "Volume swipe side",
+        options = listOf("Right side", "Left side"),
+        selectedIndex = if (settings.volumeSwipeOnRight) 0 else 1
+    ) { idx -> viewModel.updateVolumeSwipeOnRight(idx == 0) }
+
+    SettingsPickerKey.BRIGHTNESS_SWIPE_SIDE -> SettingsPickerModel(
+        title = "Brightness swipe side",
+        options = listOf("Left side", "Right side"),
+        selectedIndex = if (settings.volumeSwipeOnRight) 0 else 1
+    ) { idx -> viewModel.updateVolumeSwipeOnRight(idx == 0) }
+
+    SettingsPickerKey.VOL_BRIGHT_SENSITIVITY -> {
+        val currentIdx = VolBrightSensOptions.indices.minByOrNull {
+            abs(VolBrightSensOptions[it].first - settings.volBrightSensitivity)
+        } ?: 0
+        SettingsPickerModel(
+            title = "Volume & brightness sensitivity",
+            options = VolBrightSensOptions.map { it.second },
+            selectedIndex = currentIdx
+        ) { idx -> viewModel.updateVolBrightSensitivity(VolBrightSensOptions[idx].first) }
+    }
+
+    SettingsPickerKey.PINCH_ZOOM_SENSITIVITY -> {
+        val normalized = when (settings.pinchZoomSensitivity.uppercase()) {
+            "SLOW" -> "LOW"
+            "FAST" -> "HIGH"
+            else -> settings.pinchZoomSensitivity.uppercase()
+        }
+        val currentIdx = PinchSensOptions.indexOfFirst { it.first == normalized }.coerceAtLeast(1)
+        SettingsPickerModel(
+            title = "Pinch-to-zoom sensitivity",
+            options = PinchSensOptions.map { it.second },
+            selectedIndex = currentIdx
+        ) { idx -> viewModel.updatePinchZoomSensitivity(PinchSensOptions[idx].first) }
+    }
+
+    SettingsPickerKey.LONG_PRESS_SPEED -> SettingsPickerModel(
+        title = "Long-press fast speed",
+        options = LongPressSpeedOptions.map { it.second },
+        selectedIndex = LongPressSpeedOptions.indices.minByOrNull {
+            abs(LongPressSpeedOptions[it].first - settings.longPressFastSpeed)
+        } ?: 1
+    ) { idx -> viewModel.updateLongPressFastSpeed(LongPressSpeedOptions[idx].first) }
 }

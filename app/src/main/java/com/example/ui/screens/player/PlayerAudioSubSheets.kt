@@ -127,6 +127,7 @@ internal fun AudioSheetContent(
     audioDelaySec: Double,
     mpvVolume: Int,
     volumeBoostEnabled: Boolean,
+    maxVolumeLimit: Int = 200,
     accentColor: Color,
     onSelectTrack: (Int) -> Unit,
     onAudioDelayChange: (Double) -> Unit,
@@ -181,9 +182,12 @@ internal fun AudioSheetContent(
             color = if (mpvVolume > 100) SignalCoral else accentColor
         )
     }
+    val maxAllowed = if (volumeBoostEnabled && maxVolumeLimit > 100) {
+        maxVolumeLimit.coerceIn(100, 200).toFloat()
+    } else 100f
     KinoXThinSlider(
-        value = mpvVolume.toFloat(),
-        valueRange = 0f..(if (volumeBoostEnabled) 200f else 100f),
+        value = mpvVolume.toFloat().coerceIn(0f, maxAllowed),
+        valueRange = 0f..maxAllowed,
         accentColor = accentColor,
         onValueChange = { onMpvVolumeChange(it.roundToInt()) },
         modifier = Modifier.fillMaxWidth()

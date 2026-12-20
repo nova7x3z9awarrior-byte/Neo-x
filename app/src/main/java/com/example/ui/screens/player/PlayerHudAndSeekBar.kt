@@ -126,9 +126,11 @@ internal class GestureHudState {
 internal fun LongPress2xPill(
     visible: Boolean,
     accentColor: Color,
+    speed: Float = 2.0f,
     modifier: Modifier = Modifier
 ) {
     if (!visible) return
+    val speedStr = remember(speed) { String.format(java.util.Locale.US, "%.2gx", speed) }
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(50))
@@ -145,7 +147,7 @@ internal fun LongPress2xPill(
         )
         Spacer(modifier = Modifier.width(6.dp))
         Text(
-            text = "2.0x  SPEED BOOST",
+            text = "$speedStr  SPEED BOOST",
             style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily),
             color = accentColor,
             maxLines = 1,

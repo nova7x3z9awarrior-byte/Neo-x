@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.vault.PrivateVaultManager
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaTheme
+import com.example.ui.theme.onAccentColor
 import kotlinx.coroutines.delay
 
 @Composable
@@ -181,7 +182,7 @@ internal fun VaultPinGate(
                     fontFamily = InterFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.5.sp,
-                    color = Color.White
+                    color = onAccentColor(accentColor)
                 )
             }
             Spacer(modifier = Modifier.height(10.dp))

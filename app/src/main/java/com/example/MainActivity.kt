@@ -96,10 +96,10 @@ import com.example.ui.screens.library.LibraryScreen
 import com.example.ui.screens.player.PlayerScreen
 import com.example.ui.screens.vault.PrivateVaultScreen
 import com.example.ui.theme.InterFamily
-import com.example.ui.theme.KinoXOrange
 import com.example.ui.theme.KinoXTheme
 import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.onAccentColor
 import com.example.ui.theme.resolveIsDark
 import java.io.File
 
@@ -282,13 +282,13 @@ class MainActivity : FragmentActivity() {
                         )
                     }
 
-                    // Untouched libmpv PlayerScreen (uses original dark-orange styling)
+                    // Fullscreen libmpv PlayerScreen synced to active theme accentColor
                     val activeQueue = playbackQueue
                     if (activeQueue != null) {
                         PlayerScreen(
                             queue = activeQueue,
                             settings = settings,
-                            accentColor = KinoXOrange,
+                            accentColor = accentColor,
                             isInPipMode = isInPipMode,
                             bookmarks = activeBookmarks,
                             playlists = playlists,
@@ -322,6 +322,11 @@ class MainActivity : FragmentActivity() {
                             onSubShadowChange = viewModel::updateSubtitleDropShadow,
                             onSubOffsetChange = viewModel::updateSubtitleOffset,
                             onResetSubPosition = viewModel::resetSubtitlePosition,
+                            onLogWatchMinutes = viewModel::logWatchMinutes,
+                            onSaveAudioTrackId = viewModel::saveAudioTrackId,
+                            onGetSavedAudioTrackId = viewModel::getSavedAudioTrackId,
+                            onSaveSubtitleTrackId = viewModel::saveSubtitleTrackId,
+                            onGetSavedSubtitleTrackId = viewModel::getSavedSubtitleTrackId,
                             onOpenSettings = {
                                 viewModel.closePlayer()
                                 pendingOpenSettings = true
@@ -421,13 +426,14 @@ private fun AppLockGateOverlay(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(Icons.Rounded.Fingerprint, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+            val onAccent = onAccentColor(accentColor)
+            Icon(Icons.Rounded.Fingerprint, contentDescription = null, tint = onAccent, modifier = Modifier.size(20.dp))
             Text(
                 text = "Unlock with Biometric",
                 fontFamily = InterFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.sp,
-                color = Color.White
+                color = onAccent
             )
         }
     }
@@ -499,12 +505,15 @@ private fun MainShell(
     val selectedPlaylist by viewModel.selectedPlaylist.collectAsStateWithLifecycle()
     val activeQuickFilter by viewModel.activeQuickFilter.collectAsStateWithLifecycle()
     val folders by viewModel.folders.collectAsStateWithLifecycle()
+    val folderSizesBytes by viewModel.folderSizesBytes.collectAsStateWithLifecycle()
+    val rawVideos by viewModel.rawVideos.collectAsStateWithLifecycle()
     val allVideos by viewModel.allVideos.collectAsStateWithLifecycle()
     val folderVideos by viewModel.folderVideos.collectAsStateWithLifecycle()
     val recentlyPlayedVideos by viewModel.recentlyPlayedVideos.collectAsStateWithLifecycle()
     val recentlyAddedVideos by viewModel.recentlyAddedVideos.collectAsStateWithLifecycle()
     val favoriteVideos by viewModel.favoriteVideos.collectAsStateWithLifecycle()
-    val unplayedVideos by viewModel.unplayedVideos.collectAsStateWithLifecycle()
+    val continueVideos by viewModel.continueVideos.collectAsStateWithLifecycle()
+    val lastPlayedVideo by viewModel.lastPlayedVideo.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val selectedPlaylistVideos by viewModel.selectedPlaylistVideos.collectAsStateWithLifecycle()
     val vaultVideos by viewModel.vaultVideos.collectAsStateWithLifecycle()
@@ -517,6 +526,8 @@ private fun MainShell(
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
     val hasMediaPermission by viewModel.hasMediaPermission.collectAsStateWithLifecycle()
+
+    val folderNamesByUri = remember(folders) { folders.associate { it.treeUri to it.name } }
 
     val showBottomBar = currentRoute == KinoXRoutes.HOME || currentRoute == KinoXRoutes.ME
 
@@ -569,12 +580,15 @@ private fun MainShell(
                     selectedPlaylist = selectedPlaylist,
                     activeQuickFilter = activeQuickFilter,
                     folders = folders,
+                    folderSizesBytes = folderSizesBytes,
+                    rawVideos = rawVideos,
                     allVideos = allVideos,
                     folderVideos = folderVideos,
                     recentlyPlayedVideos = recentlyPlayedVideos,
                     recentlyAddedVideos = recentlyAddedVideos,
                     favoriteVideos = favoriteVideos,
-                    unplayedVideos = unplayedVideos,
+                    continueVideos = continueVideos,
+                    lastPlayedVideo = lastPlayedVideo,
                     playlists = playlists,
                     selectedPlaylistVideos = selectedPlaylistVideos,
                     searchQuery = searchQuery,
@@ -586,9 +600,9 @@ private fun MainShell(
                     onOpenFolder = viewModel::openFolder,
                     onSelectQuickFilter = viewModel::selectQuickFilter,
                     onOpenPlaylist = viewModel::openPlaylist,
-                    onCreatePlaylist = viewModel::createPlaylist,
+                    onCreatePlaylistWithVideos = viewModel::createPlaylistWithVideos,
                     onDeletePlaylist = viewModel::deletePlaylist,
-                    onAddVideoToPlaylist = viewModel::addVideoToPlaylist,
+                    onAddVideosToPlaylist = viewModel::addVideosToPlaylist,
                     onRemoveVideoFromPlaylist = viewModel::removeVideoFromPlaylist,
                     onOpenVault = {
                         navController.navigate(KinoXRoutes.VAULT) { launchSingleTop = true }
@@ -597,26 +611,34 @@ private fun MainShell(
                     onRequestPermission = { permissionLauncher.launch(requiredVideoPermission) },
                     onRescanAll = { viewModel.scanDeviceFolders() },
                     onRescanFolder = viewModel::rescanFolder,
+                    onRenameFolder = viewModel::renameFolder,
+                    onRenameVideo = viewModel::renameVideo,
+                    onHideFolder = viewModel::hideFolder,
+                    onHideFolders = viewModel::hideFolders,
                     onRemoveFolder = viewModel::removeFolder,
+                    onDeleteFoldersBatch = viewModel::deleteFoldersBatch,
                     onPlayVideo = { video: VideoEntity, queue: List<VideoEntity> ->
                         applyInitialVideoOrientation(activity, video, settings)
                         viewModel.startPlayback(video, queue)
                     },
-                    onPlayFromStart = { video: VideoEntity, queue: List<VideoEntity> ->
+                    onPlayInBackground = { video: VideoEntity, queue: List<VideoEntity> ->
                         applyInitialVideoOrientation(activity, video, settings)
-                        viewModel.startPlayback(video.copy(lastPositionMs = 0L), queue)
+                        viewModel.startPlayback(video, queue, audioOnly = true)
                     },
                     onToggleFavorite = viewModel::toggleFavorite,
-                    onMoveToVault = { video ->
-                        if (!settings.hasVaultPin || isVaultLocked) {
-                            viewModel.queuePendingVaultVideo(video)
-                            navController.navigate(KinoXRoutes.VAULT) { launchSingleTop = true }
-                        } else {
-                            viewModel.moveVideoToVault(video)
+                    onMoveVideosToVault = { videos ->
+                        if (videos.isNotEmpty()) {
+                            if (!settings.hasVaultPin || isVaultLocked) {
+                                viewModel.queuePendingVaultVideos(videos)
+                                navController.navigate(KinoXRoutes.VAULT) { launchSingleTop = true }
+                            } else {
+                                viewModel.moveVideosToVault(videos)
+                            }
                         }
                     },
                     onRemoveVideo = viewModel::deleteVideoEntry,
-                    onCycleFolderViewSize = viewModel::cycleFolderViewSize,
+                    onHideVideos = viewModel::hideVideos,
+                    onDeleteVideosBatch = viewModel::deleteVideosBatch,
                     onSelectFolderViewSize = viewModel::setFolderViewSize,
                     onChangeHomeShowAllVideos = viewModel::updateHomeShowAllVideos,
                     onChangeSortOrder = viewModel::updateSortOrder,
@@ -628,14 +650,24 @@ private fun MainShell(
 
             composable(KinoXRoutes.ME) {
                 MeScreen(
-                    totalVideosCount = allVideos.size,
+                    rawVideos = rawVideos,
+                    folderNamesByUri = folderNamesByUri,
                     vaultCount = vaultCount,
+                    favoritesCount = favoriteVideos.size,
                     playlistsCount = playlists.size,
+                    dailyWatchMinutes = settings.dailyWatchMinutes,
                     isVaultLocked = isVaultLocked,
                     hasVaultPin = settings.hasVaultPin,
                     accentColor = accentColor,
                     onOpenVault = {
                         navController.navigate(KinoXRoutes.VAULT) { launchSingleTop = true }
+                    },
+                    onOpenQuickFilter = { filter ->
+                        viewModel.openQuickFilterFromMe(filter)
+                        navController.navigate(KinoXRoutes.HOME) {
+                            popUpTo(KinoXRoutes.HOME) { inclusive = true }
+                            launchSingleTop = true
+                        }
                     },
                     onOpenSettings = {
                         navController.navigate(KinoXRoutes.SETTINGS) { launchSingleTop = true }
@@ -653,6 +685,7 @@ private fun MainShell(
                     vaultSearchQuery = vaultSearchQuery,
                     lockoutRemainingMs = vaultLockoutRemainingMs,
                     vaultVideos = vaultVideos,
+                    libraryVideos = rawVideos,
                     isBusy = isVaultBusy,
                     vaultError = vaultError,
                     accentColor = accentColor,
@@ -670,6 +703,7 @@ private fun MainShell(
                     onSortOrderChange = viewModel::updateVaultSortOrder,
                     onLockVault = viewModel::lockVault,
                     onImportPickedVideos = viewModel::importPickedVideosToVault,
+                    onImportLibraryVideos = viewModel::moveVideosToVault,
                     onPlayVaultVideo = viewModel::playVaultVideo,
                     onRestoreVaultVideo = viewModel::restoreVaultVideo,
                     onRestoreVaultVideos = viewModel::restoreVaultVideos,
@@ -687,6 +721,7 @@ private fun MainShell(
                     settings = settings,
                     accentColor = accentColor,
                     viewModel = viewModel,
+                    onClearThumbCaches = { viewModel.clearThumbnailCaches(sharedVideoImageLoader) },
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -702,13 +737,14 @@ private fun NexaBottomBar(
     onOpenMe: () -> Unit
 ) {
     val palette = NexaTheme.colors
+    val dividerColor = if (palette.isDark) Color(0xFF1A1C1F) else palette.lineSubtle
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(palette.bgPlain)
             .windowInsetsPadding(WindowInsets.navigationBars)
     ) {
-        HorizontalDivider(color = palette.lineSubtle, thickness = 0.8.dp)
+        HorizontalDivider(color = dividerColor, thickness = 1.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -782,6 +818,7 @@ private fun applyInitialVideoOrientation(
 ) {
     if (activity == null) return
     val target = when (settings.orientationMode) {
+        VideoOrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         VideoOrientationMode.VIDEO_AUTO -> when {
             video.width > 0 && video.height > 0 && video.width > video.height ->
                 ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE

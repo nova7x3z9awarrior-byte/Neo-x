@@ -1,8 +1,9 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,20 +14,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,11 +44,10 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.FolderEntity
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaFolderIcon
+import com.example.ui.theme.NexaSelectionCheckbox
 import com.example.ui.theme.NexaTheme
-import com.example.utils.formatDurationMs
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.example.ui.theme.onAccentColor
+import com.example.utils.formatFileSize
 
 class FolderTabShape(
     private val cornerRadius: Dp = 18.dp,
@@ -94,42 +91,50 @@ private fun isRecentFolder(addedAt: Long): Boolean {
     return ageMs in 0L..(3L * 24L * 60L * 60L * 1000L)
 }
 
-private fun formatFolderMeta(folder: FolderEntity): String {
+private fun formatHtmlFolderMeta(folder: FolderEntity, sizeBytes: Long): String {
     val countPart = if (folder.videoCount == 1) "1 video" else "${folder.videoCount} videos"
-    val durPart = if (folder.totalDurationMs > 0L) " • ${formatDurationMs(folder.totalDurationMs)}" else ""
-    val datePart = if (folder.addedAt > 0L) {
-        val fmt = SimpleDateFormat("MMM d", Locale.getDefault())
-        " • ${fmt.format(Date(folder.addedAt))}"
-    } else ""
-    return "$countPart$durPart$datePart"
+    val sizePart = if (sizeBytes > 0L) " · ${formatFileSize(sizeBytes)}" else ""
+    return "$countPart$sizePart"
 }
 
 /**
- * NexaTheme Folder Grid Tile matching FolderAdapter styling.
+ * Folder Grid Tile matching HTML Folder icon gradient styling + multi-select + Action Sheet trigger.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FolderTabTile(
     folder: FolderEntity,
+    folderSizeBytes: Long = 0L,
+    colorIndex: Int = 0,
     isLarge: Boolean = false,
+    isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
     onClick: () -> Unit,
-    onRescan: () -> Unit,
-    onRemove: () -> Unit,
+    onLongClick: () -> Unit = {},
+    onMoreClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = NexaTheme.colors
     val accent = palette.accent
-    val highlighted = isRecentFolder(folder.addedAt) || isSelected
+    val badgeInk = onAccentColor(accent)
+    val highlighted = isSelected
+    val isRecent = isRecentFolder(folder.addedAt)
     val isHidden = folder.name.startsWith(".")
-    var menuExpanded by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(if (isSelected) palette.surfaceHover else palette.surfaceElevated)
-            .border(1.dp, palette.lineSubtle, RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
+            .background(if (isSelected) palette.surfaceHover else palette.cardBg)
+            .border(
+                width = 1.dp,
+                color = if (isSelected) accent else palette.borderPopover,
+                shape = RoundedCornerShape(16.dp)
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .padding(if (isLarge) 16.dp else 14.dp)
             .testTag("folder_tab_tile_${folder.name}")
     ) {
@@ -144,9 +149,10 @@ fun FolderTabTile(
                         darkMode = palette.isDark,
                         highlighted = highlighted,
                         accentColor = accent,
-                        modifier = Modifier.size(if (isLarge) 64.dp else 52.dp)
+                        colorIndex = colorIndex,
+                        modifier = Modifier.size(if (isLarge) 62.dp else 52.dp)
                     )
-                    if (highlighted && folder.videoCount > 0) {
+                    if (isRecent && folder.videoCount > 0 && !isSelectionMode) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
@@ -160,30 +166,31 @@ fun FolderTabTile(
                                 fontFamily = InterFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 8.5.sp,
-                                color = Color.White,
+                                color = badgeInk,
                                 maxLines = 1
                             )
                         }
                     }
                 }
-                Box {
+                if (isSelectionMode) {
+                    Box(
+                        modifier = Modifier.size(48.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        NexaSelectionCheckbox(isSelected = isSelected, accentColor = accent)
+                    }
+                } else {
                     IconButton(
-                        onClick = { menuExpanded = true },
+                        onClick = onMoreClick,
                         modifier = Modifier.testTag("folder_menu_${folder.name}")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.MoreHoriz,
-                            contentDescription = "Folder options",
+                            contentDescription = "Options for ${folder.name}",
                             tint = palette.inkSecondary,
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    FolderOptionsMenu(
-                        expanded = menuExpanded,
-                        onDismiss = { menuExpanded = false },
-                        onRescan = onRescan,
-                        onRemove = onRemove
-                    )
                 }
             }
 
@@ -224,7 +231,7 @@ fun FolderTabTile(
             Spacer(modifier = Modifier.height(3.dp))
 
             Text(
-                text = formatFolderMeta(folder),
+                text = formatHtmlFolderMeta(folder, folderSizeBytes),
                 fontFamily = InterFamily,
                 fontWeight = FontWeight.Normal,
                 fontSize = 12.sp,
@@ -237,63 +244,51 @@ fun FolderTabTile(
 }
 
 /**
- * NexaTheme Folder List Row matching FolderAdapter.onBindViewHolder:
- * Custom FolderIcon Canvas, Inter 600 name, Inter 400 metadata, NEW/HIDDEN badges.
+ * Exact HTML Folder List Row:
+ * Plain row (no heavy card), 50dp rounded-13dp gradient folder icon, 15sp SemiBold name,
+ * 12.5sp subtitle "N videos · X.X GB", trailing 3-dot button opening bottom sheet.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FolderFlatRow(
     folder: FolderEntity,
+    folderSizeBytes: Long = 0L,
+    colorIndex: Int = 0,
+    isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
     onClick: () -> Unit,
-    onRescan: () -> Unit,
-    onRemove: () -> Unit,
+    onLongClick: () -> Unit = {},
+    onMoreClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = NexaTheme.colors
     val accent = palette.accent
-    val highlighted = isRecentFolder(folder.addedAt) || isSelected
+    val highlighted = isSelected
     val isHidden = folder.name.startsWith(".")
-    val subtitleText = remember(folder.videoCount, folder.totalDurationMs, folder.addedAt) {
-        formatFolderMeta(folder)
+    val subtitleText = remember(folder.videoCount, folderSizeBytes) {
+        formatHtmlFolderMeta(folder, folderSizeBytes)
     }
-    var menuExpanded by remember { mutableStateOf(false) }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
             .background(if (isSelected) palette.surfaceHover else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(vertical = 11.dp)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .padding(horizontal = 4.dp, vertical = 10.dp)
             .testTag("folder_list_row_${folder.name}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(modifier = Modifier.size(54.dp), contentAlignment = Alignment.Center) {
-            NexaFolderIcon(
-                darkMode = palette.isDark,
-                highlighted = highlighted,
-                accentColor = accent,
-                modifier = Modifier.size(48.dp)
-            )
-            if (highlighted && folder.videoCount > 0) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(accent)
-                        .border(1.5.dp, palette.bgPlain, RoundedCornerShape(9.dp))
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                ) {
-                    Text(
-                        text = "${folder.videoCount}",
-                        fontFamily = InterFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 9.sp,
-                        color = Color.White,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
+        NexaFolderIcon(
+            darkMode = palette.isDark,
+            highlighted = highlighted,
+            accentColor = accent,
+            colorIndex = colorIndex,
+            modifier = Modifier.size(50.dp)
+        )
 
         Spacer(modifier = Modifier.width(14.dp))
 
@@ -329,80 +324,40 @@ fun FolderFlatRow(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(3.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitleText,
                 fontFamily = InterFamily,
                 fontWeight = FontWeight.Normal,
-                fontSize = 12.sp,
+                fontSize = 12.5.sp,
                 color = palette.inkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
 
-        Box {
+        if (isSelectionMode) {
+            Box(
+                modifier = Modifier.size(48.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                NexaSelectionCheckbox(
+                    isSelected = isSelected,
+                    accentColor = accent
+                )
+            }
+        } else {
             IconButton(
-                onClick = { menuExpanded = true },
+                onClick = onMoreClick,
                 modifier = Modifier.testTag("folder_row_menu_${folder.name}")
             ) {
                 Icon(
                     imageVector = Icons.Filled.MoreVert,
-                    contentDescription = "Folder options",
+                    contentDescription = "Options for ${folder.name}",
                     tint = palette.inkSecondary,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
-            FolderOptionsMenu(
-                expanded = menuExpanded,
-                onDismiss = { menuExpanded = false },
-                onRescan = onRescan,
-                onRemove = onRemove
-            )
         }
-    }
-}
-
-@Composable
-private fun FolderOptionsMenu(
-    expanded: Boolean,
-    onDismiss: () -> Unit,
-    onRescan: () -> Unit,
-    onRemove: () -> Unit
-) {
-    val palette = NexaTheme.colors
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        containerColor = palette.surfaceElevated
-    ) {
-        DropdownMenuItem(
-            text = {
-                Text(
-                    "Rescan folder",
-                    fontFamily = InterFamily,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.inkPrimary
-                )
-            },
-            onClick = {
-                onDismiss()
-                onRescan()
-            }
-        )
-        DropdownMenuItem(
-            text = {
-                Text(
-                    "Unlink folder",
-                    fontFamily = InterFamily,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.danger
-                )
-            },
-            onClick = {
-                onDismiss()
-                onRemove()
-            }
-        )
     }
 }

@@ -108,24 +108,25 @@ fun resolveIsDark(themeMode: ThemeMode): Boolean {
 @Composable
 fun KinoXTheme(
     themeMode: ThemeMode = ThemeMode.DARK,
-    accentColor: Color = AccentPreset.ORANGE.color,
+    accentColor: Color = AccentPreset.ACID_LIME.color,
     content: @Composable () -> Unit
 ) {
     val isDark = resolveIsDark(themeMode)
     val palette = buildNexaPalette(isDark = isDark, accent = accentColor)
+    val onAccent = onAccentColor(accentColor)
 
     val colorScheme = if (isDark) {
         darkColorScheme(
             primary = accentColor,
-            onPrimary = Color.White,
+            onPrimary = onAccent,
             primaryContainer = palette.accentSoft,
             onPrimaryContainer = palette.inkPrimary,
             secondary = accentColor,
-            onSecondary = Color.White,
+            onSecondary = onAccent,
             secondaryContainer = palette.pillBg,
             onSecondaryContainer = palette.inkPrimary,
             tertiary = accentColor,
-            onTertiary = Color.White,
+            onTertiary = onAccent,
             background = palette.bgPlain,
             onBackground = palette.inkPrimary,
             surface = palette.bgPlain,
@@ -145,15 +146,15 @@ fun KinoXTheme(
     } else {
         lightColorScheme(
             primary = accentColor,
-            onPrimary = Color.White,
+            onPrimary = onAccent,
             primaryContainer = palette.accentSoft,
             onPrimaryContainer = palette.inkPrimary,
             secondary = accentColor,
-            onSecondary = Color.White,
+            onSecondary = onAccent,
             secondaryContainer = palette.pillBg,
             onSecondaryContainer = palette.inkPrimary,
             tertiary = accentColor,
-            onTertiary = Color.White,
+            onTertiary = onAccent,
             background = palette.bgPlain,
             onBackground = palette.inkPrimary,
             surface = palette.bgPlain,

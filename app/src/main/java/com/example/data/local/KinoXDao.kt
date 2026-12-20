@@ -94,6 +94,9 @@ interface KinoXDao {
     @Query("UPDATE videos SET lastPositionMs = :positionMs, durationMs = CASE WHEN :durationMs > 0 THEN :durationMs ELSE durationMs END, lastPlayedAt = :playedAt WHERE uri = :uri")
     suspend fun updatePlaybackProgress(uri: String, positionMs: Long, durationMs: Long, playedAt: Long)
 
+    @Query("UPDATE videos SET lastPositionMs = 0, lastPlayedAt = 0")
+    suspend fun clearAllPlaybackProgress()
+
     @Query("UPDATE videos SET isFavorite = :favorite WHERE uri = :uri")
     suspend fun updateFavorite(uri: String, favorite: Boolean)
 

@@ -50,7 +50,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.VaultVideoEntity
 import com.example.ui.theme.InterFamily
+import com.example.ui.theme.NexaSelectionCheckbox
 import com.example.ui.theme.NexaTheme
+import com.example.ui.theme.onAccentColor
 import com.example.utils.formatDurationMs
 import com.example.utils.formatFileSize
 import com.example.utils.formatResolutionTag
@@ -98,30 +100,6 @@ internal fun VaultVideoRow(
             .testTag("vault_row_${item.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (isSelectionMode) {
-            Box(
-                modifier = Modifier
-                    .padding(end = 12.dp)
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(if (isSelected) accentColor else Color.Transparent)
-                    .border(
-                        width = 1.8.dp,
-                        color = if (isSelected) accentColor else palette.borderPopover,
-                        shape = CircleShape
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                if (isSelected) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = "Selected",
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-        }
 
         Box(
             modifier = Modifier
@@ -204,7 +182,7 @@ internal fun VaultVideoRow(
                         fontFamily = InterFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 9.5.sp,
-                        color = Color.White,
+                        color = onAccentColor(accentColor),
                         modifier = Modifier
                             .clip(RoundedCornerShape(5.dp))
                             .background(accentColor)
@@ -223,7 +201,17 @@ internal fun VaultVideoRow(
             }
         }
 
-        if (!isSelectionMode) {
+        if (isSelectionMode) {
+            Box(
+                modifier = Modifier.size(48.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                NexaSelectionCheckbox(
+                    isSelected = isSelected,
+                    accentColor = accentColor
+                )
+            }
+        } else {
             Box {
                 IconButton(onClick = { menuExpanded = true }) {
                     Icon(Icons.Filled.MoreVert, contentDescription = "Vault video options", tint = palette.inkSecondary)

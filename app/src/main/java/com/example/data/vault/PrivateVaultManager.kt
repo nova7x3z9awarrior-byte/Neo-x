@@ -532,6 +532,64 @@ class PrivateVaultManager(
         }
     }
 
+    /**
+     * Deletes multiple original media files with a single batched Scoped Storage permission prompt on API 30+.
+     */
+    suspend fun deleteOriginalsBatch(sourceUris: List<Uri>): DeleteOriginalResult = withContext(Dispatchers.IO) {
+        if (sourceUris.isEmpty()) return@withContext DeleteOriginalResult.Deleted
+        val mediaStoreUris = mutableListOf<Uri>()
+        for (uri in sourceUris) {
+            when (uri.scheme?.lowercase()) {
+                "file" -> {
+                    val path = uri.path
+                    if (!path.isNullOrBlank()) {
+                        val file = File(path)
+                        if (runCatching { file.exists() && file.delete() }.getOrDefault(false)) {
+                            runCatching { MediaScannerConnection.scanFile(context, arrayOf(path), null, null) }
+                        }
+                    }
+                }
+                "content" -> {
+                    val safDeleted = runCatching {
+                        val doc = DocumentFile.fromSingleUri(context, uri)
+                        doc != null && doc.exists() && doc.delete()
+                    }.getOrDefault(false)
+                    if (!safDeleted) {
+                        mediaStoreUris.add(uri)
+                    }
+                }
+            }
+        }
+        if (mediaStoreUris.isEmpty()) return@withContext DeleteOriginalResult.Deleted
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val contentUris = mediaStoreUris.filter { it.authority == MediaStore.AUTHORITY }
+            if (contentUris.isNotEmpty()) {
+                val sender = runCatching {
+                    MediaStore.createDeleteRequest(context.contentResolver, contentUris).intentSender
+                }.getOrNull()
+                if (sender != null) {
+                    return@withContext DeleteOriginalResult.PendingPermission(sender)
+                }
+            }
+        }
+        // Fallback for API < 30 or non-MediaStore URIs
+        var anyDeleted = false
+        for (uri in mediaStoreUris) {
+            try {
+                if (context.contentResolver.delete(uri, null, null) > 0) anyDeleted = true
+            } catch (secEx: SecurityException) {
+                if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && secEx is RecoverableSecurityException) {
+                    return@withContext DeleteOriginalResult.PendingPermission(
+                        secEx.userAction.actionIntent.intentSender
+                    )
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        if (anyDeleted) DeleteOriginalResult.Deleted else DeleteOriginalResult.Unavailable
+    }
+
     suspend fun getDecryptedThumbnail(item: VaultVideoEntity): Bitmap? = withContext(Dispatchers.IO) {
         thumbCache.get(item.id)?.let { return@withContext it }
         if (!unlocked) return@withContext null

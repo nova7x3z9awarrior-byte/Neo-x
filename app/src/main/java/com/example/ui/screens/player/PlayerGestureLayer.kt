@@ -114,11 +114,12 @@ internal fun PlayerGestureLayer(
                     var lastAppliedSysVol = startSysVol
                     val startMpvVol = mpvView.playbackState.value.mpvVolume
                     var lastAppliedMpvVol = startMpvVol
-                    val boostAllowed = latestSettings.volumeBoostEnabled
+                    val boostAllowed = latestSettings.volumeBoostEnabled && latestSettings.maxVolumeLimit > 100
+                    val maxVolLimit = if (boostAllowed) latestSettings.maxVolumeLimit.coerceIn(100, 200).toFloat() else 100f
                     val startCombinedVol = if (startSysVol < maxSystemVolume || !boostAllowed) {
                         (startSysVol.toFloat() / maxSystemVolume) * 100f
                     } else {
-                        startMpvVol.toFloat().coerceIn(100f, 200f)
+                        startMpvVol.toFloat().coerceIn(100f, maxVolLimit)
                     }
                     val startPosSec = mpvView.positionSec.value
                     val totalDurationSec = mpvView.playbackState.value.durationSec
@@ -153,7 +154,14 @@ internal fun PlayerGestureLayer(
                         val s = latestSettings
                         if (pressed.size >= 2 && s.gesturePinchZoomEnabled) {
                             didPinch = true
-                            val zoom = event.calculateZoom()
+                            val rawZoom = event.calculateZoom()
+                            val sensFactor = when (s.pinchZoomSensitivity.uppercase()) {
+                                "LOW", "SLOW" -> 1.0f
+                                "HIGH", "FAST" -> 2.4f
+                                "ULTRA" -> 3.5f
+                                else -> 1.6f
+                            }
+                            val zoom = 1f + (rawZoom - 1f) * sensFactor
                             val pan = event.calculatePan()
                             if (zoom != 1f || pan != Offset.Zero) {
                                 val nextScale = (latestScale * zoom).coerceIn(0.5f, 4.0f)
@@ -183,12 +191,14 @@ internal fun PlayerGestureLayer(
                             if (dragMode == null) {
                                 val touchSlop = viewConfiguration.touchSlop * 1.4f
                                 if (abs(totalDragX) > touchSlop || abs(totalDragY) > touchSlop) {
+                                    val isLeftHalf = startPos.x < size.width * 0.5f
+                                    val isVolumeSide = if (s.volumeSwipeOnRight) !isLeftHalf else isLeftHalf
                                     dragMode = when {
                                         abs(totalDragX) > abs(totalDragY) && s.gestureSeekEnabled ->
                                             GestureHudType.SEEK
-                                        startPos.x < size.width * 0.5f && s.gestureBrightnessEnabled ->
+                                        !isVolumeSide && s.gestureBrightnessEnabled ->
                                             GestureHudType.BRIGHTNESS
-                                        startPos.x >= size.width * 0.5f && s.gestureVolumeEnabled ->
+                                        isVolumeSide && s.gestureVolumeEnabled ->
                                             GestureHudType.VOLUME
                                         else -> null
                                     }
@@ -197,7 +207,7 @@ internal fun PlayerGestureLayer(
 
                             when (dragMode) {
                                 GestureHudType.BRIGHTNESS -> {
-                                    val delta = -totalDragY / dragRangePx
+                                    val delta = (-totalDragY / dragRangePx) * s.volBrightSensitivity.coerceIn(0.5f, 4.0f)
                                     val next = (startBrightness + delta).coerceIn(0.01f, 1.0f)
                                     if (abs(next - lastAppliedBrightness) >= 0.004f) {
                                         lastAppliedBrightness = next
@@ -211,9 +221,10 @@ internal fun PlayerGestureLayer(
                                     change.consume()
                                 }
                                 GestureHudType.VOLUME -> {
-                                    // Always 100% per full drag range so sensitivity stays normal whether boost is on or off
-                                    val maxVolPercent = if (s.volumeBoostEnabled) 200f else 100f
-                                    val delta = (-totalDragY / dragRangePx) * 100f
+                                    val maxVolPercent = if (s.volumeBoostEnabled && s.maxVolumeLimit > 100) {
+                                        s.maxVolumeLimit.coerceIn(100, 200).toFloat()
+                                    } else 100f
+                                    val delta = (-totalDragY / dragRangePx) * 100f * s.volBrightSensitivity.coerceIn(0.5f, 4.0f)
                                     val targetPercent = (startCombinedVol + delta).coerceIn(0f, maxVolPercent)
                                     if (mpvView.playbackState.value.isMuted && delta > 0f) {
                                         mpvView.setMuted(false)
@@ -249,7 +260,8 @@ internal fun PlayerGestureLayer(
                                 }
                                 GestureHudType.SEEK -> {
                                     if (totalDurationSec > 0.0) {
-                                        val seekSpanSec = minOf(totalDurationSec, 150.0)
+                                        val configuredSpan = s.swipeSeekSpanSeconds.coerceIn(30, 600).toDouble()
+                                        val seekSpanSec = minOf(totalDurationSec, configuredSpan)
                                         val deltaSec = (totalDragX / size.width.coerceAtLeast(1)) * seekSpanSec
                                         pendingSeekTarget = (startPosSec + deltaSec).coerceIn(0.0, totalDurationSec)
                                         mpvView.seekPreview(pendingSeekTarget)

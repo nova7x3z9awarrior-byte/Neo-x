@@ -23,11 +23,15 @@ import com.example.player.DecoderMode
 import com.example.player.FolderViewSize
 import com.example.player.HomeQuickFilter
 import com.example.player.ResumeMode
+import com.example.player.SleepTimerAction
 import com.example.player.SortOrder
 import com.example.player.SubtitleFont
 import com.example.player.VideoOrientationMode
 import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.ThemeMode
+import coil.ImageLoader
+import java.io.File
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,7 +49,8 @@ import kotlinx.coroutines.launch
 @Immutable
 data class ActivePlaybackQueue(
     val items: List<VideoEntity> = emptyList(),
-    val currentIndex: Int = 0
+    val currentIndex: Int = 0,
+    val startAudioOnly: Boolean = false
 ) {
     val currentVideo: VideoEntity? get() = items.getOrNull(currentIndex)
     val hasNext: Boolean get() = currentIndex in 0 until (items.size - 1)
@@ -54,8 +59,8 @@ data class ActivePlaybackQueue(
 
 data class PendingDeletePrompt(
     val intentSender: IntentSender,
-    val vaultItem: VaultVideoEntity,
-    val originalVideo: VideoEntity
+    val vaultItems: List<VaultVideoEntity>,
+    val originalVideos: List<VideoEntity>
 )
 
 class KinoXViewModel(application: Application) : AndroidViewModel(application) {
@@ -93,7 +98,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     val hasMediaPermission: StateFlow<Boolean> = _hasMediaPermission.asStateFlow()
 
     private var hasCompletedInitialScan = false
-    private var pendingVaultVideo: VideoEntity? = null
+    private var pendingVaultVideos: List<VideoEntity> = emptyList()
 
     private val _pendingDeletePrompt = MutableStateFlow<PendingDeletePrompt?>(null)
     val pendingDeletePrompt: StateFlow<PendingDeletePrompt?> = _pendingDeletePrompt.asStateFlow()
@@ -120,19 +125,65 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     var sessionGeneration: Int = 0
         private set
 
+    // Unfiltered videos with applied user rename overrides, hidden-item filtering & extension display
+    val rawVideos: StateFlow<List<VideoEntity>> = combine(
+        repository.videosFlow,
+        settings
+    ) { list, prefs ->
+        val renamed = prefs.renamedTitles
+        val hiddenFolders = prefs.hiddenFolderUris
+        val hiddenVideos = prefs.hiddenVideoUris
+        list.filter {
+            (it.folderUri == null || it.folderUri !in hiddenFolders) && it.uri !in hiddenVideos
+        }.map { v ->
+            val override = renamed[v.uri]
+            val baseTitle = if (!override.isNullOrBlank()) override else v.title
+            val displayTitle = applyExtensionDisplay(
+                title = baseTitle,
+                video = v,
+                hasCustomRename = !override.isNullOrBlank(),
+                showExtension = prefs.showFileExtensions
+            )
+            if (displayTitle != v.title) v.copy(title = displayTitle) else v
+        }
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val folderSizesBytes: StateFlow<Map<String, Long>> = rawVideos.combine(repository.foldersFlow) { videos, _ ->
+        videos.groupBy { it.folderUri.orEmpty() }
+            .mapValues { (_, items) -> items.sumOf { it.sizeBytes } }
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
     val folders: StateFlow<List<FolderEntity>> = combine(
         repository.foldersFlow,
+        rawVideos,
         _searchQuery,
         settings
-    ) { list, query, prefs ->
-        val filtered = if (query.isBlank()) list
-        else list.filter { it.name.contains(query, ignoreCase = true) }
-        sortFolders(filtered, prefs.sortOrder)
+    ) { list, videos, query, prefs ->
+        val hiddenFolders = prefs.hiddenFolderUris
+        val renamed = prefs.renamedTitles
+        val grouped = videos.groupBy { it.folderUri.orEmpty() }
+        val sizeByFolder = grouped.mapValues { (_, items) -> items.sumOf { it.sizeBytes } }
+        val visible = list
+            .filter { it.treeUri !in hiddenFolders }
+            .map { f ->
+                val override = renamed[f.treeUri]
+                val visibleItems = grouped[f.treeUri]
+                val updatedCount = visibleItems?.size ?: 0
+                f.copy(
+                    name = if (!override.isNullOrBlank()) override else f.name,
+                    videoCount = if (prefs.hiddenVideoUris.isNotEmpty() || visibleItems != null) updatedCount else f.videoCount
+                )
+            }
+        val filtered = if (query.isBlank()) visible
+        else visible.filter { it.name.contains(query, ignoreCase = true) }
+        sortFolders(filtered, prefs.sortOrder, sizeByFolder)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val allVideos: StateFlow<List<VideoEntity>> = combine(
-        repository.videosFlow,
+        rawVideos,
         _searchQuery,
         settings
     ) { list, query, prefs ->
@@ -143,7 +194,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val folderVideos: StateFlow<List<VideoEntity>> = combine(
-        repository.videosFlow,
+        rawVideos,
         _selectedFolder,
         _searchQuery,
         settings
@@ -159,7 +210,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val recentlyPlayedVideos: StateFlow<List<VideoEntity>> = combine(
-        repository.videosFlow,
+        rawVideos,
         _searchQuery,
         settings
     ) { list, query, prefs ->
@@ -170,7 +221,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val recentlyAddedVideos: StateFlow<List<VideoEntity>> = combine(
-        repository.videosFlow,
+        rawVideos,
         _searchQuery,
         settings
     ) { list, query, prefs ->
@@ -180,7 +231,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val favoriteVideos: StateFlow<List<VideoEntity>> = combine(
-        repository.videosFlow,
+        rawVideos,
         _searchQuery,
         settings
     ) { list, query, prefs ->
@@ -190,16 +241,23 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val unplayedVideos: StateFlow<List<VideoEntity>> = combine(
-        repository.videosFlow,
+    val continueVideos: StateFlow<List<VideoEntity>> = combine(
+        rawVideos,
         _searchQuery,
         settings
     ) { list, query, prefs ->
-        val filtered = list.filter { it.lastPlayedAt == 0L && it.lastPositionMs < 2_000L }
-            .filter { query.isBlank() || it.title.contains(query, ignoreCase = true) }
+        val filtered = list.filter {
+            it.lastPositionMs >= 2_000L && (it.durationMs <= 0L || it.lastPositionMs < it.durationMs * 0.96)
+        }.filter { query.isBlank() || it.title.contains(query, ignoreCase = true) }
         sortVideos(filtered, prefs.sortOrder)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val lastPlayedVideo: StateFlow<VideoEntity?> = rawVideos
+        .combine(_searchQuery) { list, _ ->
+            list.maxByOrNull { it.lastPlayedAt }?.takeIf { it.lastPlayedAt > 0L } ?: list.firstOrNull()
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val playlists: StateFlow<List<PlaylistWithCount>> = repository.playlistsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -213,8 +271,24 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         _searchQuery,
         settings
     ) { list, query, prefs ->
-        val filtered = if (query.isBlank()) list
-        else list.filter { it.title.contains(query, ignoreCase = true) }
+        val renamed = prefs.renamedTitles
+        val hiddenFolders = prefs.hiddenFolderUris
+        val hiddenVideos = prefs.hiddenVideoUris
+        val mapped = list
+            .filter { (it.folderUri == null || it.folderUri !in hiddenFolders) && it.uri !in hiddenVideos }
+            .map { v ->
+                val override = renamed[v.uri]
+                val baseTitle = if (!override.isNullOrBlank()) override else v.title
+                val displayTitle = applyExtensionDisplay(
+                    title = baseTitle,
+                    video = v,
+                    hasCustomRename = !override.isNullOrBlank(),
+                    showExtension = prefs.showFileExtensions
+                )
+                if (displayTitle != v.title) v.copy(title = displayTitle) else v
+            }
+        val filtered = if (query.isBlank()) mapped
+        else mapped.filter { it.title.contains(query, ignoreCase = true) }
         sortVideos(filtered, prefs.sortOrder)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -293,6 +367,13 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         _activeQuickFilter.value = if (_activeQuickFilter.value == filter) null else filter
     }
 
+    fun openQuickFilterFromMe(filter: HomeQuickFilter) {
+        _selectedFolder.value = null
+        _selectedPlaylist.value = null
+        _searchQuery.value = ""
+        _activeQuickFilter.value = filter
+    }
+
     fun openFolder(folder: FolderEntity?) {
         _selectedFolder.value = folder
         if (folder != null) {
@@ -326,6 +407,128 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun hideFolder(folder: FolderEntity) {
+        viewModelScope.launch {
+            runCatching { repository.hideFolder(folder.treeUri) }
+            if (_selectedFolder.value?.treeUri == folder.treeUri) {
+                _selectedFolder.value = null
+            }
+        }
+    }
+
+    fun hideFolders(foldersToHide: List<FolderEntity>) {
+        if (foldersToHide.isEmpty()) return
+        viewModelScope.launch {
+            foldersToHide.forEach { folder ->
+                runCatching { repository.hideFolder(folder.treeUri) }
+            }
+            val current = _selectedFolder.value?.treeUri
+            if (current != null && foldersToHide.any { it.treeUri == current }) {
+                _selectedFolder.value = null
+            }
+        }
+    }
+
+    fun unhideAllHiddenItems() {
+        viewModelScope.launch {
+            runCatching { preferences.clearAllHidden() }
+        }
+    }
+
+    fun hideVideos(videos: List<VideoEntity>) {
+        if (videos.isEmpty()) return
+        val uris = videos.map { it.uri }
+        viewModelScope.launch {
+            runCatching { repository.hideVideos(uris) }
+        }
+    }
+
+    fun clearWatchHistory() {
+        viewModelScope.launch {
+            runCatching { repository.clearWatchHistory() }
+        }
+    }
+
+    fun clearThumbnailCaches(imageLoader: ImageLoader) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { imageLoader.memoryCache?.clear() }
+            runCatching { imageLoader.diskCache?.clear() }
+            val app = getApplication<Application>()
+            runCatching { File(app.cacheDir, "video_thumbs").deleteRecursively() }
+            runCatching { File(app.cacheDir, "mpv_cache").deleteRecursively() }
+        }
+    }
+
+    fun addSafFolder(uri: Uri) {
+        viewModelScope.launch {
+            _isScanning.value = true
+            runCatching { repository.addSafFolder(uri) }
+            _isScanning.value = false
+        }
+    }
+
+    fun removeSafFolder(treeUri: String) {
+        viewModelScope.launch {
+            runCatching { repository.removeSafFolder(treeUri) }
+            if (_selectedFolder.value?.treeUri == treeUri) {
+                _selectedFolder.value = null
+            }
+        }
+    }
+
+    fun rescanSafFolder(treeUri: String) {
+        viewModelScope.launch {
+            _isScanning.value = true
+            runCatching {
+                val folder = folders.value.firstOrNull { it.treeUri == treeUri }
+                    ?: FolderEntity(
+                        treeUri = treeUri,
+                        name = "Custom Folder",
+                        colorIndex = kotlin.math.abs(treeUri.hashCode()) % 6
+                    )
+                repository.rescanFolder(folder)
+            }
+            _isScanning.value = false
+        }
+    }
+
+    fun renameFolder(folder: FolderEntity, newName: String) {
+        val clean = newName.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            repository.renameTitle(folder.treeUri, clean)
+            if (_selectedFolder.value?.treeUri == folder.treeUri) {
+                _selectedFolder.value = folder.copy(name = clean)
+            }
+        }
+    }
+
+    fun renameVideo(video: VideoEntity, newTitle: String) {
+        val clean = newTitle.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            repository.renameTitle(video.uri, clean)
+        }
+    }
+
+    fun deleteVideosBatch(videos: List<VideoEntity>) {
+        if (videos.isEmpty()) return
+        viewModelScope.launch {
+            videos.forEach { runCatching { repository.removeVideo(it.uri) } }
+        }
+    }
+
+    fun deleteFoldersBatch(foldersToDelete: List<FolderEntity>) {
+        if (foldersToDelete.isEmpty()) return
+        viewModelScope.launch {
+            foldersToDelete.forEach { runCatching { repository.removeFolder(it.treeUri) } }
+            val current = _selectedFolder.value?.treeUri
+            if (current != null && foldersToDelete.any { it.treeUri == current }) {
+                _selectedFolder.value = null
+            }
+        }
+    }
+
     fun toggleFavorite(video: VideoEntity) {
         viewModelScope.launch { runCatching { repository.toggleFavorite(video.uri, !video.isFavorite) } }
     }
@@ -334,6 +537,13 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val id = repository.createPlaylist(name)
             if (initialVideoUri != null) repository.addVideoToPlaylist(id, initialVideoUri)
+        }
+    }
+
+    fun createPlaylistWithVideos(name: String, videoUris: List<String>) {
+        viewModelScope.launch {
+            val id = repository.createPlaylist(name)
+            videoUris.forEach { uri -> repository.addVideoToPlaylist(id, uri) }
         }
     }
 
@@ -348,34 +558,75 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.addVideoToPlaylist(playlistId, videoUri) }
     }
 
+    fun addVideosToPlaylist(playlistId: Long, videoUris: List<String>) {
+        viewModelScope.launch {
+            videoUris.forEach { uri -> repository.addVideoToPlaylist(playlistId, uri) }
+        }
+    }
+
     fun removeVideoFromPlaylist(playlistId: Long, videoUri: String) {
         viewModelScope.launch { repository.removeVideoFromPlaylist(playlistId, videoUri) }
     }
 
+    fun logWatchMinutes(minutes: Int) {
+        if (minutes <= 0) return
+        viewModelScope.launch { preferences.addWatchMinutes(minutes) }
+    }
+
+    suspend fun getSavedAudioTrackId(videoUri: String): Int? =
+        runCatching { preferences.getSavedAudioTrackId(videoUri) }.getOrNull()
+
+    fun saveAudioTrackId(videoUri: String, trackId: Int) {
+        viewModelScope.launch { preferences.saveAudioTrackId(videoUri, trackId) }
+    }
+
+    suspend fun getSavedSubtitleTrackId(videoUri: String): Int? =
+        runCatching { preferences.getSavedSubtitleTrackId(videoUri) }.getOrNull()
+
+    fun saveSubtitleTrackId(videoUri: String, trackId: Int) {
+        viewModelScope.launch { preferences.saveSubtitleTrackId(videoUri, trackId) }
+    }
+
     // Private Vault
     fun queuePendingVaultVideo(video: VideoEntity) {
-        pendingVaultVideo = video
+        pendingVaultVideos = listOf(video)
+    }
+
+    fun queuePendingVaultVideos(videos: List<VideoEntity>) {
+        pendingVaultVideos = videos
     }
 
     private suspend fun processPendingVaultVideoIfAny() {
-        val pending = pendingVaultVideo ?: return
-        pendingVaultVideo = null
-        when (val outcome = repository.moveVideoToVaultDetailed(pending)) {
-            is MediaRepository.VaultMoveOutcome.Success -> {
-                _vaultError.value = if (!outcome.originalDeleted && pending.uri.startsWith("content://")) {
-                    "Encrypted copy saved in Vault; original remains in Gallery."
-                } else null
+        val pending = pendingVaultVideos
+        if (pending.isEmpty()) return
+        pendingVaultVideos = emptyList()
+        moveVideosToVaultBatchSuspend(pending)
+    }
+
+    private suspend fun moveVideosToVaultBatchSuspend(videos: List<VideoEntity>) {
+        if (videos.isEmpty()) return
+        _isVaultBusy.value = true
+        try {
+            when (val outcome = runCatching { repository.moveVideosToVaultBatch(videos) }
+                .getOrDefault(MediaRepository.VaultBatchMoveOutcome.Failed)) {
+                is MediaRepository.VaultBatchMoveOutcome.Success -> {
+                    _vaultError.value = if (!outcome.originalDeleted && videos.any { it.uri.startsWith("content://") }) {
+                        "Encrypted ${outcome.movedCount} video(s) into Vault; originals remain in Gallery."
+                    } else null
+                }
+                is MediaRepository.VaultBatchMoveOutcome.PendingDelete -> {
+                    _pendingDeletePrompt.value = PendingDeletePrompt(
+                        intentSender = outcome.intentSender,
+                        vaultItems = outcome.vaultItems,
+                        originalVideos = outcome.originalVideos
+                    )
+                }
+                is MediaRepository.VaultBatchMoveOutcome.Failed -> {
+                    _vaultError.value = "Unable to encrypt selected video(s) into the vault."
+                }
             }
-            is MediaRepository.VaultMoveOutcome.PendingDelete -> {
-                _pendingDeletePrompt.value = PendingDeletePrompt(
-                    intentSender = outcome.intentSender,
-                    vaultItem = outcome.vaultItem,
-                    originalVideo = outcome.originalVideo
-                )
-            }
-            is MediaRepository.VaultMoveOutcome.Failed -> {
-                _vaultError.value = "Unable to encrypt this video into the vault."
-            }
+        } finally {
+            _isVaultBusy.value = false
         }
     }
 
@@ -524,7 +775,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
 
     fun lockVault() {
         sessionGeneration++
-        pendingVaultVideo = null
+        pendingVaultVideos = emptyList()
         vaultManager.lockVault()
         _isVaultLocked.value = true
         _vaultSearchQuery.value = ""
@@ -542,32 +793,11 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun loadVaultThumbnail(item: VaultVideoEntity): Bitmap? =
         runCatching { vaultManager.getDecryptedThumbnail(item) }.getOrNull()
 
-    fun moveVideoToVault(video: VideoEntity) {
-        viewModelScope.launch {
-            _isVaultBusy.value = true
-            try {
-                when (val outcome = runCatching { repository.moveVideoToVaultDetailed(video) }
-                    .getOrDefault(MediaRepository.VaultMoveOutcome.Failed)) {
-                    is MediaRepository.VaultMoveOutcome.Success -> {
-                        _vaultError.value = if (!outcome.originalDeleted && video.uri.startsWith("content://")) {
-                            "Encrypted copy saved in Vault; original remains in Gallery."
-                        } else null
-                    }
-                    is MediaRepository.VaultMoveOutcome.PendingDelete -> {
-                        _pendingDeletePrompt.value = PendingDeletePrompt(
-                            intentSender = outcome.intentSender,
-                            vaultItem = outcome.vaultItem,
-                            originalVideo = outcome.originalVideo
-                        )
-                    }
-                    is MediaRepository.VaultMoveOutcome.Failed -> {
-                        _vaultError.value = "Unable to encrypt this video into the vault."
-                    }
-                }
-            } finally {
-                _isVaultBusy.value = false
-            }
-        }
+    fun moveVideoToVault(video: VideoEntity) = moveVideosToVault(listOf(video))
+
+    fun moveVideosToVault(videos: List<VideoEntity>) {
+        if (videos.isEmpty()) return
+        viewModelScope.launch { moveVideosToVaultBatchSuspend(videos) }
     }
 
     fun confirmPendingVaultMove(prompt: PendingDeletePrompt) {
@@ -575,7 +805,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isVaultBusy.value = true
             try {
-                runCatching { repository.finalizePendingVaultMove(prompt.vaultItem, prompt.originalVideo) }
+                runCatching { repository.finalizePendingBatchVaultMove(prompt.vaultItems, prompt.originalVideos) }
                 _vaultError.value = null
             } finally {
                 _isVaultBusy.value = false
@@ -588,7 +818,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isVaultBusy.value = true
             try {
-                runCatching { repository.rollbackPendingVaultMove(prompt.vaultItem) }
+                runCatching { repository.rollbackPendingBatchVaultMove(prompt.vaultItems) }
                 _vaultError.value = "Move to Vault cancelled. Encrypted copy removed."
             } finally {
                 _isVaultBusy.value = false
@@ -614,10 +844,6 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /**
-     * Streams the Vault video directly into the untouched libmpv PlayerScreen via
-     * VaultContentProvider (zero plaintext disk writes on API 26+).
-     */
     fun playVaultVideo(item: VaultVideoEntity) {
         if (!vaultManager.isUnlocked()) {
             _vaultError.value = "Vault is locked."
@@ -637,21 +863,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         startPlayback(playable, listOf(playable))
     }
 
-    fun restoreVaultVideo(item: VaultVideoEntity) {
-        viewModelScope.launch {
-            _isVaultBusy.value = true
-            try {
-                val result = runCatching { repository.restoreVaultVideo(item) }.getOrNull()
-                if (result == null || !result.success) {
-                    _vaultError.value = "Failed to restore video from vault."
-                } else {
-                    _vaultError.value = "Restored to ${result.displayPath}"
-                }
-            } finally {
-                _isVaultBusy.value = false
-            }
-        }
-    }
+    fun restoreVaultVideo(item: VaultVideoEntity) = restoreVaultVideos(listOf(item))
 
     fun restoreVaultVideos(items: List<VaultVideoEntity>) {
         if (items.isEmpty()) return
@@ -674,16 +886,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun deleteVaultVideo(item: VaultVideoEntity) {
-        viewModelScope.launch {
-            _isVaultBusy.value = true
-            try {
-                runCatching { repository.deleteVaultVideo(item) }
-            } finally {
-                _isVaultBusy.value = false
-            }
-        }
-    }
+    fun deleteVaultVideo(item: VaultVideoEntity) = deleteVaultVideos(listOf(item))
 
     fun deleteVaultVideos(items: List<VaultVideoEntity>) {
         if (items.isEmpty()) return
@@ -706,10 +909,10 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startPlayback(video: VideoEntity, queueList: List<VideoEntity>) {
+    fun startPlayback(video: VideoEntity, queueList: List<VideoEntity>, audioOnly: Boolean = false) {
         val list = if (queueList.isEmpty()) listOf(video) else queueList
         val idx = list.indexOfFirst { it.uri == video.uri }.coerceAtLeast(0)
-        _playbackQueue.value = ActivePlaybackQueue(items = list, currentIndex = idx)
+        _playbackQueue.value = ActivePlaybackQueue(items = list, currentIndex = idx, startAudioOnly = audioOnly)
     }
 
     fun playNextInQueue(): VideoEntity? {
@@ -751,14 +954,8 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.removeVideo(video.uri) }
     }
 
-    // Default LIST -> COMPACT -> LARGE -> LIST
     fun cycleFolderViewSize() = viewModelScope.launch {
-        val next = when (settings.value.folderViewSize) {
-            FolderViewSize.LIST -> FolderViewSize.COMPACT
-            FolderViewSize.COMPACT -> FolderViewSize.LARGE
-            FolderViewSize.LARGE -> FolderViewSize.LIST
-        }
-        preferences.setFolderViewSize(next)
+        preferences.setFolderViewSize(FolderViewSize.LIST)
     }
 
     fun setFolderViewSize(size: FolderViewSize) = viewModelScope.launch {
@@ -771,6 +968,8 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     fun updateAppLockEnabled(enabled: Boolean) = viewModelScope.launch { preferences.setAppLockEnabled(enabled) }
     fun updateVaultBiometricEnabled(enabled: Boolean) = viewModelScope.launch { preferences.setVaultBiometricEnabled(enabled) }
     fun updateVaultSortOrder(order: SortOrder) = viewModelScope.launch { preferences.setVaultSortOrder(order) }
+    fun updateDetailedVideoBadges(enabled: Boolean) = viewModelScope.launch { preferences.setDetailedVideoBadges(enabled) }
+    fun updateShowRemainingTime(show: Boolean) = viewModelScope.launch { preferences.setShowRemainingTime(show) }
     fun resetAllUiSettings() = viewModelScope.launch { preferences.resetUiPreferencesToDefaults() }
     fun updateDecoder(mode: DecoderMode) = viewModelScope.launch { preferences.setDefaultDecoder(mode) }
     fun updateAspectMode(mode: AspectMode) = viewModelScope.launch { preferences.setDefaultAspectMode(mode) }
@@ -783,6 +982,12 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     fun updateGestureDoubleTap(enabled: Boolean) = viewModelScope.launch { preferences.setGestureDoubleTap(enabled) }
     fun updateGestureLongPress2x(enabled: Boolean) = viewModelScope.launch { preferences.setGestureLongPress2x(enabled) }
     fun updateGesturePinchZoom(enabled: Boolean) = viewModelScope.launch { preferences.setGesturePinchZoom(enabled) }
+    fun updateVolumeSwipeOnRight(onRight: Boolean) = viewModelScope.launch { preferences.setVolumeSwipeOnRight(onRight) }
+    fun updateSwipeSeekSpanSeconds(seconds: Int) = viewModelScope.launch { preferences.setSwipeSeekSpanSeconds(seconds) }
+    fun updatePinchZoomSensitivity(sens: String) = viewModelScope.launch { preferences.setPinchZoomSensitivity(sens) }
+    fun updateLongPressFastSpeed(speed: Float) = viewModelScope.launch { preferences.setLongPressFastSpeed(speed) }
+    fun updateMaxVolumeLimit(limit: Int) = viewModelScope.launch { preferences.setMaxVolumeLimit(limit) }
+    fun updatePauseOtherAudioApps(enabled: Boolean) = viewModelScope.launch { preferences.setPauseOtherAudioApps(enabled) }
     fun updateAutoHideMs(ms: Long) = viewModelScope.launch { preferences.setAutoHideControlsMs(ms) }
     fun updateResumeMode(mode: ResumeMode) = viewModelScope.launch { preferences.setResumeMode(mode) }
     fun updateVolumeBoost(enabled: Boolean) = viewModelScope.launch { preferences.setVolumeBoost(enabled) }
@@ -806,8 +1011,56 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     fun updateHomeShowAllVideos(showAll: Boolean) = viewModelScope.launch {
         preferences.setHomeShowAllVideos(showAll)
     }
-
+    fun updateBackgroundAudio(enabled: Boolean) = viewModelScope.launch { preferences.setBackgroundAudio(enabled) }
+    fun updatePauseOnUnplug(enabled: Boolean) = viewModelScope.launch { preferences.setPauseOnUnplug(enabled) }
+    fun updateSleepTimerDefault(action: SleepTimerAction) = viewModelScope.launch { preferences.setSleepTimerDefault(action) }
+    fun updateAutoLoadSubtitles(enabled: Boolean) = viewModelScope.launch { preferences.setAutoLoadSubtitles(enabled) }
+    fun updatePreferredSubLang(lang: String) = viewModelScope.launch { preferences.setPreferredSubLang(lang) }
+    fun updateSubtitleEncoding(encoding: String) = viewModelScope.launch { preferences.setSubtitleEncoding(encoding) }
+    fun updateVolBrightSensitivity(sensitivity: Float) = viewModelScope.launch { preferences.setVolBrightSensitivity(sensitivity) }
+    fun updateShowFileExtensions(show: Boolean) = viewModelScope.launch { preferences.setShowFileExtensions(show) }
+    fun updateShowHiddenFiles(show: Boolean) {
+        viewModelScope.launch {
+            preferences.setShowHiddenFiles(show)
+            scanDeviceFolders()
+        }
+    }
     fun updatePitchCorrection(enabled: Boolean) = viewModelScope.launch { preferences.setAudioPitchCorrection(enabled) }
+
+    private fun applyExtensionDisplay(
+        title: String,
+        video: VideoEntity,
+        hasCustomRename: Boolean,
+        showExtension: Boolean
+    ): String {
+        if (hasCustomRename) return title
+        val knownExts = setOf("mp4", "mkv", "mov", "webm", "avi", "m4v", "3gp", "flv", "ts", "wmv")
+        val dotIdx = title.lastIndexOf('.')
+        val existingExt = if (dotIdx in 1 until title.length - 1) {
+            title.substring(dotIdx + 1).lowercase(Locale.US).takeIf { it in knownExts }
+        } else null
+
+        if (!showExtension) {
+            return if (existingExt != null) title.substring(0, dotIdx) else title
+        }
+        if (existingExt != null) return title
+
+        val uriSegment = runCatching { Uri.parse(video.uri).lastPathSegment }.getOrNull().orEmpty()
+        val uriDot = uriSegment.lastIndexOf('.')
+        val fromUri = if (uriDot in 1 until uriSegment.length - 1) {
+            uriSegment.substring(uriDot + 1).lowercase(Locale.US).takeIf { it in knownExts }
+        } else null
+        val fromMime = when (video.mimeType.lowercase(Locale.US)) {
+            "video/x-matroska" -> "mkv"
+            "video/quicktime" -> "mov"
+            "video/webm" -> "webm"
+            "video/x-msvideo", "video/avi" -> "avi"
+            "video/3gpp" -> "3gp"
+            "video/mp2t" -> "ts"
+            else -> "mp4"
+        }
+        return "$title.${fromUri ?: fromMime}"
+    }
 
     private fun sortVideos(list: List<VideoEntity>, order: SortOrder): List<VideoEntity> {
         return when (order) {
@@ -815,19 +1068,23 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
             SortOrder.NAME_DESC -> list.sortedByDescending { it.title.lowercase() }
             SortOrder.DATE_DESC -> list.sortedByDescending { maxOf(it.lastPlayedAt, it.addedAt) }
             SortOrder.DATE_ASC -> list.sortedBy { maxOf(it.lastPlayedAt, it.addedAt) }
-            SortOrder.DURATION_DESC -> list.sortedByDescending { it.durationMs }
             SortOrder.SIZE_DESC -> list.sortedByDescending { it.sizeBytes }
+            SortOrder.SIZE_ASC -> list.sortedBy { it.sizeBytes }
         }
     }
 
-    private fun sortFolders(list: List<FolderEntity>, order: SortOrder): List<FolderEntity> {
+    private fun sortFolders(
+        list: List<FolderEntity>,
+        order: SortOrder,
+        sizes: Map<String, Long>
+    ): List<FolderEntity> {
         return when (order) {
             SortOrder.NAME_ASC -> list.sortedBy { it.name.lowercase() }
             SortOrder.NAME_DESC -> list.sortedByDescending { it.name.lowercase() }
             SortOrder.DATE_DESC -> list.sortedByDescending { it.addedAt }
             SortOrder.DATE_ASC -> list.sortedBy { it.addedAt }
-            SortOrder.DURATION_DESC -> list.sortedByDescending { it.totalDurationMs }
-            SortOrder.SIZE_DESC -> list.sortedByDescending { it.videoCount }
+            SortOrder.SIZE_DESC -> list.sortedByDescending { sizes[it.treeUri] ?: 0L }
+            SortOrder.SIZE_ASC -> list.sortedBy { sizes[it.treeUri] ?: 0L }
         }
     }
 
@@ -837,8 +1094,8 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
             SortOrder.NAME_DESC -> list.sortedByDescending { it.title.lowercase() }
             SortOrder.DATE_DESC -> list.sortedByDescending { it.addedAt }
             SortOrder.DATE_ASC -> list.sortedBy { it.addedAt }
-            SortOrder.DURATION_DESC -> list.sortedByDescending { it.durationMs }
             SortOrder.SIZE_DESC -> list.sortedByDescending { it.sizeBytes }
+            SortOrder.SIZE_ASC -> list.sortedBy { it.sizeBytes }
         }
     }
 }

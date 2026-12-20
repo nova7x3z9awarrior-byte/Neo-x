@@ -28,13 +28,13 @@ enum class ResumeMode(val label: String) {
     NEVER("Start Over")
 }
 
-enum class SortOrder(val label: String) {
-    NAME_ASC("Name (A to Z)"),
-    NAME_DESC("Name (Z to A)"),
-    DATE_DESC("Date (New to Old)"),
-    DATE_ASC("Date (Old to New)"),
-    DURATION_DESC("Duration (Longest First)"),
-    SIZE_DESC("Size (Largest First)")
+enum class SortOrder(val label: String, val shortLabel: String) {
+    NAME_ASC("Name (A to Z)", "Name (A–Z)"),
+    NAME_DESC("Name (Z to A)", "Name (Z–A)"),
+    DATE_DESC("Date (Newest first)", "Date (Newest)"),
+    DATE_ASC("Date (Oldest first)", "Date (Oldest)"),
+    SIZE_DESC("Size (Largest first)", "Size (Largest)"),
+    SIZE_ASC("Size (Smallest first)", "Size (Smallest)")
 }
 
 enum class FolderViewSize(val label: String) {
@@ -49,26 +49,27 @@ enum class HomeQuickFilter(val label: String) {
     RECENTLY_ADDED("Recently Added"),
     FAVORITES("Favorites"),
     PLAYLISTS("Playlists"),
-    UNPLAYED("Unplayed Videos")
+    CONTINUE_PLAY("Continue to Play")
 }
 
 enum class VideoOrientationMode(val label: String) {
-    VIDEO_AUTO("Auto (Video)"),
+    AUTO("Auto"),
+    VIDEO_AUTO("Match video"),
     LANDSCAPE("Landscape"),
     PORTRAIT("Portrait"),
-    SENSOR("Device Sensor")
+    SENSOR("System sensor")
 }
 
 enum class SubtitleFont(val label: String) {
     ROBOTO("Roboto"),
     OUTFIT("Outfit"),
     PLUS_JAKARTA("Plus Jakarta"),
-    SYSTEM("System")
+    SYSTEM("System sans")
 }
 
 enum class SleepTimerAction(val label: String) {
-    PAUSE("Pause & Keep Open"),
-    PAUSE_AND_CLOSE("Pause & Close Player")
+    PAUSE("Pause playback"),
+    PAUSE_AND_CLOSE("Pause and close player")
 }
 
 data class TrackItem(

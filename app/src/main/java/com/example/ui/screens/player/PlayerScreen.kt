@@ -2,9 +2,11 @@ package com.example.ui.screens.player
 
 import android.app.Activity
 import android.app.PictureInPictureParams
+import android.content.BroadcastReceiver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.media.AudioAttributes
@@ -70,6 +72,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -130,6 +133,11 @@ fun PlayerScreen(
     onSubShadowChange: (Boolean) -> Unit,
     onSubOffsetChange: (Float, Float) -> Unit,
     onResetSubPosition: () -> Unit,
+    onLogWatchMinutes: (Int) -> Unit = {},
+    onSaveAudioTrackId: (String, Int) -> Unit = { _, _ -> },
+    onGetSavedAudioTrackId: suspend (String) -> Int? = { null },
+    onSaveSubtitleTrackId: (String, Int) -> Unit = { _, _ -> },
+    onGetSavedSubtitleTrackId: suspend (String) -> Int? = { null },
     onOpenSettings: () -> Unit,
     onExitPlayer: () -> Unit
 ) {
@@ -144,7 +152,10 @@ fun PlayerScreen(
 
     val latestOnSaveProgress by rememberUpdatedState(onSaveProgress)
     val latestOnSaveBrightness by rememberUpdatedState(onSaveBrightness)
+    val latestOnLogWatchMinutes by rememberUpdatedState(onLogWatchMinutes)
     val latestRememberBrightness by rememberUpdatedState(settings.rememberBrightness)
+    val latestBackgroundAudio by rememberUpdatedState(settings.backgroundAudio)
+    val latestPauseOnUnplug by rememberUpdatedState(settings.pauseOnUnplug)
     val latestIsInPipMode by rememberUpdatedState(isInPipMode)
     val latestVideo by rememberUpdatedState(currentVideo)
 
@@ -160,7 +171,10 @@ fun PlayerScreen(
                 subSize = settings.subtitleFontSize,
                 subPos = settings.subtitlePosition,
                 subColorHex = settings.subtitleColorHex,
-                subBold = settings.subtitleBold
+                subBold = settings.subtitleBold,
+                autoLoadSubtitles = settings.autoLoadSubtitles,
+                preferredSubLang = settings.preferredSubLang,
+                subtitleEncoding = settings.subtitleEncoding
             )
             setAspectMode(settings.defaultAspectMode)
         }
@@ -173,7 +187,10 @@ fun PlayerScreen(
     var showUnlockButton by remember { mutableStateOf(false) }
     var interactionTick by remember { mutableLongStateOf(0L) }
     var activeSheet by remember { mutableStateOf(ActivePlayerSheet.NONE) }
-    var showRemainingTime by remember { mutableStateOf(false) }
+    var showRemainingTime by remember { mutableStateOf(settings.showRemainingTime) }
+    var activeWatchSeconds by remember { mutableIntStateOf(0) }
+    var manualTrackOverrideForUri by remember(currentVideo.uri) { mutableStateOf(false) }
+    var appliedSavedTracksForUri by remember(currentVideo.uri) { mutableStateOf(false) }
     var isLandscapeForced by remember { mutableStateOf(false) }
     var hasManualOrientationOverride by remember(currentVideo.uri) { mutableStateOf(false) }
     var bottomControlsHeightPx by remember { mutableIntStateOf(0) }
@@ -181,7 +198,8 @@ fun PlayerScreen(
     var nightMode by remember { mutableStateOf(false) }
     var mirrorFlip by remember { mutableStateOf(false) }
     var videoRotationDeg by remember { mutableIntStateOf(0) }
-    var audioOnly by remember { mutableStateOf(false) }
+    var audioOnly by remember { mutableStateOf(queue.startAudioOnly) }
+    val latestAudioOnly by rememberUpdatedState(audioOnly)
 
     var softwareFallback by remember { mutableStateOf(true) }
     var fastLavcDecode by remember { mutableStateOf(true) }
@@ -212,7 +230,7 @@ fun PlayerScreen(
 
     var sleepTimerMinutes by remember { mutableStateOf<Int?>(null) }
     var sleepAtEndOfVideo by remember { mutableStateOf(false) }
-    var sleepAction by remember { mutableStateOf(SleepTimerAction.PAUSE) }
+    var sleepAction by remember { mutableStateOf(settings.sleepTimerDefault) }
 
     var lastSavedPosMs by remember(currentVideo.uri) { mutableLongStateOf(-1L) }
     var lastAppliedLandscape by remember(currentVideo.uri) { mutableStateOf<Boolean?>(null) }
@@ -403,16 +421,22 @@ fun PlayerScreen(
             }
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             if (latestRememberBrightness) latestOnSaveBrightness(latestBrightness)
+            if (activeWatchSeconds >= 30) {
+                latestOnLogWatchMinutes(1)
+                activeWatchSeconds = 0
+            }
             saveCurrentProgress(force = true)
             mpvView.releaseEngine()
         }
     }
 
-    // Pause playback and persist progress when app moves to background (unless in PiP mode)
+    // Pause playback and persist progress when app moves to background (unless in PiP, Background Audio, or Audio-Only mode)
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP && !latestIsInPipMode) {
-                mpvView.setPaused(true)
+                if (!latestBackgroundAudio && !latestAudioOnly) {
+                    mpvView.setPaused(true)
+                }
                 saveCurrentProgress(force = true)
             }
         }
@@ -420,9 +444,34 @@ fun PlayerScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Keep AudioFocus synced with actual playback state
-    LaunchedEffect(playbackState.isPaused, playbackState.isCompleted) {
-        if (!playbackState.isPaused && !playbackState.isCompleted) {
+    // Pause when wired/Bluetooth headphones unplug (if enabled)
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && latestPauseOnUnplug) {
+                    mpvView.setPaused(true)
+                    hudState.showBadge("PAUSED · AUDIO UNPLUGGED")
+                }
+            }
+        }
+        val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
+
+    LaunchedEffect(queue.startAudioOnly) {
+        if (queue.startAudioOnly) {
+            audioOnly = true
+        }
+    }
+
+    LaunchedEffect(settings.sleepTimerDefault) {
+        sleepAction = settings.sleepTimerDefault
+    }
+
+    // Keep AudioFocus synced with actual playback state (when enabled)
+    LaunchedEffect(playbackState.isPaused, playbackState.isCompleted, settings.pauseOtherAudioApps) {
+        if (!playbackState.isPaused && !playbackState.isCompleted && settings.pauseOtherAudioApps) {
             requestAudioFocus()
         } else {
             abandonAudioFocus()
@@ -487,6 +536,9 @@ fun PlayerScreen(
     ) {
         if (hasManualOrientationOverride || activity == null) return@LaunchedEffect
         when (settings.orientationMode) {
+            VideoOrientationMode.AUTO -> {
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
             VideoOrientationMode.VIDEO_AUTO -> {
                 val w = playbackState.stats.width.takeIf { it > 0 } ?: currentVideo.width
                 val h = playbackState.stats.height.takeIf { it > 0 } ?: currentVideo.height
@@ -527,13 +579,42 @@ fun PlayerScreen(
 
     LaunchedEffect(
         currentVideo.uri,
+        playbackState.isFileLoaded,
+        playbackState.tracks.size
+    ) {
+        if (isVaultItem || !playbackState.isFileLoaded || playbackState.tracks.isEmpty()) return@LaunchedEffect
+        if (appliedSavedTracksForUri || manualTrackOverrideForUri) return@LaunchedEffect
+        appliedSavedTracksForUri = true
+        val savedAudioId = onGetSavedAudioTrackId(currentVideo.uri)
+        if (savedAudioId != null && (savedAudioId == -1 || playbackState.tracks.any { it.type == "audio" && it.id == savedAudioId })) {
+            mpvView.selectAudioTrack(savedAudioId)
+        }
+        val savedSubId = onGetSavedSubtitleTrackId(currentVideo.uri)
+        if (savedSubId != null && (savedSubId == -1 || playbackState.tracks.any { it.type == "sub" && it.id == savedSubId })) {
+            mpvView.selectSubtitleTrack(savedSubId)
+        }
+    }
+
+    LaunchedEffect(
+        currentVideo.uri,
         playbackState.isPaused,
         playbackState.isBuffering,
         playbackState.isCompleted
     ) {
+        var elapsedSinceProgress = 0L
         while (!playbackState.isPaused && !playbackState.isBuffering && !playbackState.isCompleted) {
             delay(2500L)
             saveCurrentProgress()
+            elapsedSinceProgress += 2500L
+            if (elapsedSinceProgress >= 5000L) {
+                elapsedSinceProgress -= 5000L
+                activeWatchSeconds += 5
+                if (activeWatchSeconds >= 60) {
+                    val mins = activeWatchSeconds / 60
+                    activeWatchSeconds %= 60
+                    latestOnLogWatchMinutes(mins)
+                }
+            }
         }
     }
 
@@ -679,7 +760,7 @@ fun PlayerScreen(
                 onLongPress2xStart = {
                     speedBeforeLongPress = mpvView.playbackState.value.speed
                     isLongPress2xActive = true
-                    mpvView.setSpeed(2.0f)
+                    mpvView.setSpeed(settings.longPressFastSpeed.coerceIn(1.25f, 4.0f))
                 },
                 onLongPress2xEnd = {
                     isLongPress2xActive = false
@@ -725,6 +806,7 @@ fun PlayerScreen(
         LongPress2xPill(
             visible = isLongPress2xActive && !isInPipMode,
             accentColor = accentColor,
+            speed = settings.longPressFastSpeed,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout))
@@ -928,7 +1010,11 @@ fun PlayerScreen(
                 mpvView.setPitchCorrection(it)
                 onPitchCorrectionChange(it)
             },
-            onSelectAudioTrack = { mpvView.selectAudioTrack(it) },
+            onSelectAudioTrack = { id ->
+                manualTrackOverrideForUri = true
+                mpvView.selectAudioTrack(id)
+                if (!isVaultItem) onSaveAudioTrackId(currentVideo.uri, id)
+            },
             onAudioDelayChange = { mpvView.setAudioDelay(it) },
             onMpvVolumeChange = { mpvView.setMpvVolume(it) },
             onEqEnabledChange = {
@@ -952,7 +1038,11 @@ fun PlayerScreen(
                 eqEnabled = preamp != 0f || bands.any { abs(it) >= 0.1f }
                 mpvView.setEqualizer(eqEnabled, preamp, bands)
             },
-            onSelectSubtitleTrack = { mpvView.selectSubtitleTrack(it) },
+            onSelectSubtitleTrack = { id ->
+                manualTrackOverrideForUri = true
+                mpvView.selectSubtitleTrack(id)
+                if (!isVaultItem) onSaveSubtitleTrackId(currentVideo.uri, id)
+            },
             onAddExternalSubtitle = {
                 runCatching { subtitlePicker.launch(arrayOf("*/*")) }
                     .onFailure { hudState.showBadge("FILE PICKER UNAVAILABLE") }

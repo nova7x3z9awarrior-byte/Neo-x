@@ -28,7 +28,8 @@ internal class MediaScanner(private val context: Context) {
     fun scanDeviceMediaStore(
         existingVideosByUri: Map<String, VideoEntity>,
         existingFoldersByUri: Map<String, FolderEntity>,
-        hiddenUris: Set<String> = emptySet()
+        hiddenUris: Set<String> = emptySet(),
+        showHiddenFiles: Boolean = false
     ): ScanResult {
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -82,6 +83,14 @@ internal class MediaScanner(private val context: Context) {
                         ).toString()
                         if (contentUri in hiddenUris) return@runCatching
                         val rawName = if (nameCol >= 0 && !cursor.isNull(nameCol)) cursor.getString(nameCol) else null
+                        val bucketName = if (bucketNameCol >= 0 && !cursor.isNull(bucketNameCol)) {
+                            cursor.getString(bucketNameCol)?.takeIf { it.isNotBlank() } ?: "Device Videos"
+                        } else {
+                            "Device Videos"
+                        }
+                        if (!showHiddenFiles && (rawName?.startsWith(".") == true || bucketName.startsWith("."))) {
+                            return@runCatching
+                        }
                         val cleanTitle = (rawName ?: "Video $id")
                             .substringBeforeLast('.')
                             .ifBlank { rawName ?: "Video $id" }
@@ -92,11 +101,6 @@ internal class MediaScanner(private val context: Context) {
                         val mime = if (mimeCol >= 0 && !cursor.isNull(mimeCol)) cursor.getString(mimeCol) ?: "video/*" else "video/*"
                         val addedAt = if (addedCol >= 0 && !cursor.isNull(addedCol)) cursor.getLong(addedCol) * 1000L else System.currentTimeMillis()
                         val bucketId = if (bucketIdCol >= 0 && !cursor.isNull(bucketIdCol)) cursor.getString(bucketIdCol) ?: "internal" else "internal"
-                        val bucketName = if (bucketNameCol >= 0 && !cursor.isNull(bucketNameCol)) {
-                            cursor.getString(bucketNameCol)?.takeIf { it.isNotBlank() } ?: "Device Videos"
-                        } else {
-                            "Device Videos"
-                        }
 
                         val folderKey = "mediastore://$bucketId"
                         val previous = existingVideosByUri[contentUri]
@@ -222,12 +226,18 @@ internal class MediaScanner(private val context: Context) {
         return ScanResult(videos = seededVideos, folders = seededFolders)
     }
 
-    fun scanDocumentTree(dir: DocumentFile, rootTreeUri: String): List<VideoEntity> {
+    fun scanDocumentTree(
+        dir: DocumentFile,
+        rootTreeUri: String,
+        showHiddenFiles: Boolean = false
+    ): List<VideoEntity> {
         val result = mutableListOf<VideoEntity>()
         val children = runCatching { dir.listFiles() }.getOrNull() ?: return result
         for (doc in children) {
+            val docName = doc.name.orEmpty()
+            if (!showHiddenFiles && docName.startsWith(".")) continue
             if (doc.isDirectory) {
-                result.addAll(scanDocumentTree(doc, rootTreeUri))
+                result.addAll(scanDocumentTree(doc, rootTreeUri, showHiddenFiles))
             } else if (doc.isFile && isVideoFile(doc)) {
                 result.add(
                     extractVideoMetadata(

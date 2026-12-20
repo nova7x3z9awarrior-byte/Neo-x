@@ -1,9 +1,11 @@
 package com.example.ui.screens.library
 
 import android.net.Uri
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,32 +22,26 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,7 +66,9 @@ import com.example.player.FolderViewSize
 import com.example.ui.components.FolderFlatRow
 import com.example.ui.components.FolderTabTile
 import com.example.ui.theme.InterFamily
+import com.example.ui.theme.NexaSelectionCheckbox
 import com.example.ui.theme.NexaTheme
+import com.example.ui.theme.onAccentColor
 import com.example.utils.formatDurationMs
 import com.example.utils.formatFileSize
 import com.example.utils.formatResolutionTag
@@ -81,15 +79,18 @@ private val VideoBadgeShape = RoundedCornerShape(5.dp)
 @Composable
 internal fun FoldersContent(
     folders: List<FolderEntity>,
+    folderSizesBytes: Map<String, Long>,
     viewSize: FolderViewSize,
     hasMediaPermission: Boolean,
     isScanning: Boolean,
+    selectedFolderUris: Set<String>,
     accentColor: Color,
     onOpenFolder: (FolderEntity) -> Unit,
+    onToggleSelectFolder: (FolderEntity) -> Unit,
+    onLongPressFolder: (FolderEntity) -> Unit,
+    onFolderMoreClick: (FolderEntity) -> Unit,
     onRequestPermission: () -> Unit,
-    onRescanAll: () -> Unit,
-    onRescanFolder: (FolderEntity) -> Unit,
-    onRemoveFolder: (FolderEntity) -> Unit
+    onRescanAll: () -> Unit
 ) {
     val palette = NexaTheme.colors
     if (!hasMediaPermission && folders.isEmpty()) {
@@ -129,23 +130,45 @@ internal fun FoldersContent(
         return
     }
 
+    val isSelectionMode = selectedFolderUris.isNotEmpty()
+    val listState = rememberLazyListState()
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWide = maxWidth >= 600.dp
         when (viewSize) {
             FolderViewSize.LIST -> {
-                LazyColumn(
-                    contentPadding = PaddingValues(bottom = 88.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(folders, key = { it.treeUri }, contentType = { "folder_list" }) { folder ->
-                        FolderFlatRow(
-                            folder = folder,
-                            onClick = { onOpenFolder(folder) },
-                            onRescan = { onRescanFolder(folder) },
-                            onRemove = { onRemoveFolder(folder) }
-                        )
-                        HorizontalDivider(color = palette.lineSubtle, thickness = 0.6.dp)
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(bottom = 96.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        itemsIndexed(
+                            items = folders,
+                            key = { _, it -> it.treeUri },
+                            contentType = { _, _ -> "folder_list" }
+                        ) { index, folder ->
+                            FolderFlatRow(
+                                folder = folder,
+                                folderSizeBytes = folderSizesBytes[folder.treeUri] ?: 0L,
+                                colorIndex = index,
+                                isSelectionMode = isSelectionMode,
+                                isSelected = folder.treeUri in selectedFolderUris,
+                                onClick = {
+                                    if (isSelectionMode) onToggleSelectFolder(folder)
+                                    else onOpenFolder(folder)
+                                },
+                                onLongClick = { onLongPressFolder(folder) },
+                                onMoreClick = { onFolderMoreClick(folder) }
+                            )
+                        }
                     }
+                    LazyColumnFastScroller(
+                        listState = listState,
+                        totalItems = folders.size,
+                        accentColor = accentColor,
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                    )
                 }
             }
             FolderViewSize.COMPACT, FolderViewSize.LARGE -> {
@@ -160,20 +183,27 @@ internal fun FoldersContent(
                     columns = GridCells.Fixed(columns),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(bottom = 88.dp),
+                    contentPadding = PaddingValues(bottom = 96.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(
+                    itemsIndexed(
                         items = folders,
-                        key = { it.treeUri },
-                        contentType = { if (isLarge) "folder_large" else "folder_compact" }
-                    ) { folder ->
+                        key = { _, it -> it.treeUri },
+                        contentType = { _, _ -> if (isLarge) "folder_large" else "folder_compact" }
+                    ) { index, folder ->
                         FolderTabTile(
                             folder = folder,
+                            folderSizeBytes = folderSizesBytes[folder.treeUri] ?: 0L,
+                            colorIndex = index,
                             isLarge = isLarge,
-                            onClick = { onOpenFolder(folder) },
-                            onRescan = { onRescanFolder(folder) },
-                            onRemove = { onRemoveFolder(folder) }
+                            isSelectionMode = isSelectionMode,
+                            isSelected = folder.treeUri in selectedFolderUris,
+                            onClick = {
+                                if (isSelectionMode) onToggleSelectFolder(folder)
+                                else onOpenFolder(folder)
+                            },
+                            onLongClick = { onLongPressFolder(folder) },
+                            onMoreClick = { onFolderMoreClick(folder) }
                         )
                     }
                 }
@@ -192,16 +222,16 @@ internal fun PlaylistsContent(
 ) {
     val palette = NexaTheme.colors
     LazyColumn(
-        contentPadding = PaddingValues(bottom = 24.dp),
+        contentPadding = PaddingValues(bottom = 96.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         item(key = "new_playlist_action", contentType = "action") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(palette.surfaceElevated)
-                    .border(1.dp, palette.lineSubtle, RoundedCornerShape(12.dp))
+                    .border(1.dp, palette.borderPopover, RoundedCornerShape(14.dp))
                     .clickable(onClick = onCreateNewClick)
                     .padding(horizontal = 14.dp, vertical = 14.dp)
                     .testTag("create_playlist_button"),
@@ -214,7 +244,12 @@ internal fun PlaylistsContent(
                         .background(accentColor),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        tint = onAccentColor(accentColor),
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
                 Spacer(modifier = Modifier.width(12.dp))
                 Text(
@@ -231,7 +266,9 @@ internal fun PlaylistsContent(
         if (playlists.isEmpty()) {
             item(key = "empty_playlists", contentType = "empty") {
                 Box(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 48.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -254,9 +291,10 @@ internal fun PlaylistsContent(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(46.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(palette.pillBg),
+                            .background(palette.pillBg)
+                            .border(1.dp, palette.borderPopover, RoundedCornerShape(12.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -297,6 +335,9 @@ internal fun PlaylistsContent(
 @Composable
 internal fun VideoFlatList(
     videos: List<VideoEntity>,
+    folderNamesByUri: Map<String, String>,
+    detailedBadges: Boolean,
+    selectedVideoUris: Set<String>,
     imageLoader: ImageLoader,
     accentColor: Color,
     emptyTitle: String,
@@ -304,11 +345,9 @@ internal fun VideoFlatList(
     emptyActionLabel: String,
     onEmptyAction: () -> Unit,
     onPlayVideo: (VideoEntity) -> Unit,
-    onPlayFromStart: (VideoEntity) -> Unit,
-    onToggleFavorite: (VideoEntity) -> Unit,
-    onAddToPlaylist: (VideoEntity) -> Unit,
-    onMoveToVault: (VideoEntity) -> Unit,
-    onRemoveVideo: (VideoEntity) -> Unit
+    onToggleSelectVideo: (VideoEntity) -> Unit,
+    onLongPressVideo: (VideoEntity) -> Unit,
+    onMoreClick: (VideoEntity) -> Unit
 ) {
     val palette = NexaTheme.colors
     if (videos.isEmpty()) {
@@ -325,45 +364,62 @@ internal fun VideoFlatList(
     val lastPlayedUri = remember(videos) {
         videos.filter { it.lastPlayedAt > 0L }.maxByOrNull { it.lastPlayedAt }?.uri
     }
+    val isSelectionMode = selectedVideoUris.isNotEmpty()
+    val listState = rememberLazyListState()
 
-    LazyColumn(
-        contentPadding = PaddingValues(bottom = 88.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        items(videos, key = { it.uri }, contentType = { "video_row" }) { video ->
-            VideoFlatRow(
-                video = video,
-                isActiveResume = video.uri == lastPlayedUri,
-                imageLoader = imageLoader,
-                accentColor = accentColor,
-                onClick = { onPlayVideo(video) },
-                onPlayFromStart = { onPlayFromStart(video) },
-                onToggleFavorite = { onToggleFavorite(video) },
-                onAddToPlaylist = { onAddToPlaylist(video) },
-                onMoveToVault = { onMoveToVault(video) },
-                onRemove = { onRemoveVideo(video) }
-            )
-            HorizontalDivider(color = palette.lineSubtle, thickness = 0.6.dp)
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(bottom = 96.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            items(videos, key = { it.uri }, contentType = { "video_row" }) { video ->
+                val folderName = video.folderUri?.let { folderNamesByUri[it] }.orEmpty()
+                VideoFlatRow(
+                    video = video,
+                    folderName = folderName,
+                    detailedBadges = detailedBadges,
+                    isActiveResume = video.uri == lastPlayedUri,
+                    isSelectionMode = isSelectionMode,
+                    isSelected = video.uri in selectedVideoUris,
+                    imageLoader = imageLoader,
+                    accentColor = accentColor,
+                    onClick = {
+                        if (isSelectionMode) onToggleSelectVideo(video)
+                        else onPlayVideo(video)
+                    },
+                    onLongClick = { onLongPressVideo(video) },
+                    onMoreClick = { onMoreClick(video) }
+                )
+                HorizontalDivider(color = palette.lineSubtle, thickness = 0.8.dp)
+            }
         }
+        LazyColumnFastScroller(
+            listState = listState,
+            totalItems = videos.size,
+            accentColor = accentColor,
+            modifier = Modifier.align(Alignment.CenterEnd)
+        )
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VideoFlatRow(
     video: VideoEntity,
+    folderName: String,
+    detailedBadges: Boolean,
     isActiveResume: Boolean,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
     imageLoader: ImageLoader,
     accentColor: Color,
     onClick: () -> Unit,
-    onPlayFromStart: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    onAddToPlaylist: () -> Unit,
-    onMoveToVault: () -> Unit,
-    onRemove: () -> Unit
+    onLongClick: () -> Unit,
+    onMoreClick: () -> Unit
 ) {
     val palette = NexaTheme.colors
     val context = LocalContext.current
-    var menuExpanded by remember { mutableStateOf(false) }
 
     val parsedUri = remember(video.uri) { Uri.parse(video.uri) }
     val durationText = remember(video.durationMs) {
@@ -375,13 +431,17 @@ private fun VideoFlatRow(
     val sizeText = remember(video.sizeBytes) {
         if (video.sizeBytes > 0L) formatFileSize(video.sizeBytes) else ""
     }
-    val playedText = remember(video.lastPositionMs) {
-        if (video.lastPositionMs > 5_000L) " • ${formatDurationMs(video.lastPositionMs)}" else ""
-    }
     val progressFraction = remember(video.durationMs, video.lastPositionMs) {
         if (video.durationMs > 0L && video.lastPositionMs > 2_000L) {
             (video.lastPositionMs.toFloat() / video.durationMs.toFloat()).coerceIn(0.03f, 1f)
         } else 0f
+    }
+    val metaText = remember(durationText, sizeText, folderName) {
+        buildList {
+            if (durationText.isNotEmpty()) add(durationText)
+            if (sizeText.isNotEmpty()) add(sizeText)
+            if (folderName.isNotEmpty()) add(folderName)
+        }.joinToString(" • ")
     }
     val thumbRequest = remember(video.uri) {
         ImageRequest.Builder(context)
@@ -399,17 +459,23 @@ private fun VideoFlatRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp)
+            .background(if (isSelected) palette.surfaceHover else Color.Transparent)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .padding(vertical = 11.dp)
             .testTag("video_row_${video.title}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
+
         Box(
             modifier = Modifier
-                .width(112.dp)
-                .height(64.dp)
+                .width(114.dp)
+                .height(66.dp)
                 .clip(VideoThumbShape)
                 .background(palette.thumbBg)
+                .border(1.dp, palette.borderPopover, VideoThumbShape)
         ) {
             AsyncImage(
                 model = thumbRequest,
@@ -421,18 +487,23 @@ private fun VideoFlatRow(
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(26.dp)
+                    .size(28.dp)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.6f)),
+                    .background(Color.Black.copy(alpha = 0.56f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(17.dp)
+                )
             }
-            if (durationText.isNotEmpty()) {
+            if (detailedBadges && durationText.isNotEmpty()) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(4.dp)
+                        .padding(bottom = if (progressFraction > 0f) 6.dp else 4.dp, end = 4.dp)
                         .clip(VideoBadgeShape)
                         .background(Color.Black.copy(alpha = 0.78f))
                         .padding(horizontal = 5.dp, vertical = 2.dp)
@@ -454,7 +525,7 @@ private fun VideoFlatRow(
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
                         .height(3.dp)
-                        .background(Color.Black.copy(alpha = 0.45f))
+                        .background(Color(0xFF26292E))
                 ) {
                     Box(
                         modifier = Modifier
@@ -474,38 +545,38 @@ private fun VideoFlatRow(
                 fontFamily = InterFamily,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 14.5.sp,
+                lineHeight = 19.sp,
                 color = if (isActiveResume) accentColor else palette.inkPrimary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(5.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (resTag.isNotBlank()) {
+                if (detailedBadges && resTag.isNotBlank()) {
                     Text(
                         text = resTag,
                         fontFamily = InterFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 9.5.sp,
-                        color = Color.White,
+                        color = onAccentColor(accentColor),
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier
                             .clip(VideoBadgeShape)
                             .background(accentColor)
-                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
                     )
                 }
-                val metaColor = if (isActiveResume) accentColor else palette.inkSecondary
-                if (sizeText.isNotEmpty() || playedText.isNotEmpty()) {
+                if (metaText.isNotEmpty()) {
                     Text(
-                        text = "$sizeText$playedText",
+                        text = metaText,
                         fontFamily = InterFamily,
                         fontWeight = FontWeight.Normal,
                         fontSize = 12.sp,
-                        color = metaColor,
+                        color = palette.inkSecondary,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
@@ -514,53 +585,26 @@ private fun VideoFlatRow(
             }
         }
 
-        IconButton(onClick = onToggleFavorite) {
-            Icon(
-                imageVector = if (video.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                contentDescription = "Favorite",
-                tint = if (video.isFavorite) accentColor else palette.inkSecondary,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-
-        Box {
-            IconButton(onClick = { menuExpanded = true }) {
-                Icon(Icons.Filled.MoreVert, contentDescription = "Video options", tint = palette.inkSecondary)
-            }
-            DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false },
-                containerColor = palette.surfaceElevated
+        if (isSelectionMode) {
+            Box(
+                modifier = Modifier.size(48.dp),
+                contentAlignment = Alignment.Center
             ) {
-                DropdownMenuItem(
-                    text = { Text("Play from beginning", fontFamily = InterFamily, color = palette.inkPrimary) },
-                    onClick = {
-                        menuExpanded = false
-                        onPlayFromStart()
-                    }
+                NexaSelectionCheckbox(
+                    isSelected = isSelected,
+                    accentColor = accentColor
                 )
-                DropdownMenuItem(
-                    text = { Text("Add to Playlist", fontFamily = InterFamily, color = palette.inkPrimary) },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, tint = accentColor) },
-                    onClick = {
-                        menuExpanded = false
-                        onAddToPlaylist()
-                    }
-                )
-                DropdownMenuItem(
-                    text = { Text("Move to Private Vault", fontFamily = InterFamily, color = palette.inkPrimary) },
-                    leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = accentColor) },
-                    onClick = {
-                        menuExpanded = false
-                        onMoveToVault()
-                    }
-                )
-                DropdownMenuItem(
-                    text = { Text("Hide from list", fontFamily = InterFamily, color = palette.danger) },
-                    onClick = {
-                        menuExpanded = false
-                        onRemove()
-                    }
+            }
+        } else {
+            IconButton(
+                onClick = onMoreClick,
+                modifier = Modifier.testTag("video_menu_${video.title}")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.MoreVert,
+                    contentDescription = "Options for ${video.title}",
+                    tint = palette.inkSilver,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }

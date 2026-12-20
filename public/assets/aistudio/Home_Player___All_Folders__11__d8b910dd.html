@@ -1,0 +1,1812 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Home Player — All Folders</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-plain: #0A0A0A;
+      --surface-elevated: #151618;
+      --surface-hover: #1D1F22;
+      --border-subtle: #222428;
+      --text-primary: #F7F7F1;
+      --text-secondary: #6F7780;
+      --text-silver: #C9D0D6;
+      --accent-lime: #C7FF2E;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--bg-plain);
+      color: var(--text-primary);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      overscroll-behavior-y: contain;
+    }
+
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    .drag-scroll {
+      cursor: grab;
+      user-select: none;
+    }
+    .drag-scroll.is-dragging {
+      cursor: grabbing;
+    }
+
+    .search-collapse {
+      max-height: 0;
+      opacity: 0;
+      overflow: hidden;
+      transition: max-height 0.24s ease, opacity 0.2s ease, margin 0.24s ease;
+    }
+    .search-collapse.open {
+      max-height: 64px;
+      opacity: 1;
+      margin-top: 10px;
+    }
+
+    .sheet-backdrop {
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.22s ease;
+    }
+    .sheet-backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .sheet-panel {
+      transform: translateY(100%);
+      transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .sheet-backdrop.open .sheet-panel {
+      transform: translateY(0);
+    }
+
+    .plain-row {
+      transition: background-color 0.14s ease;
+    }
+    .plain-row:active {
+      background-color: #141517;
+    }
+
+    /* Settings toggle switch */
+    .toggle-track {
+      width: 46px;
+      height: 26px;
+      border-radius: 999px;
+      background-color: #2A2D33;
+      position: relative;
+      transition: background-color 0.2s ease;
+      flex-shrink: 0;
+    }
+    .toggle-track.on {
+      background-color: #C7FF2E;
+    }
+    .toggle-thumb {
+      width: 20px;
+      height: 20px;
+      border-radius: 999px;
+      background-color: #F7F7F1;
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.2s ease;
+    }
+    .toggle-track.on .toggle-thumb {
+      transform: translateX(20px);
+      background-color: #0A0A0A;
+    }
+  </style>
+</head>
+<body class="bg-[#0A0A0A] text-[#F7F7F1] min-h-screen flex justify-center">
+
+  <div id="app-shell" class="relative w-full max-w-[430px] min-h-screen bg-[#0A0A0A] flex flex-col">
+
+    <!-- ==================== HOME VIEW ==================== -->
+    <div id="view-home" class="flex-1 flex flex-col pb-28">
+
+      <!-- HEADER -->
+      <header class="sticky top-0 z-20 bg-[#0A0A0A] px-4 pt-4 pb-2">
+        <div class="flex items-center justify-between">
+          <h1 class="text-[22px] font-bold tracking-tight text-[#F7F7F1]">All Folders</h1>
+
+          <div class="flex items-center gap-1">
+            <button id="btn-toggle-search" type="button" aria-label="Search folders and videos"
+              class="w-10 h-10 rounded-full flex items-center justify-center text-[#C9D0D6] hover:text-[#F7F7F1] hover:bg-[#151618] transition-colors">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="7.5"></circle>
+                <line x1="20" y1="20" x2="16.35" y2="16.35"></line>
+              </svg>
+            </button>
+
+            <div class="relative">
+              <button id="btn-header-menu" type="button" aria-label="More options"
+                class="w-10 h-10 rounded-full flex items-center justify-center text-[#C9D0D6] hover:text-[#F7F7F1] hover:bg-[#151618] transition-colors">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+                  <circle cx="12" cy="5.5" r="1.6"></circle>
+                  <circle cx="12" cy="12" r="1.6"></circle>
+                  <circle cx="12" cy="18.5" r="1.6"></circle>
+                </svg>
+              </button>
+
+              <div id="header-menu-dropdown" class="hidden absolute right-0 mt-1 w-48 rounded-xl bg-[#151618] border border-[#222428] py-1.5 z-30 shadow-xl">
+                <button type="button" data-header-action="scan" class="w-full px-3.5 py-2.5 text-left text-[13.5px] text-[#F7F7F1] hover:bg-[#1D1F22] flex items-center gap-2.5">
+                  <svg class="w-4 h-4 text-[#C7FF2E]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+                  Scan Media
+                </button>
+                <button type="button" data-header-action="new-folder" class="w-full px-3.5 py-2.5 text-left text-[13.5px] text-[#F7F7F1] hover:bg-[#1D1F22] flex items-center gap-2.5">
+                  <svg class="w-4 h-4 text-[#C9D0D6]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>
+                  New Folder
+                </button>
+                <button type="button" data-header-action="settings" class="w-full px-3.5 py-2.5 text-left text-[13.5px] text-[#F7F7F1] hover:bg-[#1D1F22] flex items-center gap-2.5">
+                  <svg class="w-4 h-4 text-[#C9D0D6]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.4 1.12H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                  Player Settings
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Expandable Search Bar -->
+        <div id="search-container" class="search-collapse">
+          <div class="flex items-center gap-2 bg-[#151618] border border-[#222428] focus-within:border-[#C7FF2E] rounded-xl px-3 py-2 transition-colors">
+            <svg class="w-4 h-4 text-[#6F7780] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="7.5"></circle>
+              <line x1="20" y1="20" x2="16.35" y2="16.35"></line>
+            </svg>
+            <input id="search-input" type="text" placeholder="Search folders or videos..."
+              class="w-full bg-transparent text-[14px] text-[#F7F7F1] placeholder-[#6F7780] focus:outline-none" />
+            <button id="btn-clear-search" type="button" aria-label="Clear search" class="hidden text-[#6F7780] hover:text-[#F7F7F1] p-0.5">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- HORIZONTAL SWIPEABLE / DRAGGABLE QUICK-ACTION ROW -->
+      <section aria-label="Quick actions" class="pt-2 pb-3">
+        <div id="quick-pills-track" class="drag-scroll no-scrollbar flex items-center gap-2.5 overflow-x-auto px-4 py-1">
+          <button type="button" data-pill="recent-played"
+            class="quick-pill shrink-0 flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#151618] border border-[#222428] text-[13px] font-medium text-[#C9D0D6] hover:text-[#F7F7F1] transition-colors">
+            <svg class="w-4 h-4 text-[#C7FF2E]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"></circle>
+              <polyline points="12 7 12 12 15.5 14"></polyline>
+            </svg>
+            <span>Recently Played</span>
+          </button>
+
+          <button type="button" data-pill="private-vault"
+            class="quick-pill shrink-0 flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#151618] border border-[#222428] text-[13px] font-medium text-[#C9D0D6] hover:text-[#F7F7F1] transition-colors">
+            <svg class="w-4 h-4 text-[#C9D0D6]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="11" width="16" height="10" rx="2"></rect>
+              <path d="M8 11V7a4 4 0 0 1 8 0v4"></path>
+            </svg>
+            <span>Private Vault</span>
+          </button>
+
+          <button type="button" data-pill="recently-added"
+            class="quick-pill shrink-0 flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#151618] border border-[#222428] text-[13px] font-medium text-[#C9D0D6] hover:text-[#F7F7F1] transition-colors">
+            <svg class="w-4 h-4 text-[#C7FF2E]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="5" width="18" height="14" rx="2.5"></rect>
+              <line x1="12" y1="9" x2="12" y2="15"></line>
+              <line x1="9" y1="12" x2="15" y2="12"></line>
+            </svg>
+            <span>Recently Added</span>
+          </button>
+
+          <button type="button" data-pill="playlist"
+            class="quick-pill shrink-0 flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#151618] border border-[#222428] text-[13px] font-medium text-[#C9D0D6] hover:text-[#F7F7F1] transition-colors">
+            <svg class="w-4 h-4 text-[#C9D0D6]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="4" y1="6" x2="16" y2="6"></line>
+              <line x1="4" y1="12" x2="16" y2="12"></line>
+              <line x1="4" y1="18" x2="11" y2="18"></line>
+              <polygon points="15 15 21 18 15 21 15 15" fill="currentColor" stroke="none"></polygon>
+            </svg>
+            <span>Playlist</span>
+          </button>
+
+          <button type="button" data-pill="favorites"
+            class="quick-pill shrink-0 flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#151618] border border-[#222428] text-[13px] font-medium text-[#C9D0D6] hover:text-[#F7F7F1] transition-colors">
+            <svg class="w-4 h-4 text-[#C7FF2E]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
+            </svg>
+            <span>Favorites</span>
+          </button>
+
+          <button type="button" data-pill="continue-play"
+            class="quick-pill shrink-0 flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#151618] border border-[#222428] text-[13px] font-medium text-[#C9D0D6] hover:text-[#F7F7F1] transition-colors">
+            <svg class="w-4 h-4 text-[#C7FF2E]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="6 4 15 12 6 20 6 4" fill="currentColor" stroke="none"></polygon>
+              <line x1="18" y1="5" x2="18" y2="19"></line>
+            </svg>
+            <span>Continue to Play</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- FILTER DROPDOWN (Folders / All Videos) + SORT BUTTON -->
+      <div class="flex items-center justify-between px-4 py-2">
+        <div class="relative">
+          <button id="btn-view-dropdown" type="button"
+            class="flex items-center gap-1.5 text-[13.5px] font-semibold text-[#F7F7F1] hover:text-[#C7FF2E] py-1 pr-2 transition-colors">
+            <span id="view-dropdown-label">Folders</span>
+            <svg id="view-dropdown-arrow" class="w-3.5 h-3.5 text-[#6F7780] transition-transform duration-150" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </button>
+
+          <div id="view-dropdown-menu" class="hidden absolute left-0 mt-1 w-40 rounded-xl bg-[#151618] border border-[#222428] py-1.5 z-30 shadow-xl">
+            <button type="button" data-view-mode="folders"
+              class="view-mode-option w-full px-3.5 py-2 text-left text-[13.5px] font-medium flex items-center justify-between hover:bg-[#1D1F22] text-[#F7F7F1]">
+              <span>Folders</span>
+              <span class="view-check w-1.5 h-1.5 rounded-full bg-[#C7FF2E]"></span>
+            </button>
+            <button type="button" data-view-mode="videos"
+              class="view-mode-option w-full px-3.5 py-2 text-left text-[13.5px] font-medium flex items-center justify-between hover:bg-[#1D1F22] text-[#C9D0D6]">
+              <span>All Videos</span>
+              <span class="view-check hidden w-1.5 h-1.5 rounded-full bg-[#C7FF2E]"></span>
+            </button>
+          </div>
+        </div>
+
+        <button id="btn-open-sort" type="button"
+          class="flex items-center gap-1.5 text-[13px] font-medium text-[#C9D0D6] hover:text-[#F7F7F1] py-1 pl-2 transition-colors">
+          <svg class="w-3.5 h-3.5 text-[#6F7780]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="6" x2="20" y2="6"></line>
+            <line x1="7" y1="12" x2="17" y2="12"></line>
+            <line x1="10" y1="18" x2="14" y2="18"></line>
+          </svg>
+          <span id="sort-label">Name (A–Z)</span>
+          <svg class="w-3.5 h-3.5 text-[#6F7780]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Active Filter Banner -->
+      <div id="active-pill-bar" class="hidden items-center justify-between px-4 py-1.5 text-[12px] text-[#C7FF2E]">
+        <span id="active-pill-text">Showing: Recently Played</span>
+        <button id="btn-reset-pill" type="button" class="text-[#6F7780] hover:text-[#F7F7F1] underline">Clear</button>
+      </div>
+
+      <!-- PLAIN LIST CONTAINER (NO CARDS, NO GLASSY EFFECTS) -->
+      <main id="media-list" class="flex-1 px-4 pt-1"></main>
+    </div>
+
+    <!-- ==================== FOLDER DETAIL VIEW ==================== -->
+    <div id="view-folder-detail" class="hidden flex-1 flex-col pb-28">
+      <header class="sticky top-0 z-20 bg-[#0A0A0A] px-4 pt-4 pb-2 border-b border-[#16181B]">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0 flex-1">
+            <button id="btn-folder-back" type="button" aria-label="Back to All Folders"
+              class="w-9 h-9 -ml-1.5 shrink-0 rounded-full flex items-center justify-center text-[#C9D0D6] hover:text-[#F7F7F1] hover:bg-[#151618] transition-colors">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="15 18 9 12 15 6"></polyline>
+              </svg>
+            </button>
+            <div class="min-w-0 flex-1">
+              <h1 id="folder-detail-title" class="text-[19px] font-bold tracking-tight text-[#F7F7F1] truncate">Movies</h1>
+              <p id="folder-detail-subtitle" class="text-[12px] text-[#6F7780] truncate">14 videos · 24.6 GB</p>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-0.5 shrink-0">
+            <button id="btn-folder-search" type="button" aria-label="Search inside folder"
+              class="w-9 h-9 rounded-full flex items-center justify-center text-[#C9D0D6] hover:text-[#F7F7F1] hover:bg-[#151618] transition-colors">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="7.5"></circle>
+                <line x1="20" y1="20" x2="16.35" y2="16.35"></line>
+              </svg>
+            </button>
+            <div class="relative">
+              <button id="btn-folder-header-menu" type="button" aria-label="Folder options"
+                class="w-9 h-9 rounded-full flex items-center justify-center text-[#C9D0D6] hover:text-[#F7F7F1] hover:bg-[#151618] transition-colors">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+                  <circle cx="12" cy="5.5" r="1.6"></circle>
+                  <circle cx="12" cy="12" r="1.6"></circle>
+                  <circle cx="12" cy="18.5" r="1.6"></circle>
+                </svg>
+              </button>
+              <div id="folder-header-dropdown" class="hidden absolute right-0 mt-1 w-48 rounded-xl bg-[#151618] border border-[#222428] py-1.5 z-30 shadow-xl">
+                <button type="button" data-folder-header-action="refresh" class="w-full px-3.5 py-2.5 text-left text-[13.5px] text-[#F7F7F1] hover:bg-[#1D1F22]">Refresh Folder</button>
+                <button type="button" data-folder-header-action="rename" class="w-full px-3.5 py-2.5 text-left text-[13.5px] text-[#C9D0D6] hover:bg-[#1D1F22]">Rename Folder</button>
+                <button type="button" data-folder-header-action="vault" class="w-full px-3.5 py-2.5 text-left text-[13.5px] text-[#C9D0D6] hover:bg-[#1D1F22]">Move to Private Vault</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="folder-search-container" class="search-collapse">
+          <div class="flex items-center gap-2 bg-[#151618] border border-[#222428] focus-within:border-[#C7FF2E] rounded-xl px-3 py-2 transition-colors">
+            <svg class="w-4 h-4 text-[#6F7780] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="7.5"></circle>
+              <line x1="20" y1="20" x2="16.35" y2="16.35"></line>
+            </svg>
+            <input id="folder-search-input" type="text" placeholder="Search videos in this folder..."
+              class="w-full bg-transparent text-[14px] text-[#F7F7F1] placeholder-[#6F7780] focus:outline-none" />
+            <button id="btn-clear-folder-search" type="button" aria-label="Clear folder search" class="hidden text-[#6F7780] hover:text-[#F7F7F1] p-0.5">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div class="flex items-center justify-end px-4 py-2.5 border-b border-[#141619]">
+        <button id="btn-folder-sort" type="button"
+          class="flex items-center gap-2 text-[13.5px] font-medium text-[#C9D0D6] hover:text-[#F7F7F1] transition-colors">
+          <svg class="w-4 h-4 text-[#C9D0D6]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="6" x2="20" y2="6"></line>
+            <line x1="7" y1="12" x2="17" y2="12"></line>
+            <line x1="10" y1="18" x2="14" y2="18"></line>
+          </svg>
+          <span id="folder-sort-label">Sort: Name</span>
+        </button>
+      </div>
+
+      <main id="folder-video-list" class="flex-1 px-4 pt-1"></main>
+    </div>
+
+    <!-- ==================== ME VIEW ==================== -->
+    <div id="view-me" class="hidden flex-1 flex-col px-3.5 pt-3 pb-[74px] gap-2.5">
+
+      <!-- VIDEO STORAGE CARD -->
+      <section class="bg-[#121316] border border-[#23262C] rounded-[20px] p-3.5">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <div class="text-[10.5px] font-medium uppercase tracking-[0.12em] text-[#8E959E]">Video Storage</div>
+            <div id="me-storage-total" class="text-[23px] font-bold tracking-tight text-[#F7F7F1] leading-tight mt-0.5">10.0 GB</div>
+          </div>
+          <span id="me-clips-badge" class="mt-1 px-2.5 py-0.5 rounded-lg bg-[#1A1D21] border border-[#272B31] text-[10.5px] font-semibold tracking-wider text-[#C7FF2E] uppercase">
+            12 CLIPS
+          </span>
+        </div>
+
+        <!-- Segmented Storage Bar -->
+        <div class="mt-2.5 h-[14px] w-full rounded-full bg-[#0E1013] border border-[#262930] p-[2px] flex items-center gap-[2px] overflow-hidden">
+          <div id="me-seg-movies" class="h-full rounded-l-full rounded-r-[3px] bg-[#C7FF2E]" style="width: 44%"></div>
+          <div id="me-seg-music" class="h-full rounded-[3px] bg-[#8B5CFF]" style="width: 24%"></div>
+          <div id="me-seg-travel" class="h-full rounded-[3px] bg-[#FF3E5E]" style="width: 19%"></div>
+          <div id="me-seg-other" class="h-full rounded-r-full rounded-l-[3px] bg-[#2E8BFF]" style="width: 10%"></div>
+        </div>
+
+        <!-- 2x2 Legend -->
+        <div class="grid grid-cols-2 gap-x-3 gap-y-1.5 mt-2.5 text-[11.5px] text-[#9EA6B0]">
+          <div class="flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-[#C7FF2E] shrink-0"></span>
+            <span class="truncate">Movies &amp; 4K</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-[#8B5CFF] shrink-0"></span>
+            <span class="truncate">Music Videos</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-[#FF3E5E] shrink-0"></span>
+            <span class="truncate">Travel &amp; Camera</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-[#2E8BFF] shrink-0"></span>
+            <span class="truncate">Tutorials</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- WEEKLY WATCH TIME CARD -->
+      <section class="bg-[#121316] border border-[#23262C] rounded-[20px] p-3.5">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <div class="text-[10.5px] font-medium uppercase tracking-[0.12em] text-[#8E959E]">Weekly Watch Time</div>
+            <div id="me-watch-time" class="text-[23px] font-bold tracking-tight text-[#F7F7F1] leading-tight mt-0.5">6h 42m</div>
+          </div>
+          <span id="me-watch-delta" class="mt-1 text-[12px] font-semibold text-[#C7FF2E]">+14%</span>
+        </div>
+
+        <div id="me-watch-bars" class="mt-3 h-[84px] flex items-end justify-between gap-1.5 px-0.5">
+          <!-- Rendered by JS so tapping any day updates active bar & time -->
+        </div>
+      </section>
+
+      <!-- 2x2 QUICK ACCESS TILES -->
+      <section class="grid grid-cols-2 gap-2.5">
+        <!-- Private Vault -->
+        <button type="button" data-me-tile="private-vault"
+          class="bg-[#8B5CFF] hover:brightness-105 active:scale-[0.98] transition-all rounded-[18px] p-3.5 text-left flex flex-col justify-between min-h-[90px]">
+          <svg class="w-4.5 h-4.5 text-white" style="width:18px;height:18px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="11" width="16" height="10" rx="2"></rect>
+            <path d="M8 11V7a4 4 0 0 1 8 0v4"></path>
+          </svg>
+          <div class="mt-2.5">
+            <div class="text-[14.5px] font-bold text-white leading-tight">Private Vault</div>
+            <div id="me-tile-vault-sub" class="text-[11px] text-white/80 mt-0.5">2 locked</div>
+          </div>
+        </button>
+
+        <!-- Favorites -->
+        <button type="button" data-me-tile="favorites"
+          class="bg-[#FF3E5E] hover:brightness-105 active:scale-[0.98] transition-all rounded-[18px] p-3.5 text-left flex flex-col justify-between min-h-[90px]">
+          <svg class="w-4.5 h-4.5 text-white" style="width:18px;height:18px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
+          </svg>
+          <div class="mt-2.5">
+            <div class="text-[14.5px] font-bold text-white leading-tight">Favorites</div>
+            <div id="me-tile-fav-sub" class="text-[11px] text-white/80 mt-0.5">4 saved</div>
+          </div>
+        </button>
+
+        <!-- Settings -->
+        <button type="button" data-me-tile="settings"
+          class="bg-[#121316] border border-[#23262C] hover:bg-[#17191D] active:scale-[0.98] transition-all rounded-[18px] p-3.5 text-left flex flex-col justify-between min-h-[90px]">
+          <svg class="w-4.5 h-4.5 text-[#C7FF2E]" style="width:18px;height:18px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.4 1.12H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+          <div class="mt-2.5">
+            <div class="text-[14.5px] font-bold text-[#F7F7F1] leading-tight">Settings</div>
+            <div class="text-[11px] text-[#7D8590] mt-0.5">Preferences</div>
+          </div>
+        </button>
+
+        <!-- Playlists -->
+        <button type="button" data-me-tile="playlist"
+          class="bg-[#121316] border border-[#23262C] hover:bg-[#17191D] active:scale-[0.98] transition-all rounded-[18px] p-3.5 text-left flex flex-col justify-between min-h-[90px]">
+          <svg class="w-4.5 h-4.5 text-[#3BE268]" style="width:18px;height:18px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="6" x2="15" y2="6"></line>
+            <line x1="4" y1="12" x2="15" y2="12"></line>
+            <line x1="4" y1="18" x2="10" y2="18"></line>
+            <polygon points="15 15 21 18 15 21 15 15" fill="currentColor" stroke="none"></polygon>
+          </svg>
+          <div class="mt-2.5">
+            <div class="text-[14.5px] font-bold text-[#F7F7F1] leading-tight">Playlists</div>
+            <div id="me-tile-playlist-sub" class="text-[11px] text-[#7D8590] mt-0.5">3 lists</div>
+          </div>
+        </button>
+      </section>
+    </div>
+
+    <!-- ==================== SETTINGS VIEW ==================== -->
+    <div id="view-settings" class="hidden flex-1 flex-col bg-[#0A0A0A] min-h-screen pb-8">
+      <header class="sticky top-0 z-20 bg-[#0A0A0A] px-4 pt-4 pb-3 border-b border-[#16181B]">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <button id="btn-settings-back" type="button" aria-label="Back from Settings"
+              class="w-9 h-9 -ml-1.5 rounded-full flex items-center justify-center text-[#F7F7F1] hover:bg-[#151618] transition-colors">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="15 18 9 12 15 6"></polyline>
+              </svg>
+            </button>
+            <h1 class="text-[20px] font-bold tracking-tight text-[#F7F7F1]">Settings</h1>
+          </div>
+          <button id="btn-settings-reset" type="button"
+            class="text-[13.5px] font-semibold text-[#C7FF2E] hover:brightness-110 px-2 py-1 transition-all">
+            Reset
+          </button>
+        </div>
+
+        <!-- Settings Search -->
+        <div class="mt-3 flex items-center gap-2 bg-[#151618] border border-[#222428] focus-within:border-[#C7FF2E] rounded-xl px-3 py-2 transition-colors">
+          <svg class="w-4 h-4 text-[#6F7780] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="7.5"></circle>
+            <line x1="20" y1="20" x2="16.35" y2="16.35"></line>
+          </svg>
+          <input id="settings-search-input" type="text" placeholder="Search settings..."
+            class="w-full bg-transparent text-[13.5px] text-[#F7F7F1] placeholder-[#6F7780] focus:outline-none" />
+          <button id="btn-clear-settings-search" type="button" aria-label="Clear settings search" class="hidden text-[#6F7780] hover:text-[#F7F7F1] p-0.5">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div id="settings-list-container" class="flex-1 px-4 pt-2 pb-10 space-y-5"></div>
+    </div>
+
+    <!-- ==================== FLOATING RESUME BUTTON (ABOVE "ME") ==================== -->
+    <button id="btn-floating-resume" type="button" aria-label="Resume last played video"
+      title="Resume: Dune Part Two (42:18)"
+      class="fixed bottom-[88px] right-[max(20px,calc(50%-215px+20px))] z-30 w-[52px] h-[52px] rounded-[16px] bg-[#C7FF2E] text-[#0A0A0A] flex items-center justify-center shadow-[0_6px_20px_rgba(199,255,46,0.28)] hover:brightness-105 active:scale-95 transition-all">
+      <svg class="w-5 h-5 translate-x-[1.5px]" viewBox="0 0 24 24" fill="currentColor">
+        <polygon points="6 4 20 12 6 20 6 4"></polygon>
+      </svg>
+    </button>
+
+    <!-- ==================== FOOTER NAVIGATION (HOME & ME) ==================== -->
+    <footer id="app-footer" class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[430px] z-20 bg-[#0A0A0A] border-t border-[#1A1C1F] px-6 py-2.5 flex items-center justify-between">
+      <button id="nav-home" type="button" class="flex flex-col items-center gap-1 py-1 px-8 text-[#C7FF2E] transition-colors">
+        <svg id="nav-home-icon" class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 3.172 3 10.672V20a1 1 0 0 0 1 1h5v-6h6v6h5a1 1 0 0 0 1-1v-9.328l-9-7.5z"/>
+        </svg>
+        <span id="nav-home-label" class="text-[11px] font-semibold">Home</span>
+      </button>
+
+      <button id="nav-me" type="button" class="flex flex-col items-center gap-1 py-1 px-8 text-[#6F7780] hover:text-[#C9D0D6] transition-colors">
+        <svg id="nav-me-icon" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+          <circle cx="12" cy="7" r="4"></circle>
+        </svg>
+        <span id="nav-me-label" class="text-[11px] font-medium">Me</span>
+      </button>
+    </footer>
+
+  </div>
+
+  <!-- ==================== SORT BOTTOM SHEET ==================== -->
+  <div id="sort-sheet" class="sheet-backdrop fixed inset-0 z-40 bg-black/65 flex items-end justify-center">
+    <div class="sheet-panel w-full max-w-[430px] bg-[#151618] border-t border-[#222428] rounded-t-2xl px-4 pt-3 pb-7">
+      <div class="w-10 h-1 rounded-full bg-[#2E3238] mx-auto mb-4"></div>
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-[15px] font-semibold text-[#F7F7F1]">Sort by</h2>
+        <button id="btn-close-sort" type="button" class="text-[13px] text-[#6F7780] hover:text-[#F7F7F1]">Cancel</button>
+      </div>
+
+      <div id="sort-options" class="space-y-1">
+        <button type="button" data-sort="name-asc" class="sort-option w-full flex items-center justify-between px-3 py-3 rounded-xl hover:bg-[#1D1F22] text-left">
+          <span class="text-[14px] text-[#F7F7F1]">Name (A to Z)</span>
+          <span class="sort-check text-[#C7FF2E] text-sm font-bold">✓</span>
+        </button>
+        <button type="button" data-sort="name-desc" class="sort-option w-full flex items-center justify-between px-3 py-3 rounded-xl hover:bg-[#1D1F22] text-left">
+          <span class="text-[14px] text-[#C9D0D6]">Name (Z to A)</span>
+          <span class="sort-check hidden text-[#C7FF2E] text-sm font-bold">✓</span>
+        </button>
+        <button type="button" data-sort="date-desc" class="sort-option w-full flex items-center justify-between px-3 py-3 rounded-xl hover:bg-[#1D1F22] text-left">
+          <span class="text-[14px] text-[#C9D0D6]">Date (Newest first)</span>
+          <span class="sort-check hidden text-[#C7FF2E] text-sm font-bold">✓</span>
+        </button>
+        <button type="button" data-sort="date-asc" class="sort-option w-full flex items-center justify-between px-3 py-3 rounded-xl hover:bg-[#1D1F22] text-left">
+          <span class="text-[14px] text-[#C9D0D6]">Date (Oldest first)</span>
+          <span class="sort-check hidden text-[#C7FF2E] text-sm font-bold">✓</span>
+        </button>
+        <button type="button" data-sort="size-desc" class="sort-option w-full flex items-center justify-between px-3 py-3 rounded-xl hover:bg-[#1D1F22] text-left">
+          <span class="text-[14px] text-[#C9D0D6]">Size (Largest first)</span>
+          <span class="sort-check hidden text-[#C7FF2E] text-sm font-bold">✓</span>
+        </button>
+        <button type="button" data-sort="size-asc" class="sort-option w-full flex items-center justify-between px-3 py-3 rounded-xl hover:bg-[#1D1F22] text-left">
+          <span class="text-[14px] text-[#C9D0D6]">Size (Smallest first)</span>
+          <span class="sort-check hidden text-[#C7FF2E] text-sm font-bold">✓</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== FOLDER / ITEM ACTION BOTTOM SHEET ==================== -->
+  <div id="item-sheet" class="sheet-backdrop fixed inset-0 z-40 bg-black/65 flex items-end justify-center">
+    <div class="sheet-panel w-full max-w-[430px] bg-[#151618] border-t border-[#222428] rounded-t-2xl px-4 pt-3 pb-7">
+      <div class="w-10 h-1 rounded-full bg-[#2E3238] mx-auto mb-4"></div>
+      <div class="mb-3 pb-3 border-b border-[#222428]">
+        <div id="item-sheet-title" class="text-[15px] font-semibold text-[#F7F7F1]">Folder Name</div>
+        <div id="item-sheet-meta" class="text-[12px] text-[#6F7780] mt-0.5">14 videos · 8.4 GB</div>
+      </div>
+      <div class="space-y-1">
+        <button type="button" data-item-action="play" class="w-full px-3 py-3 rounded-xl hover:bg-[#1D1F22] text-left text-[14px] text-[#F7F7F1]">Play</button>
+        <button type="button" data-item-action="favorite" id="item-sheet-fav-btn" class="w-full px-3 py-3 rounded-xl hover:bg-[#1D1F22] text-left text-[14px] text-[#C7FF2E]">Add to Favorites</button>
+        <button type="button" data-item-action="rename" class="w-full px-3 py-3 rounded-xl hover:bg-[#1D1F22] text-left text-[14px] text-[#C9D0D6]">Rename</button>
+        <button type="button" data-item-action="vault" class="w-full px-3 py-3 rounded-xl hover:bg-[#1D1F22] text-left text-[14px] text-[#C9D0D6]">Move to Private Vault</button>
+        <button type="button" data-item-action="close" class="w-full px-3 py-3 rounded-xl hover:bg-[#1D1F22] text-left text-[14px] text-[#6F7780]">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== RESUME MINI-PLAYER MODAL ==================== -->
+  <div id="resume-modal" class="sheet-backdrop fixed inset-0 z-50 bg-black/75 flex items-end justify-center">
+    <div class="sheet-panel w-full max-w-[430px] bg-[#151618] border-t border-[#222428] rounded-t-2xl p-5">
+      <div class="flex items-center justify-between mb-4">
+        <span class="text-[11px] font-semibold uppercase tracking-wider text-[#C7FF2E]">Resuming Playback</span>
+        <button id="btn-close-resume" type="button" class="text-[13px] text-[#6F7780] hover:text-[#F7F7F1]">Close</button>
+      </div>
+      <div class="text-[16px] font-semibold text-[#F7F7F1]" id="resume-title">Dune: Part Two (2024)</div>
+      <div class="text-[12.5px] text-[#6F7780] mt-0.5 mb-4" id="resume-subtitle">Movies · 4K HDR · 42:18 / 2:46:00</div>
+
+      <div class="w-full h-1.5 rounded-full bg-[#222428] mb-5 overflow-hidden">
+        <div id="resume-progress" class="h-full bg-[#C7FF2E] rounded-full" style="width: 34%"></div>
+      </div>
+
+      <div class="flex items-center justify-center gap-6">
+        <button id="btn-rewind-10" type="button" class="text-[13px] font-medium text-[#C9D0D6] hover:text-[#F7F7F1] px-3 py-2">-10s</button>
+        <button id="btn-play-pause" type="button" class="w-12 h-12 rounded-2xl bg-[#C7FF2E] text-[#0A0A0A] flex items-center justify-center font-bold">
+          <svg id="icon-pause" class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
+            <rect x="6" y="4" width="4" height="16" rx="1"></rect>
+            <rect x="14" y="4" width="4" height="16" rx="1"></rect>
+          </svg>
+          <svg id="icon-play" class="hidden w-5 h-5 translate-x-[1px]" viewBox="0 0 24 24" fill="currentColor">
+            <polygon points="6 4 20 12 6 20 6 4"></polygon>
+          </svg>
+        </button>
+        <button id="btn-forward-10" type="button" class="text-[13px] font-medium text-[#C9D0D6] hover:text-[#F7F7F1] px-3 py-2">+10s</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== SETTINGS PICKER BOTTOM SHEET ==================== -->
+  <div id="settings-picker-sheet" class="sheet-backdrop fixed inset-0 z-50 bg-black/70 flex items-end justify-center">
+    <div id="settings-picker-panel" class="sheet-panel w-full max-w-[430px] bg-[#16181B] border-t border-[#262930] rounded-t-[24px] px-4 pt-2.5 pb-7 max-h-[82vh] flex flex-col">
+      <div id="settings-picker-handle" class="w-10 h-1 rounded-full bg-[#3A3E46] mx-auto mb-4 cursor-grab"></div>
+      <div class="flex items-center justify-between px-1 pb-3 border-b border-[#22252B]">
+        <h2 id="settings-picker-title" class="text-[16px] font-bold text-[#F7F7F1]">Select Option</h2>
+        <button id="btn-settings-picker-done" type="button" class="text-[14px] font-semibold text-[#C7FF2E] hover:brightness-110 px-2 py-0.5">Done</button>
+      </div>
+      <div id="settings-picker-options" class="overflow-y-auto mt-1 divide-y divide-[#1E2025]"></div>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFICATION -->
+  <div id="toast" class="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#1A1C1F] border border-[#2A2D32] text-[12.5px] text-[#F7F7F1] opacity-0 transition-opacity duration-200"></div>
+
+  <script>
+    // ---------- DATA MODEL ----------
+    const FOLDERS = [
+      { id: 'f1', name: 'Movies', videos: 14, sizeGB: 24.6, date: '2026-12-10', accent: '#C7FF2E', accent2: '#98CC14', tag: 'recent-played', favorite: true },
+      { id: 'f2', name: 'Downloads', videos: 28, sizeGB: 9.2, date: '2026-12-12', accent: '#C9D0D6', accent2: '#8B949E', tag: 'recently-added', favorite: false },
+      { id: 'f3', name: 'Camera', videos: 63, sizeGB: 14.8, date: '2026-12-11', accent: '#C7FF2E', accent2: '#6F7780', tag: 'recently-added', favorite: false },
+      { id: 'f4', name: 'Anime Series', videos: 42, sizeGB: 18.4, date: '2026-12-06', accent: '#C9D0D6', accent2: '#6F7780', tag: 'playlist', favorite: true },
+      { id: 'f5', name: 'Documentaries', videos: 9, sizeGB: 6.1, date: '2026-11-28', accent: '#6F7780', accent2: '#484F58', tag: 'continue-play', favorite: false },
+      { id: 'f6', name: 'Music Videos', videos: 19, sizeGB: 3.4, date: '2026-12-03', accent: '#C7FF2E', accent2: '#A3D91E', tag: 'playlist', favorite: true },
+      { id: 'f7', name: 'Screen Recordings', videos: 11, sizeGB: 1.7, date: '2026-12-09', accent: '#C9D0D6', accent2: '#575E66', tag: 'recent-played', favorite: false },
+      { id: 'f8', name: 'Private Collection', videos: 6, sizeGB: 4.9, date: '2026-11-19', accent: '#6F7780', accent2: '#3B4048', tag: 'private-vault', favorite: false }
+    ];
+
+    const ALL_VIDEOS = [
+      { id: 'v1', name: 'Dune_Part_Two_4K_HDR.mkv', folder: 'Movies', resolution: '4K HDR', duration: '2:46:00', sizeGB: 8.4, date: '2026-12-10', tag: 'continue-play', favorite: true, progress: 34 },
+      { id: 'v2', name: 'Blade_Runner_2049_Remux.mp4', folder: 'Movies', resolution: '4K HDR', duration: '2:43:12', sizeGB: 6.8, date: '2026-12-08', tag: 'recent-played', favorite: true, progress: 62 },
+      { id: 'v9', name: 'Oppenheimer_IMAX_2160p.mkv', folder: 'Movies', resolution: '4K', duration: '3:00:18', sizeGB: 9.4, date: '2026-12-02', tag: 'recently-added', favorite: false, progress: 0 },
+      { id: 'v3', name: 'Lahore_Night_Drive_60fps.mov', folder: 'Camera', resolution: '1080p', duration: '04:18', sizeGB: 1.2, date: '2026-12-11', tag: 'recently-added', favorite: false, progress: 15 },
+      { id: 'v10', name: 'Northern_Areas_Trip_Clip.mp4', folder: 'Camera', resolution: '4K 60fps', duration: '09:42', sizeGB: 2.8, date: '2026-12-07', tag: 'recent-played', favorite: true, progress: 0 },
+      { id: 'v4', name: 'Attack_on_Titan_Final_Ep.mkv', folder: 'Anime Series', resolution: '1080p', duration: '1:24:10', sizeGB: 2.6, date: '2026-12-06', tag: 'playlist', favorite: true, progress: 48 },
+      { id: 'v11', name: 'Jujutsu_Kaisen_S2_Ep17.mkv', folder: 'Anime Series', resolution: '1080p', duration: '24:05', sizeGB: 1.1, date: '2026-12-04', tag: 'recently-added', favorite: false, progress: 0 },
+      { id: 'v5', name: 'Planet_Earth_III_Ep04.mp4', folder: 'Documentaries', resolution: '4K HDR', duration: '52:40', sizeGB: 1.9, date: '2026-11-28', tag: 'continue-play', favorite: false, progress: 27 },
+      { id: 'v12', name: 'Our_Universe_Ep02.mp4', folder: 'Documentaries', resolution: '1080p', duration: '44:15', sizeGB: 1.4, date: '2026-11-22', tag: 'recent-played', favorite: false, progress: 0 },
+      { id: 'v6', name: 'UI_Prototype_Walkthrough.mp4', folder: 'Screen Recordings', resolution: '1080p', duration: '06:55', sizeGB: 0.4, date: '2026-12-09', tag: 'recent-played', favorite: false, progress: 80 },
+      { id: 'v13', name: 'Motion_Gesture_Demo.mp4', folder: 'Screen Recordings', resolution: '1080p', duration: '03:12', sizeGB: 0.2, date: '2026-12-01', tag: 'recently-added', favorite: false, progress: 0 },
+      { id: 'v7', name: 'Coke_Studio_Live_Session.mp4', folder: 'Music Videos', resolution: '4K', duration: '07:22', sizeGB: 0.6, date: '2026-12-03', tag: 'playlist', favorite: true, progress: 0 },
+      { id: 'v14', name: 'Acoustic_Rooftop_Jam.mp4', folder: 'Music Videos', resolution: '1080p', duration: '05:48', sizeGB: 0.4, date: '2026-11-29', tag: 'playlist', favorite: false, progress: 0 },
+      { id: 'v8', name: 'Travel_Clips_Raw_Backup.mp4', folder: 'Downloads', resolution: '1080p', duration: '18:05', sizeGB: 2.1, date: '2026-12-12', tag: 'recently-added', favorite: false, progress: 0 },
+      { id: 'v15', name: 'Design_Conference_Keynote.mp4', folder: 'Downloads', resolution: '1080p', duration: '58:14', sizeGB: 1.8, date: '2026-12-05', tag: 'continue-play', favorite: false, progress: 19 },
+      { id: 'v16', name: 'Private_Backup_01.mp4', folder: 'Private Collection', resolution: '1080p', duration: '12:30', sizeGB: 1.6, date: '2026-11-19', tag: 'private-vault', favorite: false, progress: 0 }
+    ];
+
+    // ---------- STATE ----------
+    let state = {
+      tab: 'home',
+      viewMode: 'folders',
+      sortBy: 'name-asc',
+      searchOpen: false,
+      searchQuery: '',
+      folderSearchOpen: false,
+      folderSearchQuery: '',
+      openFolderId: null,
+      activePill: null,
+      selectedItemId: null,
+      selectedItemType: 'folder',
+      isPlaying: true,
+      resumePct: 34,
+      resumeVideo: { name: 'Dune: Part Two (2024)', folder: 'Movies', resolution: '4K HDR', duration: '2:46:00' }
+    };
+
+    const SORT_LABELS = {
+      'name-asc': 'Name (A–Z)',
+      'name-desc': 'Name (Z–A)',
+      'date-desc': 'Date (Newest)',
+      'date-asc': 'Date (Oldest)',
+      'size-desc': 'Size (Largest)',
+      'size-asc': 'Size (Smallest)'
+    };
+
+    const FOLDER_SORT_LABELS = {
+      'name-asc': 'Sort: Name',
+      'name-desc': 'Sort: Name (Z–A)',
+      'date-desc': 'Sort: Date',
+      'date-asc': 'Sort: Oldest',
+      'size-desc': 'Sort: Size',
+      'size-asc': 'Sort: Smallest'
+    };
+
+    const PILL_LABELS = {
+      'recent-played': 'Recently Played',
+      'private-vault': 'Private Vault',
+      'recently-added': 'Recently Added',
+      'playlist': 'Playlist',
+      'favorites': 'Favorites',
+      'continue-play': 'Continue to Play'
+    };
+
+    // ---------- HELPERS ----------
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      toast.textContent = msg;
+      toast.classList.remove('opacity-0');
+      toast.classList.add('opacity-100');
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => {
+        toast.classList.remove('opacity-100');
+        toast.classList.add('opacity-0');
+      }, 2100);
+    }
+
+    function folderIconSVG(accent, accent2, id) {
+      const gradId = `fg-${id}`;
+      return `
+        <svg class="w-[50px] h-[50px] shrink-0" viewBox="0 0 56 56" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="${gradId}" x1="12" y1="4" x2="52" y2="24" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="${accent}" />
+              <stop offset="100%" stop-color="${accent2}" />
+            </linearGradient>
+          </defs>
+          <rect x="2" y="4" width="52" height="48" rx="13" fill="#121316" stroke="#26292E" stroke-width="1.5"/>
+          <path d="M5 17C5 11.477 9.477 7 15 7H41C46.523 7 51 11.477 51 17V25H5V17Z" fill="url(#${gradId})"/>
+          <path d="M4 21C4 18.791 5.791 17 8 17H21.2C22.4 17 23.5 17.55 24.25 18.5L26.4 21.2C27.15 22.15 28.25 22.7 29.45 22.7H48C50.209 22.7 52 24.491 52 26.7V41C52 46.523 47.523 51 42 51H14C8.477 51 4 46.523 4 41V21Z" fill="#1B1D21"/>
+          <path d="M4.5 21C4.5 19.067 6.067 17.5 8 17.5H21.2C22.25 17.5 23.22 17.98 23.88 18.81L26.03 21.51C26.86 22.56 28.12 23.2 29.45 23.2H48C49.933 23.2 51.5 24.767 51.5 26.7" stroke="#2D3138" stroke-width="1"/>
+        </svg>
+      `;
+    }
+
+    function videoIconSVG() {
+      return `
+        <div class="w-[50px] h-[50px] shrink-0 rounded-[13px] bg-[#16181B] border border-[#26292E] flex items-center justify-center">
+          <svg class="w-5 h-5 text-[#C7FF2E]" viewBox="0 0 24 24" fill="currentColor">
+            <polygon points="7 4 20 12 7 20 7 4"></polygon>
+          </svg>
+        </div>
+      `;
+    }
+
+    function sortItems(items) {
+      const copy = [...items];
+      switch (state.sortBy) {
+        case 'name-asc': return copy.sort((a, b) => a.name.localeCompare(b.name));
+        case 'name-desc': return copy.sort((a, b) => b.name.localeCompare(a.name));
+        case 'date-desc': return copy.sort((a, b) => b.date.localeCompare(a.date));
+        case 'date-asc': return copy.sort((a, b) => a.date.localeCompare(b.date));
+        case 'size-desc': return copy.sort((a, b) => b.sizeGB - a.sizeGB);
+        case 'size-asc': return copy.sort((a, b) => a.sizeGB - b.sizeGB);
+        default: return copy;
+      }
+    }
+
+    // ---------- RENDER ----------
+    function renderList() {
+      const container = document.getElementById('media-list');
+      const query = state.searchQuery.trim().toLowerCase();
+      const source = state.viewMode === 'folders' ? FOLDERS : ALL_VIDEOS;
+
+      let filtered = source.filter(item => {
+        const matchesSearch = !query || item.name.toLowerCase().includes(query) || (item.folder && item.folder.toLowerCase().includes(query));
+        const matchesPill = !state.activePill
+          || (state.activePill === 'favorites' ? Boolean(item.favorite) : item.tag === state.activePill);
+        return matchesSearch && matchesPill;
+      });
+
+      filtered = sortItems(filtered);
+
+      if (filtered.length === 0) {
+        container.innerHTML = `
+          <div class="py-16 text-center">
+            <div class="text-[14px] font-medium text-[#C9D0D6]">No matching ${state.viewMode === 'folders' ? 'folders' : 'videos'}</div>
+            <div class="text-[12.5px] text-[#6F7780] mt-1">Try clearing your search or filter</div>
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = filtered.map(item => {
+        const subtitle = state.viewMode === 'folders'
+          ? `${item.videos} videos · ${item.sizeGB.toFixed(1)} GB`
+          : `${item.folder} · ${item.duration} · ${item.sizeGB.toFixed(1)} GB`;
+
+        const icon = state.viewMode === 'folders'
+          ? folderIconSVG(item.accent, item.accent2, item.id)
+          : videoIconSVG();
+
+        return `
+          <div class="plain-row flex items-center justify-between py-2.5 px-1 rounded-xl cursor-pointer" data-row-id="${item.id}">
+            <div class="flex items-center gap-3.5 min-w-0 flex-1">
+              ${icon}
+              <div class="min-w-0 flex-1">
+                <div class="text-[15px] font-semibold text-[#F7F7F1] truncate">${item.name}</div>
+                <div class="text-[12.5px] text-[#6F7780] mt-0.5 truncate">${subtitle}</div>
+              </div>
+            </div>
+            <button type="button" aria-label="Options for ${item.name}" data-item-menu="${item.id}"
+              class="w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-[#6F7780] hover:text-[#F7F7F1] hover:bg-[#151618] transition-colors">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+                <circle cx="12" cy="5.5" r="1.7"></circle>
+                <circle cx="12" cy="12" r="1.7"></circle>
+                <circle cx="12" cy="18.5" r="1.7"></circle>
+              </svg>
+            </button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderFolderVideos() {
+      const folder = FOLDERS.find(f => f.id === state.openFolderId);
+      if (!folder) return;
+
+      document.getElementById('folder-detail-title').textContent = folder.name;
+      const query = state.folderSearchQuery.trim().toLowerCase();
+      let videos = ALL_VIDEOS.filter(v => v.folder === folder.name);
+      const totalInFolder = videos.length;
+
+      if (query) {
+        videos = videos.filter(v => v.name.toLowerCase().includes(query));
+      }
+      videos = sortItems(videos);
+
+      document.getElementById('folder-detail-subtitle').textContent = `${totalInFolder} videos · ${folder.sizeGB.toFixed(1)} GB`;
+      document.getElementById('folder-sort-label').textContent = FOLDER_SORT_LABELS[state.sortBy] || 'Sort: Name';
+
+      const container = document.getElementById('folder-video-list');
+      if (videos.length === 0) {
+        container.innerHTML = `
+          <div class="py-16 text-center">
+            <div class="text-[14px] font-medium text-[#C9D0D6]">No videos found</div>
+            <div class="text-[12.5px] text-[#6F7780] mt-1">Try a different search keyword</div>
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = videos.map(video => {
+        const progressBar = video.progress > 0
+          ? `<div class="absolute bottom-0 left-0 right-0 h-[3px] bg-[#26292E]"><div class="h-full bg-[#C7FF2E]" style="width:${video.progress}%"></div></div>`
+          : '';
+        return `
+          <div class="plain-row flex items-center justify-between gap-3 py-3 border-b border-[#141619] cursor-pointer" data-folder-video-id="${video.id}">
+            <div class="relative w-[114px] h-[66px] shrink-0 rounded-[10px] bg-gradient-to-br from-[#1C1F24] to-[#111316] border border-[#23262C] overflow-hidden flex items-center justify-center">
+              <svg class="w-6 h-6 text-[#C7FF2E]/85" viewBox="0 0 24 24" fill="currentColor">
+                <polygon points="7 4 20 12 7 20 7 4"></polygon>
+              </svg>
+              ${progressBar}
+            </div>
+            <div class="min-w-0 flex-1 pr-1">
+              <div class="text-[14.5px] font-semibold leading-[1.3] text-[#F7F7F1] line-clamp-2 break-all">${video.name}</div>
+              <div class="text-[12px] text-[#6F7780] mt-1.5 truncate">${video.duration} • ${video.sizeGB.toFixed(1)} GB • ${video.folder}</div>
+            </div>
+            <button type="button" aria-label="Options for ${video.name}" data-folder-video-menu="${video.id}"
+              class="w-9 h-9 -mr-1.5 shrink-0 rounded-full flex items-center justify-center text-[#C9D0D6] hover:text-[#F7F7F1] hover:bg-[#151618] transition-colors">
+              <svg class="w-4.5 h-4.5" style="width:18px;height:18px;" viewBox="0 0 24 24" fill="currentColor">
+                <circle cx="12" cy="5.5" r="1.7"></circle>
+                <circle cx="12" cy="12" r="1.7"></circle>
+                <circle cx="12" cy="18.5" r="1.7"></circle>
+              </svg>
+            </button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function openFolder(folderId) {
+      state.openFolderId = folderId;
+      state.folderSearchOpen = false;
+      state.folderSearchQuery = '';
+      document.getElementById('folder-search-input').value = '';
+      document.getElementById('folder-search-container').classList.remove('open');
+      document.getElementById('btn-clear-folder-search').classList.add('hidden');
+      document.getElementById('view-home').classList.add('hidden');
+      document.getElementById('view-home').classList.remove('flex');
+      document.getElementById('view-me').classList.add('hidden');
+      document.getElementById('view-me').classList.remove('flex');
+      document.getElementById('view-folder-detail').classList.remove('hidden');
+      document.getElementById('view-folder-detail').classList.add('flex');
+      document.getElementById('btn-floating-resume').classList.remove('hidden');
+      renderFolderVideos();
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    }
+
+    function closeFolder() {
+      state.openFolderId = null;
+      document.getElementById('view-folder-detail').classList.add('hidden');
+      document.getElementById('view-folder-detail').classList.remove('flex');
+      document.getElementById('view-home').classList.remove('hidden');
+      document.getElementById('view-home').classList.add('flex');
+        renderList();
+    }
+
+    function playVideo(video) {
+      state.resumeVideo = video;
+      state.resumePct = video.progress > 0 ? video.progress : 12;
+      state.isPlaying = true;
+      document.getElementById('resume-title').textContent = video.name;
+      document.getElementById('resume-subtitle').textContent = `${video.folder} · ${video.resolution || 'HD'} · ${video.duration}`;
+      document.getElementById('resume-progress').style.width = `${state.resumePct}%`;
+      document.getElementById('icon-pause').classList.remove('hidden');
+      document.getElementById('icon-play').classList.add('hidden');
+      document.getElementById('btn-floating-resume').title = `Resume: ${video.name}`;
+      resumeModal.classList.add('open');
+    }
+
+    // ---------- EVENT WIRING ----------
+    const btnSearch = document.getElementById('btn-toggle-search');
+    const searchContainer = document.getElementById('search-container');
+    const searchInput = document.getElementById('search-input');
+    const btnClearSearch = document.getElementById('btn-clear-search');
+
+    btnSearch.addEventListener('click', () => {
+      state.searchOpen = !state.searchOpen;
+      searchContainer.classList.toggle('open', state.searchOpen);
+      if (state.searchOpen) {
+        setTimeout(() => searchInput.focus(), 120);
+      } else {
+        searchInput.value = '';
+        state.searchQuery = '';
+        btnClearSearch.classList.add('hidden');
+        renderList();
+      }
+    });
+
+    searchInput.addEventListener('input', (e) => {
+      state.searchQuery = e.target.value;
+      btnClearSearch.classList.toggle('hidden', !state.searchQuery);
+      renderList();
+    });
+
+    btnClearSearch.addEventListener('click', () => {
+      searchInput.value = '';
+      state.searchQuery = '';
+      btnClearSearch.classList.add('hidden');
+      searchInput.focus();
+      renderList();
+    });
+
+    const btnHeaderMenu = document.getElementById('btn-header-menu');
+    const headerDropdown = document.getElementById('header-menu-dropdown');
+
+    btnHeaderMenu.addEventListener('click', (e) => {
+      e.stopPropagation();
+      headerDropdown.classList.toggle('hidden');
+      document.getElementById('view-dropdown-menu').classList.add('hidden');
+    });
+
+    headerDropdown.querySelectorAll('[data-header-action]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.headerAction;
+        headerDropdown.classList.add('hidden');
+        if (action === 'scan') showToast('Scanning device for new videos...');
+        if (action === 'new-folder') showToast('New folder created');
+        if (action === 'settings') openSettings();
+      });
+    });
+
+    // Horizontal Drag-to-Scroll + Click for Quick-Action Pills
+    const pillsTrack = document.getElementById('quick-pills-track');
+    let isDown = false;
+    let startX = 0;
+    let scrollLeft = 0;
+    let dragged = false;
+
+    pillsTrack.addEventListener('pointerdown', (e) => {
+      isDown = true;
+      dragged = false;
+      startX = e.pageX - pillsTrack.offsetLeft;
+      scrollLeft = pillsTrack.scrollLeft;
+      pillsTrack.classList.add('is-dragging');
+    });
+
+    window.addEventListener('pointerup', () => {
+      isDown = false;
+      pillsTrack.classList.remove('is-dragging');
+    });
+
+    pillsTrack.addEventListener('pointermove', (e) => {
+      if (!isDown) return;
+      const x = e.pageX - pillsTrack.offsetLeft;
+      const walk = x - startX;
+      if (Math.abs(walk) > 4) dragged = true;
+      pillsTrack.scrollLeft = scrollLeft - walk;
+    });
+
+    document.querySelectorAll('.quick-pill').forEach(pill => {
+      pill.addEventListener('click', () => {
+        if (dragged) return;
+        const key = pill.dataset.pill;
+        state.activePill = state.activePill === key ? null : key;
+        updatePillUI();
+        renderList();
+      });
+    });
+
+    document.getElementById('btn-reset-pill').addEventListener('click', () => {
+      state.activePill = null;
+      updatePillUI();
+      renderList();
+    });
+
+    function updatePillUI() {
+      document.querySelectorAll('.quick-pill').forEach(p => {
+        const active = p.dataset.pill === state.activePill;
+        p.classList.toggle('border-[#C7FF2E]', active);
+        p.classList.toggle('text-[#C7FF2E]', active);
+        p.classList.toggle('border-[#222428]', !active);
+        p.classList.toggle('text-[#C9D0D6]', !active);
+      });
+      const bar = document.getElementById('active-pill-bar');
+      if (state.activePill) {
+        bar.classList.remove('hidden');
+        bar.classList.add('flex');
+        document.getElementById('active-pill-text').textContent = `Filtered by: ${PILL_LABELS[state.activePill]}`;
+      } else {
+        bar.classList.add('hidden');
+        bar.classList.remove('flex');
+      }
+    }
+
+    // Folders / All Videos Dropdown
+    const btnViewDropdown = document.getElementById('btn-view-dropdown');
+    const viewDropdownMenu = document.getElementById('view-dropdown-menu');
+    const viewDropdownArrow = document.getElementById('view-dropdown-arrow');
+
+    btnViewDropdown.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const opening = viewDropdownMenu.classList.contains('hidden');
+      viewDropdownMenu.classList.toggle('hidden');
+      viewDropdownArrow.classList.toggle('rotate-180', opening);
+      headerDropdown.classList.add('hidden');
+    });
+
+    document.querySelectorAll('.view-mode-option').forEach(opt => {
+      opt.addEventListener('click', () => {
+        state.viewMode = opt.dataset.viewMode;
+        document.getElementById('view-dropdown-label').textContent = state.viewMode === 'folders' ? 'Folders' : 'All Videos';
+        document.querySelectorAll('.view-mode-option').forEach(o => {
+          const isSelected = o.dataset.viewMode === state.viewMode;
+          o.classList.toggle('text-[#F7F7F1]', isSelected);
+          o.classList.toggle('text-[#C9D0D6]', !isSelected);
+          o.querySelector('.view-check').classList.toggle('hidden', !isSelected);
+        });
+        viewDropdownMenu.classList.add('hidden');
+        viewDropdownArrow.classList.remove('rotate-180');
+        renderList();
+      });
+    });
+
+    // Sort Bottom Sheet
+    const sortSheet = document.getElementById('sort-sheet');
+    document.getElementById('btn-open-sort').addEventListener('click', () => {
+      sortSheet.classList.add('open');
+    });
+    document.getElementById('btn-close-sort').addEventListener('click', () => {
+      sortSheet.classList.remove('open');
+    });
+    sortSheet.addEventListener('click', (e) => {
+      if (e.target === sortSheet) sortSheet.classList.remove('open');
+    });
+
+    document.querySelectorAll('.sort-option').forEach(opt => {
+      opt.addEventListener('click', () => {
+        state.sortBy = opt.dataset.sort;
+        document.getElementById('sort-label').textContent = SORT_LABELS[state.sortBy];
+        document.getElementById('folder-sort-label').textContent = FOLDER_SORT_LABELS[state.sortBy];
+        document.querySelectorAll('.sort-option').forEach(o => {
+          const active = o.dataset.sort === state.sortBy;
+          o.querySelector('span').classList.toggle('text-[#F7F7F1]', active);
+          o.querySelector('span').classList.toggle('text-[#C9D0D6]', !active);
+          o.querySelector('.sort-check').classList.toggle('hidden', !active);
+        });
+        sortSheet.classList.remove('open');
+        if (state.openFolderId) {
+          renderFolderVideos();
+        } else {
+          renderList();
+        }
+      });
+    });
+
+    // Media List Row Click & Three-Dots Sheet
+    const itemSheet = document.getElementById('item-sheet');
+    function openItemSheet(item, type) {
+      state.selectedItemId = item.id;
+      state.selectedItemType = type;
+      document.getElementById('item-sheet-title').textContent = item.name;
+      document.getElementById('item-sheet-meta').textContent = type === 'folder'
+        ? `${item.videos} videos · ${item.sizeGB.toFixed(1)} GB`
+        : `${item.folder} · ${item.duration} · ${item.sizeGB.toFixed(1)} GB`;
+      document.getElementById('item-sheet-fav-btn').textContent = item.favorite
+        ? 'Remove from Favorites'
+        : 'Add to Favorites';
+      itemSheet.classList.add('open');
+    }
+
+    document.getElementById('media-list').addEventListener('click', (e) => {
+      const menuBtn = e.target.closest('[data-item-menu]');
+      const row = e.target.closest('[data-row-id]');
+
+      if (menuBtn) {
+        e.stopPropagation();
+        const id = menuBtn.dataset.itemMenu;
+        const type = state.viewMode === 'folders' ? 'folder' : 'video';
+        const pool = type === 'folder' ? FOLDERS : ALL_VIDEOS;
+        const item = pool.find(i => i.id === id);
+        if (item) openItemSheet(item, type);
+        return;
+      }
+
+      if (row) {
+        const id = row.dataset.rowId;
+        if (state.viewMode === 'folders') {
+          openFolder(id);
+        } else {
+          const video = ALL_VIDEOS.find(v => v.id === id);
+          if (video) playVideo(video);
+        }
+      }
+    });
+
+    // Folder Detail View Controls
+    document.getElementById('btn-folder-back').addEventListener('click', closeFolder);
+
+    document.getElementById('btn-folder-search').addEventListener('click', () => {
+      state.folderSearchOpen = !state.folderSearchOpen;
+      document.getElementById('folder-search-container').classList.toggle('open', state.folderSearchOpen);
+      const input = document.getElementById('folder-search-input');
+      if (state.folderSearchOpen) {
+        setTimeout(() => input.focus(), 120);
+      } else {
+        input.value = '';
+        state.folderSearchQuery = '';
+        document.getElementById('btn-clear-folder-search').classList.add('hidden');
+        renderFolderVideos();
+      }
+    });
+
+    document.getElementById('folder-search-input').addEventListener('input', (e) => {
+      state.folderSearchQuery = e.target.value;
+      document.getElementById('btn-clear-folder-search').classList.toggle('hidden', !state.folderSearchQuery);
+      renderFolderVideos();
+    });
+
+    document.getElementById('btn-clear-folder-search').addEventListener('click', () => {
+      const input = document.getElementById('folder-search-input');
+      input.value = '';
+      state.folderSearchQuery = '';
+      document.getElementById('btn-clear-folder-search').classList.add('hidden');
+      input.focus();
+      renderFolderVideos();
+    });
+
+    const btnFolderHeaderMenu = document.getElementById('btn-folder-header-menu');
+    const folderHeaderDropdown = document.getElementById('folder-header-dropdown');
+
+    btnFolderHeaderMenu.addEventListener('click', (e) => {
+      e.stopPropagation();
+      folderHeaderDropdown.classList.toggle('hidden');
+    });
+
+    folderHeaderDropdown.querySelectorAll('[data-folder-header-action]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.folderHeaderAction;
+        folderHeaderDropdown.classList.add('hidden');
+        if (action === 'refresh') showToast('Folder refreshed');
+        if (action === 'rename') showToast('Rename ready');
+        if (action === 'vault') showToast('Moved to Private Vault');
+      });
+    });
+
+    document.getElementById('btn-folder-sort').addEventListener('click', () => {
+      sortSheet.classList.add('open');
+    });
+
+    document.getElementById('folder-video-list').addEventListener('click', (e) => {
+      const menuBtn = e.target.closest('[data-folder-video-menu]');
+      if (menuBtn) {
+        e.stopPropagation();
+        const vid = ALL_VIDEOS.find(v => v.id === menuBtn.dataset.folderVideoMenu);
+        if (vid) openItemSheet(vid, 'video');
+        return;
+      }
+
+      const row = e.target.closest('[data-folder-video-id]');
+      if (row) {
+        const vid = ALL_VIDEOS.find(v => v.id === row.dataset.folderVideoId);
+        if (vid) playVideo(vid);
+      }
+    });
+
+    itemSheet.addEventListener('click', (e) => {
+      if (e.target === itemSheet) itemSheet.classList.remove('open');
+    });
+
+    itemSheet.querySelectorAll('[data-item-action]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.itemAction;
+        const pool = state.selectedItemType === 'folder' ? FOLDERS : ALL_VIDEOS;
+        const item = pool.find(i => i.id === state.selectedItemId);
+        itemSheet.classList.remove('open');
+        if (!item || action === 'close') return;
+        if (action === 'play') {
+          if (state.selectedItemType === 'folder') {
+            const first = ALL_VIDEOS.find(v => v.folder === item.name);
+            if (first) playVideo(first);
+            else showToast('Playing folder queue...');
+          } else {
+            playVideo(item);
+          }
+        }
+        if (action === 'favorite') {
+          item.favorite = !item.favorite;
+          if (state.openFolderId) renderFolderVideos();
+          else renderList();
+          showToast(item.favorite ? 'Added to Favorites' : 'Removed from Favorites');
+        }
+        if (action === 'rename') showToast('Rename ready');
+        if (action === 'vault') showToast('Moved to Private Vault');
+      });
+    });
+
+    // Me Dashboard Data & Renderer
+    const WATCH_DAYS = [
+      { label: 'M', pct: 34, time: '42m', delta: '-6%' },
+      { label: 'T', pct: 56, time: '1h 08m', delta: '+9%' },
+      { label: 'W', pct: 28, time: '31m', delta: '-12%' },
+      { label: 'T', pct: 86, time: '6h 42m', delta: '+14%' },
+      { label: 'F', pct: 70, time: '1h 32m', delta: '+11%' },
+      { label: 'S', pct: 50, time: '58m', delta: '+4%' },
+      { label: 'S', pct: 32, time: '38m', delta: '-3%' }
+    ];
+    let activeWatchDayIndex = 3;
+
+    function renderMeDashboard() {
+      const totalGB = ALL_VIDEOS.reduce((sum, v) => sum + v.sizeGB, 0);
+      const moviesGB = ALL_VIDEOS.filter(v => v.folder === 'Movies' || v.folder === 'Anime Series').reduce((s, v) => s + v.sizeGB, 0);
+      const musicGB = ALL_VIDEOS.filter(v => v.folder === 'Music Videos').reduce((s, v) => s + v.sizeGB, 0);
+      const travelGB = ALL_VIDEOS.filter(v => v.folder === 'Camera' || v.folder === 'Downloads').reduce((s, v) => s + v.sizeGB, 0);
+      const otherGB = Math.max(0.1, totalGB - moviesGB - musicGB - travelGB);
+
+      document.getElementById('me-storage-total').textContent = `${totalGB.toFixed(1)} GB`;
+      document.getElementById('me-clips-badge').textContent = `${ALL_VIDEOS.length} CLIPS`;
+
+      const safeTotal = totalGB > 0 ? totalGB : 1;
+      document.getElementById('me-seg-movies').style.width = `${Math.max(8, (moviesGB / safeTotal) * 100).toFixed(1)}%`;
+      document.getElementById('me-seg-music').style.width = `${Math.max(6, (musicGB / safeTotal) * 100).toFixed(1)}%`;
+      document.getElementById('me-seg-travel').style.width = `${Math.max(8, (travelGB / safeTotal) * 100).toFixed(1)}%`;
+      document.getElementById('me-seg-other').style.width = `${Math.max(6, (otherGB / safeTotal) * 100).toFixed(1)}%`;
+
+      const activeDay = WATCH_DAYS[activeWatchDayIndex] || WATCH_DAYS[3];
+      document.getElementById('me-watch-time').textContent = activeDay.time;
+      document.getElementById('me-watch-delta').textContent = activeDay.delta;
+
+      const barsContainer = document.getElementById('me-watch-bars');
+      barsContainer.innerHTML = WATCH_DAYS.map((day, idx) => {
+        const isActive = idx === activeWatchDayIndex;
+        const barBg = isActive ? 'bg-[#C7FF2E]' : 'bg-[#26282E] hover:bg-[#31343C]';
+        const labelColor = isActive ? 'text-[#F7F7F1] font-bold' : 'text-[#7D8590] font-medium';
+        return `
+          <button type="button" data-watch-day="${idx}" aria-label="${day.label} watch time ${day.time}"
+            class="flex-1 h-full flex flex-col items-center justify-end gap-1.5 group focus:outline-none">
+            <div class="w-full max-w-[38px] rounded-[9px] transition-all duration-200 ${barBg}" style="height: ${day.pct}%"></div>
+            <span class="text-[11px] leading-none ${labelColor}">${day.label}</span>
+          </button>
+        `;
+      }).join('');
+
+      const vaultCount = ALL_VIDEOS.filter(v => v.tag === 'private-vault').length;
+      const favCount = ALL_VIDEOS.filter(v => v.favorite).length;
+      const playlistCount = ALL_VIDEOS.filter(v => v.tag === 'playlist').length;
+      document.getElementById('me-tile-vault-sub').textContent = `${vaultCount} locked`;
+      document.getElementById('me-tile-fav-sub').textContent = `${favCount} saved`;
+      document.getElementById('me-tile-playlist-sub').textContent = `${playlistCount} lists`;
+    }
+
+    document.getElementById('me-watch-bars').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-watch-day]');
+      if (!btn) return;
+      activeWatchDayIndex = Number(btn.dataset.watchDay);
+      renderMeDashboard();
+    });
+
+    document.querySelectorAll('[data-me-tile]').forEach(tile => {
+      tile.addEventListener('click', () => {
+        const key = tile.dataset.meTile;
+        if (key === 'settings') {
+          openSettings();
+          return;
+        }
+        state.activePill = key;
+        state.viewMode = 'videos';
+        document.getElementById('view-dropdown-label').textContent = 'All Videos';
+        document.querySelectorAll('.view-mode-option').forEach(o => {
+          const isSelected = o.dataset.viewMode === 'videos';
+          o.classList.toggle('text-[#F7F7F1]', isSelected);
+          o.classList.toggle('text-[#C9D0D6]', !isSelected);
+          o.querySelector('.view-check').classList.toggle('hidden', !isSelected);
+        });
+        updatePillUI();
+        switchTab('home');
+        renderList();
+      });
+    });
+
+    // Footer Navigation (Home / Me)
+    function switchTab(tab) {
+      state.tab = tab;
+      state.openFolderId = null;
+      const isHome = tab === 'home';
+      document.getElementById('view-folder-detail').classList.add('hidden');
+      document.getElementById('view-folder-detail').classList.remove('flex');
+      document.getElementById('view-home').classList.toggle('hidden', !isHome);
+      document.getElementById('view-home').classList.toggle('flex', isHome);
+      document.getElementById('view-me').classList.toggle('hidden', isHome);
+      document.getElementById('view-me').classList.toggle('flex', !isHome);
+
+      // Hide floating resume button on Me view
+      document.getElementById('btn-floating-resume').classList.toggle('hidden', !isHome);
+
+      if (!isHome) {
+        renderMeDashboard();
+      }
+
+      const navHome = document.getElementById('nav-home');
+      const navMe = document.getElementById('nav-me');
+      const navHomeIcon = document.getElementById('nav-home-icon');
+      const navMeIcon = document.getElementById('nav-me-icon');
+      const navHomeLabel = document.getElementById('nav-home-label');
+      const navMeLabel = document.getElementById('nav-me-label');
+
+      navHome.classList.toggle('text-[#C7FF2E]', isHome);
+      navHome.classList.toggle('text-[#6F7780]', !isHome);
+      navHome.classList.toggle('hover:text-[#C9D0D6]', !isHome);
+      navHomeIcon.setAttribute('fill', isHome ? 'currentColor' : 'none');
+      navHomeIcon.setAttribute('stroke', isHome ? 'none' : 'currentColor');
+      navHomeIcon.setAttribute('stroke-width', isHome ? '0' : '2');
+      navHomeLabel.classList.toggle('font-semibold', isHome);
+      navHomeLabel.classList.toggle('font-medium', !isHome);
+
+      navMe.classList.toggle('text-[#C7FF2E]', !isHome);
+      navMe.classList.toggle('text-[#6F7780]', isHome);
+      navMe.classList.toggle('hover:text-[#C9D0D6]', isHome);
+      navMeIcon.setAttribute('fill', !isHome ? 'currentColor' : 'none');
+      navMeIcon.setAttribute('stroke', 'currentColor');
+      navMeLabel.classList.toggle('font-semibold', !isHome);
+      navMeLabel.classList.toggle('font-medium', isHome);
+    }
+
+    document.getElementById('nav-home').addEventListener('click', () => switchTab('home'));
+    document.getElementById('nav-me').addEventListener('click', () => switchTab('me'));
+
+    // Floating Resume Button & Modal
+    const resumeModal = document.getElementById('resume-modal');
+    document.getElementById('btn-floating-resume').addEventListener('click', () => {
+      resumeModal.classList.add('open');
+    });
+    document.getElementById('btn-close-resume').addEventListener('click', () => {
+      resumeModal.classList.remove('open');
+    });
+    resumeModal.addEventListener('click', (e) => {
+      if (e.target === resumeModal) resumeModal.classList.remove('open');
+    });
+
+    document.getElementById('btn-play-pause').addEventListener('click', () => {
+      state.isPlaying = !state.isPlaying;
+      document.getElementById('icon-pause').classList.toggle('hidden', !state.isPlaying);
+      document.getElementById('icon-play').classList.toggle('hidden', state.isPlaying);
+    });
+
+    document.getElementById('btn-rewind-10').addEventListener('click', () => {
+      state.resumePct = Math.max(0, state.resumePct - 5);
+      document.getElementById('resume-progress').style.width = `${state.resumePct}%`;
+    });
+
+    document.getElementById('btn-forward-10').addEventListener('click', () => {
+      state.resumePct = Math.min(100, state.resumePct + 5);
+      document.getElementById('resume-progress').style.width = `${state.resumePct}%`;
+    });
+
+    document.addEventListener('click', () => {
+      headerDropdown.classList.add('hidden');
+      viewDropdownMenu.classList.add('hidden');
+      viewDropdownArrow.classList.remove('rotate-180');
+      folderHeaderDropdown.classList.add('hidden');
+    });
+
+    // ---------- SETTINGS SCHEMA & LOGIC ----------
+    const SETTINGS_DEFAULTS = {
+      backgroundAudio: false,
+      autoPlayNext: true,
+      doubleTapSeek: '10s',
+      resumePlayback: 'Ask every time',
+      defaultSpeed: '1.0x (Default)',
+      pitchPreservation: true,
+
+      appTheme: 'Adaptive',
+      screenOrientation: 'Auto',
+      showRemainingTime: true,
+
+      autoLoadSubtitles: true,
+      preferredSubLang: 'English',
+      subtitleFont: 'Roboto',
+      subtitleColor: 'White',
+      subtitleBgBox: 'Off',
+      subtitleShadow: true,
+      subtitleBold: true,
+      subtitleEncoding: 'UTF-8',
+
+      maxVolumeLimit: '100%',
+      pauseOnUnplug: true,
+      pauseOtherAudio: true,
+      sleepTimerDefault: 'Pause playback',
+
+      swipeSeekSpan: '120s',
+      volumeSwipeSide: 'Right side',
+      brightnessSwipeSide: 'Left side',
+      volBrightSensitivity: 'Normal (1x)',
+      pinchZoomSensitivity: 'Normal (1.6x)',
+      longPressSpeed: '2.0x',
+      rememberBrightness: true,
+      pinchToZoom: true,
+      longPressEnabled: true,
+
+      biometricAppLock: false,
+      vaultBiometricUnlock: true,
+      showFileExtensions: true,
+      showHiddenFiles: false,
+      safFoldersCount: 0
+    };
+
+    let settingsState = { ...SETTINGS_DEFAULTS };
+    let settingsSearchQuery = '';
+    let activePickerKey = null;
+    let pickerTempValue = null;
+    let previousTabBeforeSettings = 'home';
+
+    const SETTING_ICONS = {
+      audio: '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
+      play: '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><polygon points="10 8.5 16 12 10 15.5 10 8.5" fill="currentColor" stroke="none"/></svg>',
+      speed: '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>',
+      display: '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="14" rx="2"/><line x1="8" y1="20" x2="16" y2="20"/></svg>',
+      sub: '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><line x1="7" y1="13" x2="13" y2="13"/><line x1="15" y1="13" x2="17" y2="13"/><line x1="7" y1="16" x2="11" y2="16"/></svg>',
+      gesture: '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 11V6a2 2 0 0 0-4 0v5"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8l-1.5 1.5a2 2 0 0 0 0 2.8L8 21h8a4 4 0 0 0 4-4v-6a2 2 0 0 0-2-2z"/></svg>',
+      lock: '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+      folder: '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
+      info: '<svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>'
+    };
+
+    const SETTINGS_SECTIONS = [
+      {
+        title: 'Playback',
+        items: [
+          { key: 'backgroundAudio', type: 'toggle', icon: 'audio', title: 'Background audio', desc: 'Continue playing audio when app is minimized' },
+          { key: 'autoPlayNext', type: 'toggle', icon: 'play', title: 'Auto-play next video', desc: 'Automatically queue the next clip in folder' },
+          { key: 'doubleTapSeek', type: 'picker', icon: 'play', title: 'Double-tap to seek', desc: 'Jump duration on left or right double tap', options: ['5s', '10s', '15s', '30s'] },
+          { key: 'resumePlayback', type: 'picker', icon: 'play', title: 'Resume playback', desc: 'Choose how partially watched videos open', options: ['Ask every time', 'Always resume playback', 'Always start over'] },
+          { key: 'defaultSpeed', type: 'picker', icon: 'speed', title: 'Default playback speed', desc: 'Starting speed when opening a video', options: ['0.75x', '1.0x (Default)', '1.25x', '1.5x', '2.0x'] },
+          { key: 'pitchPreservation', type: 'toggle', icon: 'speed', title: 'Pitch preservation', desc: 'Keep natural voice tone when changing speed' }
+        ]
+      },
+      {
+        title: 'Display & Interface',
+        items: [
+          { key: 'appTheme', type: 'picker', icon: 'display', title: 'App theme', desc: 'Switch overall appearance mode', options: ['Adaptive', 'Light', 'Dark'] },
+          { key: 'screenOrientation', type: 'picker', icon: 'display', title: 'Screen orientation', desc: 'Default player rotation behavior', options: ['Auto', 'Match video', 'Landscape', 'Portrait', 'System sensor'] },
+          { key: 'showRemainingTime', type: 'toggle', icon: 'display', title: 'Show remaining time', desc: 'Display countdown instead of total duration' }
+        ]
+      },
+      {
+        title: 'Subtitles',
+        items: [
+          { key: 'autoLoadSubtitles', type: 'toggle', icon: 'sub', title: 'Auto-load subtitles', desc: 'Automatically attach matching .srt / .ass files' },
+          { key: 'preferredSubLang', type: 'picker', icon: 'sub', title: 'Preferred subtitle language', desc: 'Default track selected when available', options: ['English', 'Urdu', 'Hindi', 'Arabic', 'Spanish', 'French', 'Off'] },
+          { key: 'subtitleFont', type: 'picker', icon: 'sub', title: 'Subtitle font', desc: 'Typeface used for rendered captions', options: ['Roboto', 'Outfit', 'Plus Jakarta', 'System sans'] },
+          { key: 'subtitleColor', type: 'picker', icon: 'sub', title: 'Subtitle color', desc: 'Primary caption text color', options: ['White', 'Yellow', 'Cyan', 'Green'] },
+          { key: 'subtitleBgBox', type: 'picker', icon: 'sub', title: 'Subtitle background box', desc: 'Contrast backdrop behind captions', options: ['Off', 'Light', 'Medium', 'Strong'] },
+          { key: 'subtitleShadow', type: 'toggle', icon: 'sub', title: 'Subtitle drop shadow', desc: 'Soft shadow for brighter video scenes' },
+          { key: 'subtitleBold', type: 'toggle', icon: 'sub', title: 'Bold subtitle text', desc: 'Improve legibility on small screens' },
+          { key: 'subtitleEncoding', type: 'picker', icon: 'sub', title: 'Subtitle encoding', desc: 'Character set for external subtitle files', options: ['UTF-8', 'ISO-8859-1', 'Windows-1256'] }
+        ]
+      },
+      {
+        title: 'Audio',
+        items: [
+          { key: 'maxVolumeLimit', type: 'picker', icon: 'audio', title: 'Maximum volume limit', desc: 'Allow software boost above 100%', options: ['100%', '125%', '150%', '175%', '200%'] },
+          { key: 'pauseOnUnplug', type: 'toggle', icon: 'audio', title: 'Pause when headphones unplug', desc: 'Prevent sudden speaker playback' },
+          { key: 'pauseOtherAudio', type: 'toggle', icon: 'audio', title: 'Pause other audio apps', desc: 'Request audio focus on playback start' },
+          { key: 'sleepTimerDefault', type: 'picker', icon: 'audio', title: 'Sleep timer default', desc: 'Action taken when timer expires', options: ['Pause playback', 'Pause and close player'] }
+        ]
+      },
+      {
+        title: 'Controls & Gestures',
+        items: [
+          { key: 'swipeSeekSpan', type: 'picker', icon: 'gesture', title: 'Swipe seek span', desc: 'Total seconds across full screen width swipe', options: ['60s', '120s', '180s', '300s', '600s'] },
+          { key: 'volumeSwipeSide', type: 'picker', icon: 'gesture', title: 'Volume swipe side', desc: 'Vertical swipe edge for volume control', options: ['Right side', 'Left side'] },
+          { key: 'brightnessSwipeSide', type: 'picker', icon: 'gesture', title: 'Brightness swipe side', desc: 'Vertical swipe edge for brightness control', options: ['Left side', 'Right side'] },
+          { key: 'volBrightSensitivity', type: 'picker', icon: 'gesture', title: 'Volume & brightness sensitivity', desc: 'Gesture response speed multiplier', options: ['Normal (1x)', 'High (2.5x)', 'Ultra (3.5x)'] },
+          { key: 'pinchZoomSensitivity', type: 'picker', icon: 'gesture', title: 'Pinch-to-zoom sensitivity', desc: 'Scale responsiveness during video zoom', options: ['Low (1x)', 'Normal (1.6x)', 'High (2.4x)', 'Ultra (3.5x)'] },
+          { key: 'longPressSpeed', type: 'picker', icon: 'speed', title: 'Long-press fast speed', desc: 'Hold on screen to temporarily speed up', options: ['1.5x', '2.0x', '3.5x'] },
+          { key: 'rememberBrightness', type: 'toggle', icon: 'display', title: 'Remember brightness', desc: 'Keep last player brightness level' },
+          { key: 'pinchToZoom', type: 'toggle', icon: 'gesture', title: 'Pinch to zoom', desc: 'Allow two-finger zoom on video canvas' },
+          { key: 'longPressEnabled', type: 'toggle', icon: 'speed', title: 'Long-press fast speed enabled', desc: 'Enable hold gesture for speed boost' }
+        ]
+      },
+      {
+        title: 'Privacy & Storage',
+        items: [
+          { key: 'biometricAppLock', type: 'toggle', icon: 'lock', title: 'Biometric app lock', desc: 'Require fingerprint or face on launch' },
+          { key: 'vaultBiometricUnlock', type: 'toggle', icon: 'lock', title: 'Vault biometric unlock', desc: 'Use biometrics to open Private Vault' },
+          { key: 'clearWatchHistory', type: 'action', icon: 'info', title: 'Clear watch history', desc: 'Remove all resume timestamps', actionLabel: 'Clear' },
+          { key: 'clearThumbCaches', type: 'action', icon: 'folder', title: 'Clear thumbnail caches', desc: 'Free temporary video preview images', actionLabel: 'Clear' },
+          { key: 'unhideFolders', type: 'action', icon: 'folder', title: 'Unhide all hidden folders', desc: 'Bring back excluded directories', actionLabel: 'Restore' },
+          { key: 'showFileExtensions', type: 'toggle', icon: 'folder', title: 'Show file extensions', desc: 'Display .mp4, .mkv, .mov in titles' },
+          { key: 'showHiddenFiles', type: 'toggle', icon: 'folder', title: 'Show hidden files', desc: 'Include dot-prefixed folders & files' },
+          { key: 'manageSafFolders', type: 'action', icon: 'folder', title: 'Manage SAF folders', desc: 'View connected external storage folders', dynamicLabel: () => `${settingsState.safFoldersCount} added` },
+          { key: 'addCustomFolder', type: 'action', icon: 'folder', title: 'Add custom folder (SAF / SD card)', desc: 'Pick any folder or external storage directory', actionLabel: 'Add' },
+          { key: 'privacyPolicy', type: 'action', icon: 'lock', title: 'Privacy policy', desc: '100% local offline playback, zero tracking', actionLabel: 'View' }
+        ]
+      },
+      {
+        title: 'About',
+        items: [
+          { key: 'offlineEngineInfo', type: 'action', icon: 'info', title: 'Offline engine info', desc: 'Local decoder build v2.4 · FFmpeg HW+', actionLabel: 'Info' }
+        ]
+      }
+    ];
+
+    function findSettingDef(key) {
+      for (const sec of SETTINGS_SECTIONS) {
+        const found = sec.items.find(i => i.key === key);
+        if (found) return found;
+      }
+      return null;
+    }
+
+    function renderSettings() {
+      const container = document.getElementById('settings-list-container');
+      const query = settingsSearchQuery.trim().toLowerCase();
+
+      const html = SETTINGS_SECTIONS.map(sec => {
+        const items = sec.items.filter(item =>
+          !query ||
+          item.title.toLowerCase().includes(query) ||
+          item.desc.toLowerCase().includes(query) ||
+          sec.title.toLowerCase().includes(query)
+        );
+        if (items.length === 0) return '';
+
+        const rows = items.map(item => {
+          const iconSvg = SETTING_ICONS[item.icon] || SETTING_ICONS.info;
+          let rightHtml = '';
+
+          if (item.type === 'toggle') {
+            const isOn = Boolean(settingsState[item.key]);
+            rightHtml = `
+              <button type="button" data-setting-toggle="${item.key}" aria-label="Toggle ${item.title}" aria-pressed="${isOn}"
+                class="toggle-track ${isOn ? 'on' : ''}">
+                <span class="toggle-thumb"></span>
+              </button>
+            `;
+          } else if (item.type === 'picker') {
+            const val = settingsState[item.key];
+            rightHtml = `
+              <div class="flex items-center gap-1 text-[12.5px] font-medium text-[#C7FF2E] shrink-0 max-w-[130px]">
+                <span class="truncate">${val}</span>
+                <svg class="w-3.5 h-3.5 shrink-0 text-[#6F7780]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="9 18 15 12 9 6"/></svg>
+              </div>
+            `;
+          } else if (item.type === 'action') {
+            const label = item.dynamicLabel ? item.dynamicLabel() : item.actionLabel;
+            rightHtml = `
+              <div class="flex items-center gap-1 text-[12.5px] font-semibold text-[#C7FF2E] shrink-0">
+                <span>${label}</span>
+                <svg class="w-3.5 h-3.5 shrink-0 text-[#6F7780]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="9 18 15 12 9 6"/></svg>
+              </div>
+            `;
+          }
+
+          return `
+            <div class="plain-row flex items-center justify-between gap-3 py-3 cursor-pointer" data-setting-row="${item.key}" data-setting-type="${item.type}">
+              <div class="flex items-center gap-3 min-w-0 flex-1">
+                <div class="w-9 h-9 shrink-0 rounded-xl bg-[#151618] border border-[#222428] flex items-center justify-center text-[#C9D0D6]">
+                  ${iconSvg}
+                </div>
+                <div class="min-w-0 flex-1">
+                  <div class="text-[14px] font-medium text-[#F7F7F1] leading-snug">${item.title}</div>
+                  <div class="text-[11.5px] text-[#6F7780] leading-snug mt-0.5 truncate">${item.desc}</div>
+                </div>
+              </div>
+              ${rightHtml}
+            </div>
+          `;
+        }).join('');
+
+        return `
+          <section>
+            <h2 class="text-[11px] font-semibold uppercase tracking-[0.1em] text-[#6F7780] mb-1 px-0.5">${sec.title}</h2>
+            <div class="divide-y divide-[#141619]">${rows}</div>
+          </section>
+        `;
+      }).join('');
+
+      container.innerHTML = html || `
+        <div class="py-16 text-center">
+          <div class="text-[14px] font-medium text-[#C9D0D6]">No settings found</div>
+          <div class="text-[12px] text-[#6F7780] mt-1">Try a different keyword</div>
+        </div>
+      `;
+    }
+
+    const settingsPickerSheet = document.getElementById('settings-picker-sheet');
+    const settingsPickerPanel = document.getElementById('settings-picker-panel');
+
+    function openSettingsPicker(def) {
+      activePickerKey = def.key;
+      pickerTempValue = settingsState[def.key];
+      document.getElementById('settings-picker-title').textContent = def.title;
+      renderSettingsPickerOptions(def);
+      settingsPickerSheet.classList.add('open');
+    }
+
+    function renderSettingsPickerOptions(def) {
+      const container = document.getElementById('settings-picker-options');
+      container.innerHTML = def.options.map(opt => {
+        const selected = opt === pickerTempValue;
+        return `
+          <button type="button" data-picker-option="${opt}"
+            class="w-full flex items-center justify-between py-3.5 px-1 text-left transition-colors hover:bg-[#1D2025]">
+            <span class="text-[14.5px] ${selected ? 'font-bold text-[#F7F7F1]' : 'font-normal text-[#9EA6B0]'}">${opt}</span>
+            <span class="w-5 h-5 rounded-full flex items-center justify-center ${selected ? 'bg-[#C7FF2E]' : 'border-2 border-[#3E434C]'}">
+              ${selected ? '<svg class="w-3 h-3 text-[#0A0A0A]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>' : ''}
+            </span>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function closeSettingsPicker(commit) {
+      if (commit && activePickerKey && pickerTempValue !== null) {
+        settingsState[activePickerKey] = pickerTempValue;
+        renderSettings();
+      }
+      activePickerKey = null;
+      pickerTempValue = null;
+      settingsPickerPanel.style.transform = '';
+      settingsPickerSheet.classList.remove('open');
+    }
+
+    function openSettings() {
+      previousTabBeforeSettings = state.tab;
+      document.getElementById('view-home').classList.add('hidden');
+      document.getElementById('view-home').classList.remove('flex');
+      document.getElementById('view-me').classList.add('hidden');
+      document.getElementById('view-me').classList.remove('flex');
+      document.getElementById('view-folder-detail').classList.add('hidden');
+      document.getElementById('view-folder-detail').classList.remove('flex');
+      document.getElementById('app-footer').classList.add('hidden');
+      document.getElementById('btn-floating-resume').classList.add('hidden');
+      document.getElementById('view-settings').classList.remove('hidden');
+      document.getElementById('view-settings').classList.add('flex');
+      renderSettings();
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    }
+
+    function closeSettings() {
+      document.getElementById('view-settings').classList.add('hidden');
+      document.getElementById('view-settings').classList.remove('flex');
+      document.getElementById('app-footer').classList.remove('hidden');
+      switchTab(previousTabBeforeSettings || 'home');
+    }
+
+    document.getElementById('btn-settings-back').addEventListener('click', closeSettings);
+
+    document.getElementById('btn-settings-reset').addEventListener('click', () => {
+      settingsState = { ...SETTINGS_DEFAULTS };
+      renderSettings();
+      showToast('All settings reset to default');
+    });
+
+    document.getElementById('settings-search-input').addEventListener('input', (e) => {
+      settingsSearchQuery = e.target.value;
+      document.getElementById('btn-clear-settings-search').classList.toggle('hidden', !settingsSearchQuery);
+      renderSettings();
+    });
+
+    document.getElementById('btn-clear-settings-search').addEventListener('click', () => {
+      const input = document.getElementById('settings-search-input');
+      input.value = '';
+      settingsSearchQuery = '';
+      document.getElementById('btn-clear-settings-search').classList.add('hidden');
+      input.focus();
+      renderSettings();
+    });
+
+    document.getElementById('settings-list-container').addEventListener('click', (e) => {
+      const toggleBtn = e.target.closest('[data-setting-toggle]');
+      if (toggleBtn) {
+        const key = toggleBtn.dataset.settingToggle;
+        settingsState[key] = !settingsState[key];
+        renderSettings();
+        return;
+      }
+
+      const row = e.target.closest('[data-setting-row]');
+      if (!row) return;
+      const key = row.dataset.settingRow;
+      const def = findSettingDef(key);
+      if (!def) return;
+
+      if (def.type === 'toggle') {
+        settingsState[key] = !settingsState[key];
+        renderSettings();
+      } else if (def.type === 'picker') {
+        openSettingsPicker(def);
+      } else if (def.type === 'action') {
+        if (key === 'clearWatchHistory') showToast('Watch history cleared');
+        else if (key === 'clearThumbCaches') showToast('Thumbnail caches cleared');
+        else if (key === 'unhideFolders') showToast('All hidden folders restored');
+        else if (key === 'addCustomFolder') {
+          settingsState.safFoldersCount += 1;
+          renderSettings();
+          showToast('Custom SAF folder added');
+        } else if (key === 'manageSafFolders') {
+          showToast(`${settingsState.safFoldersCount} SAF folders added`);
+        } else if (key === 'privacyPolicy') {
+          showToast('100% offline — no data leaves your device');
+        } else if (key === 'offlineEngineInfo') {
+          showToast('Offline Engine v2.4 · FFmpeg HW+ ready');
+        }
+      }
+    });
+
+    document.getElementById('settings-picker-options').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-picker-option]');
+      if (!btn || !activePickerKey) return;
+      pickerTempValue = btn.dataset.pickerOption;
+      const def = findSettingDef(activePickerKey);
+      if (def) renderSettingsPickerOptions(def);
+    });
+
+    document.getElementById('btn-settings-picker-done').addEventListener('click', () => {
+      closeSettingsPicker(true);
+    });
+
+    settingsPickerSheet.addEventListener('click', (e) => {
+      if (e.target === settingsPickerSheet) closeSettingsPicker(false);
+    });
+
+    // Swipe down gesture to dismiss picker sheet
+    let pickerDragStartY = null;
+    settingsPickerPanel.addEventListener('touchstart', (e) => {
+      pickerDragStartY = e.touches[0].clientY;
+    }, { passive: true });
+    settingsPickerPanel.addEventListener('touchmove', (e) => {
+      if (pickerDragStartY === null) return;
+      const deltaY = e.touches[0].clientY - pickerDragStartY;
+      if (deltaY > 0) {
+        settingsPickerPanel.style.transform = `translateY(${deltaY}px)`;
+      }
+    }, { passive: true });
+    settingsPickerPanel.addEventListener('touchend', (e) => {
+      if (pickerDragStartY === null) return;
+      const deltaY = e.changedTouches[0].clientY - pickerDragStartY;
+      pickerDragStartY = null;
+      if (deltaY > 85) {
+        closeSettingsPicker(false);
+      } else {
+        settingsPickerPanel.style.transform = '';
+      }
+    });
+
+    renderList();
+    renderSettings();
+  </script>
+</body>
+</html>

@@ -46,6 +46,9 @@ class KinoXMpvView @JvmOverloads constructor(
     private var initialSubPos: Int = 95
     private var initialSubColor: String = "#FFFFFFFF"
     private var initialSubBold: Boolean = false
+    private var initialAutoLoadSubtitles: Boolean = true
+    private var initialPreferredSubLang: String = "English"
+    private var initialSubtitleEncoding: String = "UTF-8"
     @Volatile
     private var isEngineInitialized: Boolean = false
     @Volatile
@@ -66,7 +69,10 @@ class KinoXMpvView @JvmOverloads constructor(
         subSize: Int,
         subPos: Int,
         subColorHex: String,
-        subBold: Boolean
+        subBold: Boolean,
+        autoLoadSubtitles: Boolean = true,
+        preferredSubLang: String = "English",
+        subtitleEncoding: String = "UTF-8"
     ) {
         if (isEngineInitialized) return
         initialDecoder = decoder
@@ -76,6 +82,9 @@ class KinoXMpvView @JvmOverloads constructor(
         initialSubPos = subPos
         initialSubColor = subColorHex
         initialSubBold = subBold
+        initialAutoLoadSubtitles = autoLoadSubtitles
+        initialPreferredSubLang = preferredSubLang
+        initialSubtitleEncoding = subtitleEncoding
 
         if (!assetsCopied) {
             synchronized(this@KinoXMpvView::class.java) {
@@ -167,7 +176,27 @@ class KinoXMpvView @JvmOverloads constructor(
         // Subtitles & misc
         mpv.setOptionString("keep-open", "yes")
         mpv.setOptionString("save-position-on-quit", "no")
-        mpv.setOptionString("sub-auto", "fuzzy")
+        mpv.setOptionString("sub-auto", if (initialAutoLoadSubtitles) "fuzzy" else "no")
+        val subCodepage = when (initialSubtitleEncoding.uppercase()) {
+            "WINDOWS-1256" -> "cp1256"
+            "ISO-8859-1" -> "iso-8859-1"
+            else -> "utf-8"
+        }
+        mpv.setOptionString("sub-codepage", subCodepage)
+        val slangCode = when (initialPreferredSubLang.lowercase()) {
+            "english" -> "eng,en"
+            "urdu" -> "urd,ur"
+            "hindi" -> "hin,hi"
+            "arabic" -> "ara,ar"
+            "spanish" -> "spa,es"
+            "french" -> "fre,fra,fr"
+            else -> null
+        }
+        if (initialPreferredSubLang.equals("Off", ignoreCase = true)) {
+            mpv.setOptionString("sid", "no")
+        } else if (slangCode != null) {
+            mpv.setOptionString("slang", slangCode)
+        }
         mpv.setOptionString("blend-subtitles", "no")
         mpv.setOptionString("sub-font-size", initialSubSize.toString())
         mpv.setOptionString("sub-pos", initialSubPos.toString())

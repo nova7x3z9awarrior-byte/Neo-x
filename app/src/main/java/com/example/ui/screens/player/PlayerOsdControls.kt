@@ -1,5 +1,6 @@
 package com.example.ui.screens.player
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,7 +43,6 @@ import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PlayCircleOutline
-import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lock
@@ -50,7 +50,6 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
@@ -69,10 +68,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
@@ -84,14 +90,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.VideoEntity
 import com.example.player.PlaybackUiState
-import com.example.ui.theme.HwBadgeBorder
-import com.example.ui.theme.HwBadgeFill
-import com.example.ui.theme.InkOnAccent
 import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.KinoXOrange
-import com.example.ui.theme.KinoXOrangeLight
+import com.example.ui.theme.onAccentColor
 import com.example.utils.formatDurationSeconds
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
@@ -253,7 +254,7 @@ internal fun PlayerOsdOverlay(
                     )
                 }
 
-                // HW Badge Pill (#A52A18@42% fill, #FF6E52@45% border, #FF6B4A bold text)
+                // HW Badge Pill synced to active theme accentColor
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -266,8 +267,8 @@ internal fun PlayerOsdOverlay(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(5.dp))
-                            .background(HwBadgeFill)
-                            .border(1.dp, HwBadgeBorder, RoundedCornerShape(5.dp))
+                            .background(accentColor.copy(alpha = 0.22f))
+                            .border(1.dp, accentColor.copy(alpha = 0.50f), RoundedCornerShape(5.dp))
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
                         Text(
@@ -278,7 +279,7 @@ internal fun PlayerOsdOverlay(
                                 fontSize = 11.sp,
                                 letterSpacing = 0.4.sp
                             ),
-                            color = KinoXOrangeLight,
+                            color = accentColor,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -340,7 +341,7 @@ internal fun PlayerOsdOverlay(
                                 Icons.AutoMirrored.Rounded.VolumeUp
                             },
                             contentDescription = if (playbackState.isMuted) "Unmute" else "Mute",
-                            tint = if (playbackState.isMuted) KinoXOrangeLight else InkPrimary,
+                            tint = if (playbackState.isMuted) accentColor else InkPrimary,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -348,12 +349,7 @@ internal fun PlayerOsdOverlay(
                         onClick = onRotate,
                         modifier = Modifier.testTag("rotate_screen_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ScreenRotation,
-                            contentDescription = "Rotate screen",
-                            tint = InkPrimary,
-                            modifier = Modifier.size(21.dp)
-                        )
+                        ModernRotateIcon(tint = InkPrimary)
                     }
                 }
             }
@@ -366,14 +362,14 @@ internal fun PlayerOsdOverlay(
                         .windowInsetsPadding(topBarInsets)
                         .padding(top = 62.dp, end = hPadding)
                         .clip(RoundedCornerShape(50))
-                        .background(KinoXOrange)
+                        .background(accentColor)
                         .clickable(onClick = onResetZoom)
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Text(
                         text = "${(videoScale * 100f).roundToInt()}% · Reset",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = InkOnAccent,
+                        color = onAccentColor(accentColor),
                         maxLines = 1,
                         softWrap = false
                     )
@@ -462,7 +458,7 @@ internal fun PlayerOsdOverlay(
                 // Lock / Unlock button stays anchored in exact same position when locked
                 val lockBg = if (isLocked) Color.Black.copy(alpha = 0.55f) else Color.Transparent
                 val lockBorder = when {
-                    isLocked && isKidsLock -> KinoXOrangeLight
+                    isLocked && isKidsLock -> accentColor
                     isLocked -> Color.White.copy(alpha = 0.25f)
                     else -> Color.Transparent
                 }
@@ -494,13 +490,13 @@ internal fun PlayerOsdOverlay(
                         } else {
                             "Lock screen (long-press for Kids Lock)"
                         },
-                        tint = if (isLocked && isKidsLock) KinoXOrangeLight else InkPrimary,
+                        tint = if (isLocked && isKidsLock) accentColor else InkPrimary,
                         modifier = Modifier.size(22.dp)
                     )
                 }
 
                 if (showMainControls) {
-                    // 7 tool icons matching HTML reference order exactly
+                    // 7 tool icons matching HTML reference order with tighter spacing & >=48dp touch targets
                     val toolsRowModifier = if (isLandscape) {
                         Modifier
                     } else {
@@ -510,11 +506,10 @@ internal fun PlayerOsdOverlay(
                     }
                     Row(
                         modifier = toolsRowModifier,
-                        horizontalArrangement = if (isLandscape) {
-                            Arrangement.spacedBy(6.dp)
-                        } else {
-                            Arrangement.End
-                        },
+                        horizontalArrangement = Arrangement.spacedBy(
+                            space = if (isLandscape) (-4).dp else (-8).dp,
+                            alignment = Alignment.End
+                        ),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
@@ -525,7 +520,7 @@ internal fun PlayerOsdOverlay(
                                 imageVector = Icons.Rounded.MusicNote,
                                 contentDescription = "Audio track",
                                 tint = InkPrimary,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                         IconButton(
@@ -539,8 +534,8 @@ internal fun PlayerOsdOverlay(
                                     Icons.Outlined.ClosedCaption
                                 },
                                 contentDescription = "Subtitles (CC)",
-                                tint = if (hasActiveSubtitle) KinoXOrangeLight else InkPrimary,
-                                modifier = Modifier.size(22.dp)
+                                tint = if (hasActiveSubtitle) accentColor else InkPrimary,
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                         IconButton(
@@ -554,8 +549,8 @@ internal fun PlayerOsdOverlay(
                                     Icons.Outlined.Headphones
                                 },
                                 contentDescription = "Night mode",
-                                tint = if (nightMode) KinoXOrangeLight else InkPrimary,
-                                modifier = Modifier.size(21.dp)
+                                tint = if (nightMode) accentColor else InkPrimary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         IconButton(
@@ -566,10 +561,10 @@ internal fun PlayerOsdOverlay(
                                 imageVector = Icons.Rounded.PictureInPictureAlt,
                                 contentDescription = "Picture-in-Picture",
                                 tint = InkPrimary,
-                                modifier = Modifier.size(21.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
-                        // Playback Speed with tiny #FF4518 pill chip when != 1.0x
+                        // Playback Speed with compact accent pill chip when != 1.0x
                         Box(contentAlignment = Alignment.Center) {
                             IconButton(
                                 onClick = { onOpenSheet(ActivePlayerSheet.SPEED) },
@@ -578,8 +573,8 @@ internal fun PlayerOsdOverlay(
                                 Icon(
                                     imageVector = Icons.Rounded.Speed,
                                     contentDescription = "Playback speed",
-                                    tint = if (speedChanged) KinoXOrangeLight else InkPrimary,
-                                    modifier = Modifier.size(22.dp)
+                                    tint = if (speedChanged) accentColor else InkPrimary,
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
                             if (speedChanged) {
@@ -598,14 +593,14 @@ internal fun PlayerOsdOverlay(
                                             fontWeight = FontWeight.Bold,
                                             lineHeight = 9.sp
                                         ),
-                                        color = InkOnAccent,
+                                        color = onAccentColor(accentColor),
                                         maxLines = 1,
                                         softWrap = false
                                     )
                                 }
                             }
                         }
-                        // Playback Tools (Play circle outline matching HTML)
+                        // Playback Tools
                         IconButton(
                             onClick = { onOpenSheet(ActivePlayerSheet.TOOLS) },
                             modifier = Modifier.testTag("more_tools_button")
@@ -614,7 +609,7 @@ internal fun PlayerOsdOverlay(
                                 imageVector = Icons.Outlined.PlayCircleOutline,
                                 contentDescription = "Playback tools",
                                 tint = InkPrimary,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                         // Aspect Ratio (tap cycles, long-press opens Aspect & Zoom sheet)
@@ -629,12 +624,7 @@ internal fun PlayerOsdOverlay(
                                 .testTag("aspect_ratio_button"),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AspectRatio,
-                                contentDescription = "Aspect ratio (long-press for zoom)",
-                                tint = InkPrimary,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            ModernAspectRatioIcon(tint = InkPrimary)
                         }
                     }
                 }
@@ -644,7 +634,6 @@ internal fun PlayerOsdOverlay(
                 PlayerSeekbarWithTimestamps(
                     positionSecFlow = positionSecFlow,
                     durationSec = playbackState.durationSec.coerceAtLeast(0.0),
-                    accentColor = accentColor,
                     showRemainingTime = showRemainingTime,
                     onToggleRemainingTime = onToggleRemainingTime,
                     onSeekPreview = onSeekPreview,
@@ -658,6 +647,105 @@ internal fun PlayerOsdOverlay(
     }
 }
 
+@Composable
+private fun ModernRotateIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(21.dp)) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val stroke = 1.85.dp.toPx()
+
+        // Inner rounded screen frame
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(7.2f * sx, 6.2f * sy),
+            size = Size(9.6f * sx, 11.6f * sy),
+            cornerRadius = CornerRadius(2.2f * sx, 2.2f * sy),
+            style = Stroke(width = stroke)
+        )
+        // Curved rotation arc at top-right
+        drawArc(
+            color = tint,
+            startAngle = -75f,
+            sweepAngle = 70f,
+            useCenter = false,
+            topLeft = Offset(2.5f * sx, 2.5f * sy),
+            size = Size(19f * sx, 19f * sy),
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
+        )
+        // Arrowhead
+        val arrowTop = Path().apply {
+            moveTo(18.5f * sx, 6.2f * sy)
+            lineTo(20.6f * sx, 8.6f * sy)
+            lineTo(21.5f * sx, 5.4f * sy)
+        }
+        drawPath(
+            arrowTop,
+            color = tint,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // Curved rotation arc at bottom-left
+        drawArc(
+            color = tint,
+            startAngle = 105f,
+            sweepAngle = 70f,
+            useCenter = false,
+            topLeft = Offset(2.5f * sx, 2.5f * sy),
+            size = Size(19f * sx, 19f * sy),
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
+        )
+        val arrowBottom = Path().apply {
+            moveTo(5.5f * sx, 17.8f * sy)
+            lineTo(3.4f * sx, 15.4f * sy)
+            lineTo(2.5f * sx, 18.6f * sy)
+        }
+        drawPath(
+            arrowBottom,
+            color = tint,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
+
+@Composable
+private fun ModernAspectRatioIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(21.dp)) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val stroke = 1.85.dp.toPx()
+
+        // Rounded outer frame
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(2.5f * sx, 4.5f * sy),
+            size = Size(19f * sx, 15f * sy),
+            cornerRadius = CornerRadius(3.2f * sx, 3.2f * sy),
+            style = Stroke(width = stroke)
+        )
+        // Top-left inner expand L-bracket
+        val tl = Path().apply {
+            moveTo(6.2f * sx, 10.2f * sy)
+            lineTo(6.2f * sx, 8.0f * sy)
+            lineTo(8.8f * sx, 8.0f * sy)
+        }
+        drawPath(
+            tl,
+            color = tint,
+            style = Stroke(width = stroke * 0.9f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // Bottom-right inner expand L-bracket
+        val br = Path().apply {
+            moveTo(17.8f * sx, 13.8f * sy)
+            lineTo(17.8f * sx, 16.0f * sy)
+            lineTo(15.2f * sx, 16.0f * sy)
+        }
+        drawPath(
+            br,
+            color = tint,
+            style = Stroke(width = stroke * 0.9f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
+
 /**
  * Isolated leaf composable collecting positionSecFlow and owning drag state so seeking &
  * playback ticks NEVER recompose the top bar, center transport, gestures, or bottom sheets.
@@ -666,7 +754,6 @@ internal fun PlayerOsdOverlay(
 private fun PlayerSeekbarWithTimestamps(
     positionSecFlow: StateFlow<Double>,
     durationSec: Double,
-    accentColor: Color,
     showRemainingTime: Boolean,
     onToggleRemainingTime: () -> Unit,
     onSeekPreview: (Double) -> Unit,
@@ -708,7 +795,7 @@ private fun PlayerSeekbarWithTimestamps(
         KinoXDotSeekBar(
             progress = if (durationSec > 0.0) (shownPosSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f,
             enabled = durationSec > 0.0,
-            accentColor = accentColor,
+            accentColor = Color.White,
             onScrub = { frac ->
                 val target = frac * durationSec
                 isScrubbing = true

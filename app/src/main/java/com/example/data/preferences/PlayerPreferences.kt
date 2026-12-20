@@ -16,6 +16,7 @@ import com.example.player.AspectMode
 import com.example.player.DecoderMode
 import com.example.player.FolderViewSize
 import com.example.player.ResumeMode
+import com.example.player.SleepTimerAction
 import com.example.player.SortOrder
 import com.example.player.SubtitleFont
 import com.example.player.VideoOrientationMode
@@ -24,6 +25,10 @@ import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "kinox_prefs")
 
@@ -34,13 +39,21 @@ data class VaultLockoutState(
 )
 
 data class PlayerSettings(
-    val themeMode: ThemeMode = ThemeMode.ADAPTIVE,
-    val accentPreset: AccentPreset = AccentPreset.ORANGE,
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val accentPreset: AccentPreset = AccentPreset.ACID_LIME,
     val appLockEnabled: Boolean = false,
     val vaultBiometricEnabled: Boolean = false,
     val hasRecoverySecret: Boolean = false,
     val vaultSortOrder: SortOrder = SortOrder.DATE_DESC,
     val homeShowAllVideos: Boolean = false,
+    val detailedVideoBadges: Boolean = false,
+    val showRemainingTime: Boolean = true,
+    val backgroundAudio: Boolean = false,
+    val pauseOnUnplug: Boolean = true,
+    val sleepTimerDefault: SleepTimerAction = SleepTimerAction.PAUSE,
+    val autoLoadSubtitles: Boolean = true,
+    val preferredSubLang: String = "English",
+    val subtitleEncoding: String = "UTF-8",
     val defaultDecoder: DecoderMode = DecoderMode.HW,
     val defaultAspectMode: AspectMode = AspectMode.FIT,
     val orientationMode: VideoOrientationMode = VideoOrientationMode.VIDEO_AUTO,
@@ -52,39 +65,61 @@ data class PlayerSettings(
     val gestureDoubleTapEnabled: Boolean = true,
     val gestureLongPress2xEnabled: Boolean = true,
     val gesturePinchZoomEnabled: Boolean = true,
-    val autoHideControlsMs: Long = 3500L,
-    val resumeMode: ResumeMode = ResumeMode.ALWAYS,
-    val volumeBoostEnabled: Boolean = true,
+    val volumeSwipeOnRight: Boolean = true,
+    val volBrightSensitivity: Float = 1.0f,
+    val swipeSeekSpanSeconds: Int = 120,
+    val pinchZoomSensitivity: String = "NORMAL",
+    val longPressFastSpeed: Float = 2.0f,
+    val maxVolumeLimit: Int = 100, // 100, 125, 150, 175, 200
+    val pauseOtherAudioApps: Boolean = true,
+    val autoHideControlsMs: Long = 4000L,
+    val resumeMode: ResumeMode = ResumeMode.ASK,
+    val volumeBoostEnabled: Boolean = false,
     val autoPlayNextEnabled: Boolean = true,
     val subtitleFontSize: Int = 20,
     val subtitlePosition: Int = 95,
     val subtitleFont: SubtitleFont = SubtitleFont.ROBOTO,
     val subtitleColorHex: String = "#FFFFFFFF",
-    val subtitleBold: Boolean = false,
+    val subtitleBold: Boolean = true,
     val subtitleDropShadow: Boolean = true,
     val subtitleBoxOpacity: Float = 0f,
     val subtitleOutlineDp: Float = 0f,
     val subtitleBottomMarginDp: Int = 24,
-    val subtitleHudLiftGapDp: Int = 12,
+    val subtitleHudLiftGapDp: Int = 10,
     val subtitleOffsetXFrac: Float = 0.5f,
     val subtitleOffsetYFrac: Float = -1f,
     val keepScreenOn: Boolean = true,
     val rememberBrightness: Boolean = true,
     val savedBrightness: Float = -1f,
     val folderViewSize: FolderViewSize = FolderViewSize.LIST,
-    val sortOrder: SortOrder = SortOrder.DATE_DESC,
+    val sortOrder: SortOrder = SortOrder.NAME_ASC,
     val audioPitchCorrection: Boolean = true,
-    val hasVaultPin: Boolean = false
+    val showFileExtensions: Boolean = true,
+    val showHiddenFiles: Boolean = false,
+    val safFolderUris: Set<String> = emptySet(),
+    val hiddenVideoUris: Set<String> = emptySet(),
+    val hasVaultPin: Boolean = false,
+    val hiddenFolderUris: Set<String> = emptySet(),
+    val renamedTitles: Map<String, String> = emptyMap(),
+    val dailyWatchMinutes: Map<String, Int> = emptyMap()
 )
 
 class PlayerPreferencesRepository(private val context: Context) {
 
     private object Keys {
-        val THEME_MODE = stringPreferencesKey("theme_mode")
-        val ACCENT_PRESET = stringPreferencesKey("accent_preset")
+        val THEME_MODE = stringPreferencesKey("theme_mode_v2")
+        val ACCENT_PRESET = stringPreferencesKey("accent_preset_v2")
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         val VAULT_BIO_ENABLED = booleanPreferencesKey("vault_bio_enabled")
         val VAULT_SORT_ORDER = stringPreferencesKey("vault_sort_order")
+        val DETAILED_VIDEO_BADGES = booleanPreferencesKey("detailed_video_badges")
+        val SHOW_REMAINING_TIME = booleanPreferencesKey("show_remaining_time")
+        val BACKGROUND_AUDIO = booleanPreferencesKey("background_audio")
+        val PAUSE_ON_UNPLUG = booleanPreferencesKey("pause_on_unplug")
+        val SLEEP_TIMER_DEFAULT = stringPreferencesKey("sleep_timer_default")
+        val AUTO_LOAD_SUBTITLES = booleanPreferencesKey("auto_load_subtitles")
+        val PREFERRED_SUB_LANG = stringPreferencesKey("preferred_sub_lang")
+        val SUBTITLE_ENCODING = stringPreferencesKey("subtitle_encoding")
         val DEFAULT_DECODER = stringPreferencesKey("default_decoder")
         val DEFAULT_ASPECT = stringPreferencesKey("default_aspect")
         val ORIENTATION_MODE = stringPreferencesKey("orientation_mode")
@@ -96,7 +131,14 @@ class PlayerPreferencesRepository(private val context: Context) {
         val GESTURE_DOUBLE_TAP = booleanPreferencesKey("gesture_double_tap")
         val GESTURE_LONG_PRESS_2X = booleanPreferencesKey("gesture_long_press_2x")
         val GESTURE_PINCH_ZOOM = booleanPreferencesKey("gesture_pinch_zoom")
-        val AUTO_HIDE_MS = longPreferencesKey("auto_hide_ms")
+        val VOLUME_SWIPE_ON_RIGHT = booleanPreferencesKey("volume_swipe_on_right")
+        val VOL_BRIGHT_SENSITIVITY = floatPreferencesKey("vol_bright_sensitivity")
+        val SWIPE_SEEK_SPAN_SEC = intPreferencesKey("swipe_seek_span_sec")
+        val PINCH_ZOOM_SENSITIVITY = stringPreferencesKey("pinch_zoom_sensitivity")
+        val LONG_PRESS_FAST_SPEED = floatPreferencesKey("long_press_fast_speed")
+        val MAX_VOLUME_LIMIT = intPreferencesKey("max_volume_limit")
+        val PAUSE_OTHER_AUDIO = booleanPreferencesKey("pause_other_audio_apps")
+        val AUTO_HIDE_MS = longPreferencesKey("auto_hide_ms_v2")
         val RESUME_MODE = stringPreferencesKey("resume_mode")
         val VOLUME_BOOST = booleanPreferencesKey("volume_boost")
         val AUTO_PLAY_NEXT = booleanPreferencesKey("auto_play_next")
@@ -117,8 +159,11 @@ class PlayerPreferencesRepository(private val context: Context) {
         val SAVED_BRIGHTNESS = floatPreferencesKey("saved_brightness")
         val HOME_SHOW_ALL_VIDEOS = booleanPreferencesKey("home_show_all_videos")
         val FOLDER_VIEW_SIZE = stringPreferencesKey("folder_view_size_v2")
-        val SORT_ORDER = stringPreferencesKey("sort_order")
+        val SORT_ORDER = stringPreferencesKey("sort_order_v2")
         val AUDIO_PITCH_CORRECTION = booleanPreferencesKey("audio_pitch_correction")
+        val SHOW_FILE_EXTENSIONS = booleanPreferencesKey("show_file_extensions")
+        val SHOW_HIDDEN_FILES = booleanPreferencesKey("show_hidden_files")
+        val SAF_FOLDER_URIS = stringSetPreferencesKey("saf_folder_uris")
         val VAULT_PIN_HASH = stringPreferencesKey("vault_pin_hash")
         val VAULT_PIN_SALT = stringPreferencesKey("vault_pin_salt")
         val VAULT_PIN_ITERATIONS = intPreferencesKey("vault_pin_iterations")
@@ -130,6 +175,11 @@ class PlayerPreferencesRepository(private val context: Context) {
         val VAULT_LOCKOUT_UNTIL_MS = longPreferencesKey("vault_lockout_until_ms")
         val VAULT_LOCKOUT_UNTIL_ELAPSED_MS = longPreferencesKey("vault_lockout_until_elapsed_ms")
         val HIDDEN_VIDEO_URIS = stringSetPreferencesKey("hidden_video_uris")
+        val HIDDEN_FOLDER_URIS = stringSetPreferencesKey("hidden_folder_uris")
+        val RENAMED_TITLES_JSON = stringPreferencesKey("renamed_titles_json")
+        val WATCH_TIME_JSON = stringPreferencesKey("daily_watch_time_json")
+        val VIDEO_AUDIO_TRACKS_JSON = stringPreferencesKey("video_audio_tracks_json")
+        val VIDEO_SUB_TRACKS_JSON = stringPreferencesKey("video_sub_tracks_json")
         val DEMO_DISMISSED = booleanPreferencesKey("demo_dismissed")
     }
 
@@ -139,14 +189,13 @@ class PlayerPreferencesRepository(private val context: Context) {
             ?: FolderViewSize.LIST
 
         val savedAccent = prefs[Keys.ACCENT_PRESET]
-        val accentPreset = when (savedAccent) {
-            "KINOX_ORANGE", null -> AccentPreset.ORANGE
-            else -> runCatching { AccentPreset.valueOf(savedAccent) }.getOrDefault(AccentPreset.ORANGE)
-        }
+        val accentPreset = savedAccent
+            ?.let { runCatching { AccentPreset.valueOf(it) }.getOrNull() }
+            ?: AccentPreset.ACID_LIME
 
         val themeMode = prefs[Keys.THEME_MODE]
             ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
-            ?: ThemeMode.ADAPTIVE
+            ?: ThemeMode.DARK
 
         PlayerSettings(
             themeMode = themeMode,
@@ -156,6 +205,16 @@ class PlayerPreferencesRepository(private val context: Context) {
             hasRecoverySecret = !prefs[Keys.VAULT_RECOVERY_HASH].isNullOrBlank(),
             vaultSortOrder = prefs[Keys.VAULT_SORT_ORDER]?.let { runCatching { SortOrder.valueOf(it) }.getOrNull() } ?: SortOrder.DATE_DESC,
             homeShowAllVideos = prefs[Keys.HOME_SHOW_ALL_VIDEOS] ?: false,
+            detailedVideoBadges = prefs[Keys.DETAILED_VIDEO_BADGES] ?: false,
+            showRemainingTime = prefs[Keys.SHOW_REMAINING_TIME] ?: true,
+            backgroundAudio = prefs[Keys.BACKGROUND_AUDIO] ?: false,
+            pauseOnUnplug = prefs[Keys.PAUSE_ON_UNPLUG] ?: true,
+            sleepTimerDefault = prefs[Keys.SLEEP_TIMER_DEFAULT]?.let {
+                runCatching { SleepTimerAction.valueOf(it) }.getOrNull()
+            } ?: SleepTimerAction.PAUSE,
+            autoLoadSubtitles = prefs[Keys.AUTO_LOAD_SUBTITLES] ?: true,
+            preferredSubLang = prefs[Keys.PREFERRED_SUB_LANG] ?: "English",
+            subtitleEncoding = prefs[Keys.SUBTITLE_ENCODING] ?: "UTF-8",
             defaultDecoder = prefs[Keys.DEFAULT_DECODER]?.let { runCatching { DecoderMode.valueOf(it) }.getOrNull() } ?: DecoderMode.HW,
             defaultAspectMode = prefs[Keys.DEFAULT_ASPECT]?.let { runCatching { AspectMode.valueOf(it) }.getOrNull() } ?: AspectMode.FIT,
             orientationMode = prefs[Keys.ORIENTATION_MODE]?.let { runCatching { VideoOrientationMode.valueOf(it) }.getOrNull() } ?: VideoOrientationMode.VIDEO_AUTO,
@@ -167,29 +226,43 @@ class PlayerPreferencesRepository(private val context: Context) {
             gestureDoubleTapEnabled = prefs[Keys.GESTURE_DOUBLE_TAP] ?: true,
             gestureLongPress2xEnabled = prefs[Keys.GESTURE_LONG_PRESS_2X] ?: true,
             gesturePinchZoomEnabled = prefs[Keys.GESTURE_PINCH_ZOOM] ?: true,
-            autoHideControlsMs = prefs[Keys.AUTO_HIDE_MS] ?: 3500L,
-            resumeMode = prefs[Keys.RESUME_MODE]?.let { runCatching { ResumeMode.valueOf(it) }.getOrNull() } ?: ResumeMode.ALWAYS,
-            volumeBoostEnabled = prefs[Keys.VOLUME_BOOST] ?: true,
+            volumeSwipeOnRight = prefs[Keys.VOLUME_SWIPE_ON_RIGHT] ?: true,
+            volBrightSensitivity = (prefs[Keys.VOL_BRIGHT_SENSITIVITY] ?: 1.0f).coerceIn(0.5f, 4.0f),
+            swipeSeekSpanSeconds = (prefs[Keys.SWIPE_SEEK_SPAN_SEC] ?: 120).coerceIn(30, 600),
+            pinchZoomSensitivity = prefs[Keys.PINCH_ZOOM_SENSITIVITY] ?: "NORMAL",
+            longPressFastSpeed = (prefs[Keys.LONG_PRESS_FAST_SPEED] ?: 2.0f).coerceIn(1.25f, 4.0f),
+            maxVolumeLimit = (prefs[Keys.MAX_VOLUME_LIMIT] ?: 100).coerceIn(100, 200),
+            pauseOtherAudioApps = prefs[Keys.PAUSE_OTHER_AUDIO] ?: true,
+            autoHideControlsMs = prefs[Keys.AUTO_HIDE_MS] ?: 4000L,
+            resumeMode = prefs[Keys.RESUME_MODE]?.let { runCatching { ResumeMode.valueOf(it) }.getOrNull() } ?: ResumeMode.ASK,
+            volumeBoostEnabled = prefs[Keys.VOLUME_BOOST] ?: false,
             autoPlayNextEnabled = prefs[Keys.AUTO_PLAY_NEXT] ?: true,
             subtitleFontSize = (prefs[Keys.SUB_FONT_SIZE] ?: 20).coerceIn(12, 56),
             subtitlePosition = prefs[Keys.SUB_POSITION] ?: 95,
             subtitleFont = prefs[Keys.SUB_FONT]?.let { runCatching { SubtitleFont.valueOf(it) }.getOrNull() } ?: SubtitleFont.ROBOTO,
             subtitleColorHex = prefs[Keys.SUB_COLOR] ?: "#FFFFFFFF",
-            subtitleBold = prefs[Keys.SUB_BOLD] ?: false,
+            subtitleBold = prefs[Keys.SUB_BOLD] ?: true,
             subtitleDropShadow = prefs[Keys.SUB_DROP_SHADOW] ?: true,
             subtitleBoxOpacity = (prefs[Keys.SUB_BOX_OPACITY] ?: 0f).coerceIn(0f, 1f),
             subtitleOutlineDp = (prefs[Keys.SUB_OUTLINE_DP] ?: 0f).coerceIn(0f, 6f),
             subtitleBottomMarginDp = (prefs[Keys.SUB_BOTTOM_MARGIN_DP] ?: 24).coerceIn(0, 120),
-            subtitleHudLiftGapDp = (prefs[Keys.SUB_HUD_LIFT_GAP_DP] ?: 12).coerceIn(0, 80),
+            subtitleHudLiftGapDp = (prefs[Keys.SUB_HUD_LIFT_GAP_DP] ?: 10).coerceIn(0, 80),
             subtitleOffsetXFrac = (prefs[Keys.SUB_OFFSET_X_FRAC] ?: 0.5f).coerceIn(0.05f, 0.95f),
             subtitleOffsetYFrac = prefs[Keys.SUB_OFFSET_Y_FRAC] ?: -1f,
             keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true,
             rememberBrightness = prefs[Keys.REMEMBER_BRIGHTNESS] ?: true,
             savedBrightness = prefs[Keys.SAVED_BRIGHTNESS] ?: -1f,
             folderViewSize = sizePref,
-            sortOrder = prefs[Keys.SORT_ORDER]?.let { runCatching { SortOrder.valueOf(it) }.getOrNull() } ?: SortOrder.DATE_DESC,
+            sortOrder = prefs[Keys.SORT_ORDER]?.let { runCatching { SortOrder.valueOf(it) }.getOrNull() } ?: SortOrder.NAME_ASC,
             audioPitchCorrection = prefs[Keys.AUDIO_PITCH_CORRECTION] ?: true,
-            hasVaultPin = !prefs[Keys.VAULT_PIN_HASH].isNullOrBlank()
+            showFileExtensions = prefs[Keys.SHOW_FILE_EXTENSIONS] ?: true,
+            showHiddenFiles = prefs[Keys.SHOW_HIDDEN_FILES] ?: false,
+            safFolderUris = prefs[Keys.SAF_FOLDER_URIS] ?: emptySet(),
+            hiddenVideoUris = prefs[Keys.HIDDEN_VIDEO_URIS] ?: emptySet(),
+            hasVaultPin = !prefs[Keys.VAULT_PIN_HASH].isNullOrBlank(),
+            hiddenFolderUris = prefs[Keys.HIDDEN_FOLDER_URIS] ?: emptySet(),
+            renamedTitles = parseStringMap(prefs[Keys.RENAMED_TITLES_JSON]),
+            dailyWatchMinutes = parseIntMap(prefs[Keys.WATCH_TIME_JSON])
         )
     }
 
@@ -202,6 +275,14 @@ class PlayerPreferencesRepository(private val context: Context) {
     suspend fun setAppLockEnabled(enabled: Boolean) = update { it[Keys.APP_LOCK_ENABLED] = enabled }
     suspend fun setVaultBiometricEnabled(enabled: Boolean) = update { it[Keys.VAULT_BIO_ENABLED] = enabled }
     suspend fun setVaultSortOrder(order: SortOrder) = update { it[Keys.VAULT_SORT_ORDER] = order.name }
+    suspend fun setDetailedVideoBadges(enabled: Boolean) = update { it[Keys.DETAILED_VIDEO_BADGES] = enabled }
+    suspend fun setShowRemainingTime(show: Boolean) = update { it[Keys.SHOW_REMAINING_TIME] = show }
+    suspend fun setBackgroundAudio(enabled: Boolean) = update { it[Keys.BACKGROUND_AUDIO] = enabled }
+    suspend fun setPauseOnUnplug(enabled: Boolean) = update { it[Keys.PAUSE_ON_UNPLUG] = enabled }
+    suspend fun setSleepTimerDefault(action: SleepTimerAction) = update { it[Keys.SLEEP_TIMER_DEFAULT] = action.name }
+    suspend fun setAutoLoadSubtitles(enabled: Boolean) = update { it[Keys.AUTO_LOAD_SUBTITLES] = enabled }
+    suspend fun setPreferredSubLang(lang: String) = update { it[Keys.PREFERRED_SUB_LANG] = lang }
+    suspend fun setSubtitleEncoding(encoding: String) = update { it[Keys.SUBTITLE_ENCODING] = encoding }
     suspend fun setDefaultDecoder(mode: DecoderMode) = update { it[Keys.DEFAULT_DECODER] = mode.name }
     suspend fun setDefaultAspectMode(mode: AspectMode) = update { it[Keys.DEFAULT_ASPECT] = mode.name }
     suspend fun setOrientationMode(mode: VideoOrientationMode) = update { it[Keys.ORIENTATION_MODE] = mode.name }
@@ -213,9 +294,25 @@ class PlayerPreferencesRepository(private val context: Context) {
     suspend fun setGestureDoubleTap(enabled: Boolean) = update { it[Keys.GESTURE_DOUBLE_TAP] = enabled }
     suspend fun setGestureLongPress2x(enabled: Boolean) = update { it[Keys.GESTURE_LONG_PRESS_2X] = enabled }
     suspend fun setGesturePinchZoom(enabled: Boolean) = update { it[Keys.GESTURE_PINCH_ZOOM] = enabled }
+    suspend fun setVolumeSwipeOnRight(onRight: Boolean) = update { it[Keys.VOLUME_SWIPE_ON_RIGHT] = onRight }
+    suspend fun setVolBrightSensitivity(sensitivity: Float) = update {
+        it[Keys.VOL_BRIGHT_SENSITIVITY] = sensitivity.coerceIn(0.5f, 4.0f)
+    }
+    suspend fun setSwipeSeekSpanSeconds(seconds: Int) = update { it[Keys.SWIPE_SEEK_SPAN_SEC] = seconds.coerceIn(30, 600) }
+    suspend fun setPinchZoomSensitivity(sensitivity: String) = update { it[Keys.PINCH_ZOOM_SENSITIVITY] = sensitivity }
+    suspend fun setLongPressFastSpeed(speed: Float) = update { it[Keys.LONG_PRESS_FAST_SPEED] = speed.coerceIn(1.25f, 4.0f) }
+    suspend fun setMaxVolumeLimit(limit: Int) = update {
+        val clamped = limit.coerceIn(100, 200)
+        it[Keys.MAX_VOLUME_LIMIT] = clamped
+        it[Keys.VOLUME_BOOST] = clamped > 100
+    }
+    suspend fun setPauseOtherAudioApps(enabled: Boolean) = update { it[Keys.PAUSE_OTHER_AUDIO] = enabled }
     suspend fun setAutoHideControlsMs(ms: Long) = update { it[Keys.AUTO_HIDE_MS] = ms }
     suspend fun setResumeMode(mode: ResumeMode) = update { it[Keys.RESUME_MODE] = mode.name }
-    suspend fun setVolumeBoost(enabled: Boolean) = update { it[Keys.VOLUME_BOOST] = enabled }
+    suspend fun setVolumeBoost(enabled: Boolean) = update {
+        it[Keys.VOLUME_BOOST] = enabled
+        it[Keys.MAX_VOLUME_LIMIT] = if (enabled) 200 else 100
+    }
     suspend fun setAutoPlayNext(enabled: Boolean) = update { it[Keys.AUTO_PLAY_NEXT] = enabled }
     suspend fun setSubtitleFontSize(size: Int) = update { it[Keys.SUB_FONT_SIZE] = size.coerceIn(12, 56) }
     suspend fun setSubtitlePosition(pos: Int) = update { it[Keys.SUB_POSITION] = pos }
@@ -239,10 +336,104 @@ class PlayerPreferencesRepository(private val context: Context) {
     suspend fun setFolderViewSize(size: FolderViewSize) = update { it[Keys.FOLDER_VIEW_SIZE] = size.name }
     suspend fun setSortOrder(order: SortOrder) = update { it[Keys.SORT_ORDER] = order.name }
     suspend fun setAudioPitchCorrection(enabled: Boolean) = update { it[Keys.AUDIO_PITCH_CORRECTION] = enabled }
+    suspend fun setShowFileExtensions(show: Boolean) = update { it[Keys.SHOW_FILE_EXTENSIONS] = show }
+    suspend fun setShowHiddenFiles(show: Boolean) = update { it[Keys.SHOW_HIDDEN_FILES] = show }
+
+    suspend fun getShowHiddenFiles(): Boolean {
+        return context.dataStore.data.first()[Keys.SHOW_HIDDEN_FILES] ?: false
+    }
+
+    suspend fun addSafFolderUri(uri: String) = update {
+        val current = it[Keys.SAF_FOLDER_URIS] ?: emptySet()
+        it[Keys.SAF_FOLDER_URIS] = current + uri
+    }
+
+    suspend fun removeSafFolderUri(uri: String) = update {
+        val current = it[Keys.SAF_FOLDER_URIS] ?: emptySet()
+        it[Keys.SAF_FOLDER_URIS] = current - uri
+    }
+
+    suspend fun clearWatchHistoryPrefs() = update {
+        it[Keys.WATCH_TIME_JSON] = "{}"
+    }
+
+    // Hide / Rename helpers
+    suspend fun addHiddenFolderUri(uri: String) = update {
+        val current = it[Keys.HIDDEN_FOLDER_URIS] ?: emptySet()
+        it[Keys.HIDDEN_FOLDER_URIS] = current + uri
+    }
+
+    suspend fun addHiddenVideoUris(uris: Collection<String>) = update {
+        val current = it[Keys.HIDDEN_VIDEO_URIS] ?: emptySet()
+        it[Keys.HIDDEN_VIDEO_URIS] = current + uris
+    }
+
+    suspend fun removeHiddenFolderUri(uri: String) = update {
+        val current = it[Keys.HIDDEN_FOLDER_URIS] ?: emptySet()
+        it[Keys.HIDDEN_FOLDER_URIS] = current - uri
+    }
+
+    suspend fun clearAllHidden() = update {
+        it[Keys.HIDDEN_FOLDER_URIS] = emptySet()
+        it[Keys.HIDDEN_VIDEO_URIS] = emptySet()
+    }
+
+    suspend fun setRenamedTitle(uriKey: String, newTitle: String) = update {
+        val map = parseStringMap(it[Keys.RENAMED_TITLES_JSON]).toMutableMap()
+        if (newTitle.isBlank()) map.remove(uriKey) else map[uriKey] = newTitle.trim()
+        it[Keys.RENAMED_TITLES_JSON] = encodeStringMap(map)
+    }
+
+    // Watch time tracking (per day key yyyy-MM-dd)
+    suspend fun addWatchMinutes(minutes: Int) {
+        if (minutes <= 0) return
+        val dayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        update {
+            val map = parseIntMap(it[Keys.WATCH_TIME_JSON]).toMutableMap()
+            map[dayKey] = (map[dayKey] ?: 0) + minutes
+            // Retain last 28 days
+            if (map.size > 28) {
+                val keep = map.keys.sorted().takeLast(28).toSet()
+                map.keys.retainAll(keep)
+            }
+            it[Keys.WATCH_TIME_JSON] = encodeIntMap(map)
+        }
+    }
+
+    // Per-video track persistence
+    suspend fun getSavedAudioTrackId(videoUri: String): Int? {
+        val prefs = context.dataStore.data.first()
+        return parseIntMap(prefs[Keys.VIDEO_AUDIO_TRACKS_JSON])[videoUri]
+    }
+
+    suspend fun saveAudioTrackId(videoUri: String, trackId: Int) = update {
+        val map = parseIntMap(it[Keys.VIDEO_AUDIO_TRACKS_JSON]).toMutableMap()
+        map[videoUri] = trackId
+        it[Keys.VIDEO_AUDIO_TRACKS_JSON] = encodeIntMap(map)
+    }
+
+    suspend fun getSavedSubtitleTrackId(videoUri: String): Int? {
+        val prefs = context.dataStore.data.first()
+        return parseIntMap(prefs[Keys.VIDEO_SUB_TRACKS_JSON])[videoUri]
+    }
+
+    suspend fun saveSubtitleTrackId(videoUri: String, trackId: Int) = update {
+        val map = parseIntMap(it[Keys.VIDEO_SUB_TRACKS_JSON]).toMutableMap()
+        map[videoUri] = trackId
+        it[Keys.VIDEO_SUB_TRACKS_JSON] = encodeIntMap(map)
+    }
 
     suspend fun resetUiPreferencesToDefaults() = update {
-        it[Keys.THEME_MODE] = ThemeMode.ADAPTIVE.name
-        it[Keys.ACCENT_PRESET] = AccentPreset.ORANGE.name
+        it[Keys.THEME_MODE] = ThemeMode.DARK.name
+        it[Keys.ACCENT_PRESET] = AccentPreset.ACID_LIME.name
+        it[Keys.DETAILED_VIDEO_BADGES] = false
+        it[Keys.SHOW_REMAINING_TIME] = true
+        it[Keys.BACKGROUND_AUDIO] = false
+        it[Keys.PAUSE_ON_UNPLUG] = true
+        it[Keys.SLEEP_TIMER_DEFAULT] = SleepTimerAction.PAUSE.name
+        it[Keys.AUTO_LOAD_SUBTITLES] = true
+        it[Keys.PREFERRED_SUB_LANG] = "English"
+        it[Keys.SUBTITLE_ENCODING] = "UTF-8"
         it[Keys.DEFAULT_DECODER] = DecoderMode.HW.name
         it[Keys.DEFAULT_ASPECT] = AspectMode.FIT.name
         it[Keys.ORIENTATION_MODE] = VideoOrientationMode.VIDEO_AUTO.name
@@ -254,22 +445,31 @@ class PlayerPreferencesRepository(private val context: Context) {
         it[Keys.GESTURE_DOUBLE_TAP] = true
         it[Keys.GESTURE_LONG_PRESS_2X] = true
         it[Keys.GESTURE_PINCH_ZOOM] = true
-        it[Keys.AUTO_HIDE_MS] = 3500L
-        it[Keys.RESUME_MODE] = ResumeMode.ALWAYS.name
-        it[Keys.VOLUME_BOOST] = true
+        it[Keys.VOLUME_SWIPE_ON_RIGHT] = true
+        it[Keys.VOL_BRIGHT_SENSITIVITY] = 1.0f
+        it[Keys.SWIPE_SEEK_SPAN_SEC] = 120
+        it[Keys.PINCH_ZOOM_SENSITIVITY] = "NORMAL"
+        it[Keys.LONG_PRESS_FAST_SPEED] = 2.0f
+        it[Keys.MAX_VOLUME_LIMIT] = 100
+        it[Keys.VOLUME_BOOST] = false
+        it[Keys.PAUSE_OTHER_AUDIO] = true
+        it[Keys.AUTO_HIDE_MS] = 4000L
+        it[Keys.RESUME_MODE] = ResumeMode.ASK.name
         it[Keys.AUTO_PLAY_NEXT] = true
         it[Keys.AUDIO_PITCH_CORRECTION] = true
         it[Keys.KEEP_SCREEN_ON] = true
         it[Keys.REMEMBER_BRIGHTNESS] = true
+        it[Keys.SHOW_FILE_EXTENSIONS] = true
+        it[Keys.SHOW_HIDDEN_FILES] = false
         it[Keys.SUB_FONT_SIZE] = 20
         it[Keys.SUB_FONT] = SubtitleFont.ROBOTO.name
         it[Keys.SUB_COLOR] = "#FFFFFFFF"
-        it[Keys.SUB_BOLD] = false
+        it[Keys.SUB_BOLD] = true
         it[Keys.SUB_DROP_SHADOW] = true
         it[Keys.SUB_BOX_OPACITY] = 0f
         it[Keys.SUB_OUTLINE_DP] = 0f
         it[Keys.SUB_BOTTOM_MARGIN_DP] = 24
-        it[Keys.SUB_HUD_LIFT_GAP_DP] = 12
+        it[Keys.SUB_HUD_LIFT_GAP_DP] = 10
         it[Keys.SUB_OFFSET_X_FRAC] = 0.5f
         it[Keys.SUB_OFFSET_Y_FRAC] = -1f
     }
@@ -347,5 +547,37 @@ class PlayerPreferencesRepository(private val context: Context) {
 
     suspend fun setDemoDismissed(dismissed: Boolean) = update {
         it[Keys.DEMO_DISMISSED] = dismissed
+    }
+
+    private fun parseStringMap(json: String?): Map<String, String> {
+        if (json.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(json)
+            val map = LinkedHashMap<String, String>()
+            obj.keys().forEach { k -> map[k] = obj.optString(k) }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeStringMap(map: Map<String, String>): String {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        return obj.toString()
+    }
+
+    private fun parseIntMap(json: String?): Map<String, Int> {
+        if (json.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(json)
+            val map = LinkedHashMap<String, Int>()
+            obj.keys().forEach { k -> map[k] = obj.optInt(k) }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeIntMap(map: Map<String, Int>): String {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        return obj.toString()
     }
 }

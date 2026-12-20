@@ -44,7 +44,13 @@ class MediaRepository(
             val existingVideosByUri = dao.getAllVideosOnce().associateBy { it.uri }
             val existingFoldersByUri = dao.getFoldersOnce().associateBy { it.treeUri }
             val hiddenUris = preferences.getHiddenVideoUris()
-            val result = scanner.scanDeviceMediaStore(existingVideosByUri, existingFoldersByUri, hiddenUris)
+            val showHidden = preferences.getShowHiddenFiles()
+            val result = scanner.scanDeviceMediaStore(
+                existingVideosByUri = existingVideosByUri,
+                existingFoldersByUri = existingFoldersByUri,
+                hiddenUris = hiddenUris,
+                showHiddenFiles = showHidden
+            )
             dao.replaceMediaStoreSnapshot(result.videos, result.folders)
             result.videos.size
         }
@@ -74,7 +80,8 @@ class MediaRepository(
             else -> {
                 val treeUri = Uri.parse(folder.treeUri)
                 val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return@withContext
-                val scanned = scanner.scanDocumentTree(rootDoc, folder.treeUri)
+                val showHidden = preferences.getShowHiddenFiles()
+                val scanned = scanner.scanDocumentTree(rootDoc, folder.treeUri, showHidden)
                 dao.insertVideosIgnore(scanned)
                 dao.upsertFolder(
                     folder.copy(
@@ -84,6 +91,49 @@ class MediaRepository(
                     )
                 )
             }
+        }
+    }
+
+    suspend fun addSafFolder(treeUri: Uri): FolderEntity? = withContext(Dispatchers.IO) {
+        runCatching {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            val uriStr = treeUri.toString()
+            val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return@withContext null
+            val showHidden = preferences.getShowHiddenFiles()
+            val scanned = scanner.scanDocumentTree(rootDoc, uriStr, showHidden)
+            val existing = dao.getFoldersOnce()
+            val existingFolder = existing.firstOrNull { it.treeUri == uriStr }
+            val folder = FolderEntity(
+                treeUri = uriStr,
+                name = rootDoc.name?.takeIf { it.isNotBlank() } ?: "Custom Folder",
+                colorIndex = existingFolder?.colorIndex ?: (existing.size % com.example.ui.theme.FolderPalette.size),
+                videoCount = scanned.size,
+                totalDurationMs = scanned.sumOf { it.durationMs },
+                addedAt = existingFolder?.addedAt ?: System.currentTimeMillis()
+            )
+            dao.upsertFolder(folder)
+            if (scanned.isNotEmpty()) {
+                dao.insertVideosIgnore(scanned)
+            }
+            preferences.addSafFolderUri(uriStr)
+            folder
+        }.getOrNull()
+    }
+
+    suspend fun removeSafFolder(treeUri: String) = withContext(Dispatchers.IO) {
+        preferences.removeSafFolderUri(treeUri)
+        dao.deleteVideosInFolder(treeUri)
+        dao.deleteFolder(treeUri)
+        runCatching {
+            context.contentResolver.releasePersistableUriPermission(
+                Uri.parse(treeUri),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
         }
     }
 
@@ -197,6 +247,35 @@ class MediaRepository(
         data object Failed : VaultMoveOutcome()
     }
 
+    sealed class VaultBatchMoveOutcome {
+        data class Success(val movedCount: Int, val originalDeleted: Boolean) : VaultBatchMoveOutcome()
+        data class PendingDelete(
+            val intentSender: android.content.IntentSender,
+            val vaultItems: List<VaultVideoEntity>,
+            val originalVideos: List<VideoEntity>
+        ) : VaultBatchMoveOutcome()
+        data object Failed : VaultBatchMoveOutcome()
+    }
+
+    suspend fun clearWatchHistory() = withContext(Dispatchers.IO) {
+        dao.clearAllPlaybackProgress()
+        preferences.clearWatchHistoryPrefs()
+    }
+
+    suspend fun hideFolder(treeUri: String) = withContext(Dispatchers.IO) {
+        preferences.addHiddenFolderUri(treeUri)
+    }
+
+    suspend fun hideVideos(uris: List<String>) = withContext(Dispatchers.IO) {
+        if (uris.isNotEmpty()) {
+            preferences.addHiddenVideoUris(uris)
+        }
+    }
+
+    suspend fun renameTitle(uriKey: String, newTitle: String) = withContext(Dispatchers.IO) {
+        preferences.setRenamedTitle(uriKey, newTitle)
+    }
+
     suspend fun moveVideoToVaultDetailed(video: VideoEntity): VaultMoveOutcome = withContext(Dispatchers.IO) {
         runCatching {
             val uri = Uri.parse(video.uri)
@@ -231,18 +310,73 @@ class MediaRepository(
         }.getOrDefault(VaultMoveOutcome.Failed)
     }
 
-    suspend fun finalizePendingVaultMove(vaultItem: VaultVideoEntity, originalVideo: VideoEntity) =
+    suspend fun moveVideosToVaultBatch(videos: List<VideoEntity>): VaultBatchMoveOutcome =
         withContext(Dispatchers.IO) {
-            dao.upsertVaultVideo(vaultItem)
-            dao.removeVideoFromAllPlaylists(originalVideo.uri)
-            dao.deleteVideo(originalVideo.uri)
-            originalVideo.folderUri?.let { refreshFolderCount(it) }
+            if (videos.isEmpty()) return@withContext VaultBatchMoveOutcome.Failed
+            val encryptedItems = mutableListOf<VaultVideoEntity>()
+            val succeededVideos = mutableListOf<VideoEntity>()
+            for (video in videos) {
+                val uri = runCatching { Uri.parse(video.uri) }.getOrNull() ?: continue
+                val encrypted = runCatching {
+                    vaultManager.encryptVideoIntoVault(
+                        sourceUri = uri,
+                        title = video.title,
+                        durationMs = video.durationMs,
+                        sizeBytes = video.sizeBytes,
+                        width = video.width,
+                        height = video.height
+                    )
+                }.getOrNull()
+                if (encrypted != null) {
+                    encryptedItems.add(encrypted)
+                    succeededVideos.add(video)
+                }
+            }
+            if (encryptedItems.isEmpty()) return@withContext VaultBatchMoveOutcome.Failed
+
+            val uris = succeededVideos.map { Uri.parse(it.uri) }
+            when (val del = vaultManager.deleteOriginalsBatch(uris)) {
+                is com.example.data.vault.DeleteOriginalResult.Deleted -> {
+                    finalizePendingBatchVaultMove(encryptedItems, succeededVideos)
+                    VaultBatchMoveOutcome.Success(encryptedItems.size, originalDeleted = true)
+                }
+                is com.example.data.vault.DeleteOriginalResult.PendingPermission -> {
+                    VaultBatchMoveOutcome.PendingDelete(del.intentSender, encryptedItems, succeededVideos)
+                }
+                is com.example.data.vault.DeleteOriginalResult.Unavailable -> {
+                    finalizePendingBatchVaultMove(encryptedItems, succeededVideos)
+                    VaultBatchMoveOutcome.Success(encryptedItems.size, originalDeleted = false)
+                }
+            }
         }
 
-    suspend fun rollbackPendingVaultMove(vaultItem: VaultVideoEntity) = withContext(Dispatchers.IO) {
-        vaultManager.deleteVaultItemFiles(vaultItem)
-        dao.deleteVaultVideo(vaultItem.id)
+    suspend fun finalizePendingVaultMove(vaultItem: VaultVideoEntity, originalVideo: VideoEntity) =
+        finalizePendingBatchVaultMove(listOf(vaultItem), listOf(originalVideo))
+
+    suspend fun finalizePendingBatchVaultMove(
+        vaultItems: List<VaultVideoEntity>,
+        originalVideos: List<VideoEntity>
+    ) = withContext(Dispatchers.IO) {
+        val affectedFolders = mutableSetOf<String>()
+        vaultItems.forEach { dao.upsertVaultVideo(it) }
+        originalVideos.forEach { video ->
+            dao.removeVideoFromAllPlaylists(video.uri)
+            dao.deleteVideo(video.uri)
+            video.folderUri?.let { affectedFolders.add(it) }
+        }
+        affectedFolders.forEach { refreshFolderCount(it) }
     }
+
+    suspend fun rollbackPendingVaultMove(vaultItem: VaultVideoEntity) =
+        rollbackPendingBatchVaultMove(listOf(vaultItem))
+
+    suspend fun rollbackPendingBatchVaultMove(vaultItems: List<VaultVideoEntity>) =
+        withContext(Dispatchers.IO) {
+            vaultItems.forEach { item ->
+                vaultManager.deleteVaultItemFiles(item)
+                dao.deleteVaultVideo(item.id)
+            }
+        }
 
     suspend fun importUrisToVault(uris: List<Uri>): Int = withContext(Dispatchers.IO) {
         var count = 0

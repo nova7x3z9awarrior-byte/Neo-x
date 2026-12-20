@@ -75,14 +75,25 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.VideoFile
 import androidx.fragment.app.FragmentActivity
 import com.example.data.local.VaultVideoEntity
+import com.example.data.local.VideoEntity
 import com.example.data.vault.BiometricHelper
 import com.example.data.vault.PrivateVaultManager
 import com.example.player.SortOrder
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaPillSwitch
+import com.example.ui.theme.NexaSelectionCheckbox
 import com.example.ui.theme.NexaTheme
+import com.example.ui.theme.onAccentColor
+import com.example.utils.formatDurationMs
+import com.example.utils.formatFileSize
 
 @Composable
 fun PrivateVaultScreen(
@@ -94,6 +105,7 @@ fun PrivateVaultScreen(
     vaultSearchQuery: String,
     lockoutRemainingMs: Long,
     vaultVideos: List<VaultVideoEntity>,
+    libraryVideos: List<VideoEntity> = emptyList(),
     isBusy: Boolean,
     vaultError: String?,
     accentColor: Color,
@@ -111,6 +123,7 @@ fun PrivateVaultScreen(
     onSortOrderChange: (SortOrder) -> Unit,
     onLockVault: () -> Unit,
     onImportPickedVideos: (List<Uri>) -> Unit,
+    onImportLibraryVideos: (List<VideoEntity>) -> Unit = {},
     onPlayVaultVideo: (VaultVideoEntity) -> Unit,
     onRestoreVaultVideo: (VaultVideoEntity) -> Unit,
     onRestoreVaultVideos: (List<VaultVideoEntity>) -> Unit,
@@ -140,6 +153,8 @@ fun PrivateVaultScreen(
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val isSelectionMode = selectedIds.isNotEmpty()
     var showSortSheet by remember { mutableStateOf(false) }
+    var showAddOptionsSheet by remember { mutableStateOf(false) }
+    var showLibraryPickerSheet by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
     var showChangePinDialog by remember { mutableStateOf(false) }
     var showRecoveryKeyDialog by remember { mutableStateOf(false) }
@@ -147,6 +162,8 @@ fun PrivateVaultScreen(
     var autoPromptedBio by remember { mutableStateOf(false) }
 
     when {
+        showLibraryPickerSheet -> BackHandler { showLibraryPickerSheet = false }
+        showAddOptionsSheet -> BackHandler { showAddOptionsSheet = false }
         showSortSheet -> BackHandler { showSortSheet = false }
         isSelectionMode -> BackHandler { selectedIds = emptySet() }
         else -> BackHandler { onBack() }
@@ -504,7 +521,7 @@ fun PrivateVaultScreen(
         }
 
         // + FAB when unlocked
-        if (!isVaultLocked && hasVaultPin && !isSelectionMode && !showSortSheet) {
+        if (!isVaultLocked && hasVaultPin && !isSelectionMode && !showSortSheet && !showAddOptionsSheet && !showLibraryPickerSheet) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -514,12 +531,47 @@ fun PrivateVaultScreen(
                     .size(56.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(accentColor)
-                    .clickable(onClick = ::launchVideoPicker)
+                    .clickable { showAddOptionsSheet = true }
                     .testTag("vault_add_fab"),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = "Import videos to vault", tint = Color.White, modifier = Modifier.size(26.dp))
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Import videos to vault",
+                    tint = onAccentColor(accentColor),
+                    modifier = Modifier.size(26.dp)
+                )
             }
+        }
+
+        // Add Options Bottom Sheet
+        if (showAddOptionsSheet) {
+            VaultAddOptionsSheet(
+                libraryCount = libraryVideos.size,
+                accentColor = accentColor,
+                onPickLibrary = {
+                    showAddOptionsSheet = false
+                    showLibraryPickerSheet = true
+                },
+                onPickGallery = {
+                    showAddOptionsSheet = false
+                    launchVideoPicker()
+                },
+                onDismiss = { showAddOptionsSheet = false }
+            )
+        }
+
+        // In-App KinoX Library Picker Bottom Sheet
+        if (showLibraryPickerSheet) {
+            VaultLibraryPickerSheet(
+                videos = libraryVideos,
+                accentColor = accentColor,
+                onConfirm = { chosen ->
+                    showLibraryPickerSheet = false
+                    if (chosen.isNotEmpty()) onImportLibraryVideos(chosen)
+                },
+                onDismiss = { showLibraryPickerSheet = false }
+            )
         }
 
         // Sort Bottom Sheet
@@ -731,75 +783,82 @@ private fun VaultSortSheet(
     val backdropInteraction = remember { MutableInteractionSource() }
     val sheetInteraction = remember { MutableInteractionSource() }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.48f))
-            .clickable(interactionSource = backdropInteraction, indication = null, onClick = onDismiss)
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Column(
+        Box(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
-                .background(palette.surfaceElevated)
-                .border(1.dp, palette.borderPopover, RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
-                .clickable(interactionSource = sheetInteraction, indication = null, onClick = {})
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 24.dp, vertical = 14.dp)
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.48f))
+                .clickable(interactionSource = backdropInteraction, indication = null, onClick = onDismiss)
         ) {
-            Box(
+            Column(
                 modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(bottom = 14.dp)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(palette.lineSubtle)
-            )
-            Text(
-                text = "Sort Vault",
-                fontFamily = InterFamily,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = palette.inkSecondary,
-                modifier = Modifier.padding(bottom = 10.dp)
-            )
-            SortOrder.entries.forEach { order ->
-                val selected = order == currentOrder
-                Row(
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+                    .background(palette.surfaceElevated)
+                    .clickable(interactionSource = sheetInteraction, indication = null, onClick = {})
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = 24.dp, vertical = 14.dp)
+            ) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 46.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) palette.accentSoft else Color.Transparent)
-                        .clickable { onSelect(order) }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
+                        .align(Alignment.CenterHorizontally)
+                        .padding(bottom = 14.dp)
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(palette.lineSubtle)
+                )
+                Text(
+                    text = "Sort Vault",
+                    fontFamily = InterFamily,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.inkSecondary,
+                    modifier = Modifier.padding(bottom = 10.dp)
+                )
+                SortOrder.entries.forEach { order ->
+                    val selected = order == currentOrder
+                    Row(
                         modifier = Modifier
-                            .size(20.dp)
-                            .border(2.dp, if (selected) accentColor else palette.inkSecondary.copy(alpha = 0.6f), CircleShape),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .heightIn(min = 46.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) palette.accentSoft else Color.Transparent)
+                            .clickable { onSelect(order) }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (selected) {
-                            Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(accentColor))
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .border(2.dp, if (selected) accentColor else palette.inkSecondary.copy(alpha = 0.6f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selected) {
+                                Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(accentColor))
+                            }
                         }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Text(
+                            text = order.label,
+                            fontFamily = InterFamily,
+                            fontSize = 14.5.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) accentColor else palette.inkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Text(
-                        text = order.label,
-                        fontFamily = InterFamily,
-                        fontSize = 14.5.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) accentColor else palette.inkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
+                Spacer(modifier = Modifier.height(6.dp))
             }
-            Spacer(modifier = Modifier.height(6.dp))
         }
     }
 }
@@ -952,3 +1011,343 @@ private fun ChangePinDialog(
         }
     )
 }
+
+@Composable
+private fun VaultAddOptionsSheet(
+    libraryCount: Int,
+    accentColor: Color,
+    onPickLibrary: () -> Unit,
+    onPickGallery: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = NexaTheme.colors
+    val backdropInteraction = remember { MutableInteractionSource() }
+    val sheetInteraction = remember { MutableInteractionSource() }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.52f))
+                .clickable(interactionSource = backdropInteraction, indication = null, onClick = onDismiss)
+        ) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+                    .background(palette.surfaceElevated)
+                    .clickable(interactionSource = sheetInteraction, indication = null, onClick = {})
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
+            ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(bottom = 14.dp)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(palette.lineSubtle)
+            )
+            Text(
+                text = "Add to Private Vault",
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.5.sp,
+                color = palette.inkPrimary,
+                modifier = Modifier.padding(bottom = 12.dp)
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 54.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.pillBg)
+                    .border(1.dp, palette.borderPopover, RoundedCornerShape(14.dp))
+                    .clickable(onClick = onPickLibrary)
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .testTag("vault_add_from_library"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.accentSoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = accentColor, modifier = Modifier.size(19.dp))
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Import from KinoX Library",
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = palette.inkPrimary
+                    )
+                    Text(
+                        text = "$libraryCount video${if (libraryCount == 1) "" else "s"} available • encrypt & move",
+                        fontFamily = InterFamily,
+                        fontSize = 12.sp,
+                        color = palette.inkSecondary
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 54.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.pillBg)
+                    .border(1.dp, palette.borderPopover, RoundedCornerShape(14.dp))
+                    .clickable(onClick = onPickGallery)
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .testTag("vault_add_from_gallery"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.surfaceHover),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = palette.inkPrimary, modifier = Modifier.size(19.dp))
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Pick from Device Gallery",
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = palette.inkPrimary
+                    )
+                    Text(
+                        text = "Import via system Android photo picker",
+                        fontFamily = InterFamily,
+                        fontSize = 12.sp,
+                        color = palette.inkSecondary
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+    }
+}
+
+@Composable
+private fun VaultLibraryPickerSheet(
+    videos: List<VideoEntity>,
+    accentColor: Color,
+    onConfirm: (List<VideoEntity>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = NexaTheme.colors
+    val backdropInteraction = remember { MutableInteractionSource() }
+    val sheetInteraction = remember { MutableInteractionSource() }
+    var search by remember { mutableStateOf("") }
+    var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    val filtered = remember(videos, search) {
+        val q = search.trim()
+        if (q.isEmpty()) videos else videos.filter { it.title.contains(q, ignoreCase = true) }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.56f))
+                .clickable(interactionSource = backdropInteraction, indication = null, onClick = onDismiss)
+        ) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .heightIn(max = 560.dp)
+                    .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+                    .background(palette.surfaceElevated)
+                    .clickable(interactionSource = sheetInteraction, indication = null, onClick = {})
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
+            ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(bottom = 12.dp)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(palette.lineSubtle)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Select Videos (${selectedUris.size})",
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.5.sp,
+                    color = palette.inkPrimary
+                )
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel", fontFamily = InterFamily, color = palette.inkSecondary)
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.pillBg)
+                    .border(1.dp, palette.borderPopover, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.inkSecondary, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (search.isEmpty()) {
+                        Text("Search library videos...", fontFamily = InterFamily, fontSize = 13.sp, color = palette.inkSecondary)
+                    }
+                    BasicTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        singleLine = true,
+                        cursorBrush = SolidColor(accentColor),
+                        textStyle = TextStyle(fontFamily = InterFamily, fontSize = 13.sp, color = palette.inkPrimary),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            if (filtered.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (videos.isEmpty()) "No library videos available" else "No matching videos",
+                        fontFamily = InterFamily,
+                        fontSize = 13.5.sp,
+                        color = palette.inkSecondary
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(filtered, key = { it.uri }) { video ->
+                        val checked = video.uri in selectedUris
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (checked) palette.accentSoft else Color.Transparent)
+                                .clickable {
+                                    selectedUris = if (checked) selectedUris - video.uri else selectedUris + video.uri
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            NexaSelectionCheckbox(
+                                isSelected = checked,
+                                accentColor = accentColor
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.VideoFile,
+                                contentDescription = null,
+                                tint = palette.inkSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = video.title,
+                                    fontFamily = InterFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 13.5.sp,
+                                    color = palette.inkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val dur = if (video.durationMs > 0L) formatDurationMs(video.durationMs) else ""
+                                val sz = if (video.sizeBytes > 0L) formatFileSize(video.sizeBytes) else ""
+                                val meta = listOf(dur, sz).filter { it.isNotEmpty() }.joinToString(" · ")
+                                if (meta.isNotEmpty()) {
+                                    Text(
+                                        text = meta,
+                                        fontFamily = InterFamily,
+                                        fontSize = 11.5.sp,
+                                        color = palette.inkSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (selectedUris.isNotEmpty()) accentColor else palette.pillBg)
+                    .clickable(enabled = selectedUris.isNotEmpty()) {
+                        onConfirm(videos.filter { it.uri in selectedUris })
+                    }
+                    .testTag("vault_library_import_confirm"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (selectedUris.isEmpty()) "Select videos to move" else "Move ${selectedUris.size} to Vault",
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    color = if (selectedUris.isNotEmpty()) onAccentColor(accentColor) else palette.inkSecondary
+                )
+            }
+        }
+    }
+    }
+}
+

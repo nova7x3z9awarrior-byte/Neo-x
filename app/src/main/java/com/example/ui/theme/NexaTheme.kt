@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -32,17 +33,20 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 
 @Immutable
 data class NexaPalette(
     val isDark: Boolean,
     val bgPlain: Color,
+    val cardBg: Color,
     val surfaceElevated: Color,
     val surfaceHover: Color,
     val pillBg: Color,
     val pillActiveBg: Color,
     val pillActiveInk: Color,
     val inkPrimary: Color,
+    val inkSilver: Color,
     val inkSecondary: Color,
     val lineSubtle: Color,
     val borderPopover: Color,
@@ -50,51 +54,59 @@ data class NexaPalette(
     val toggleOff: Color,
     val accent: Color,
     val accentSoft: Color,
-    val onAccent: Color = Color.White,
-    val danger: Color = if (isDark) Color(0xFFFF5A5F) else Color(0xFFDC2626)
+    val onAccent: Color,
+    val danger: Color
 )
 
 fun buildNexaPalette(isDark: Boolean, accent: Color): NexaPalette =
     if (isDark) {
         NexaPalette(
             isDark = true,
-            bgPlain = Color(0xFF0F0F11),
-            surfaceElevated = Color(0xFF18181B),
-            surfaceHover = Color(0xFF222226),
-            pillBg = Color(0xFF1E1E22),
-            pillActiveBg = Color(0xFFFFFFFF),
-            pillActiveInk = Color(0xFF0F0F11),
-            inkPrimary = Color(0xFFF5F5F7),
-            inkSecondary = Color(0xFFA1A1AA),
-            lineSubtle = Color(0xFF26262A),
-            borderPopover = Color(0xFF34343A),
-            thumbBg = Color(0xFF1A1A1E),
-            toggleOff = Color(0xFF3A3A40),
+            bgPlain = Color(0xFF0A0A0A),
+            cardBg = Color(0xFF121316),
+            surfaceElevated = Color(0xFF151618),
+            surfaceHover = Color(0xFF1D1F22),
+            pillBg = Color(0xFF151618),
+            pillActiveBg = accent,
+            pillActiveInk = onAccentColor(accent),
+            inkPrimary = Color(0xFFF7F7F1),
+            inkSilver = Color(0xFFC9D0D6),
+            inkSecondary = Color(0xFF6F7780),
+            lineSubtle = Color(0xFF16181B),
+            borderPopover = Color(0xFF222428),
+            thumbBg = Color(0xFF16181B),
+            toggleOff = Color(0xFF2E3238),
             accent = accent,
-            accentSoft = accent.copy(alpha = 0.18f)
+            accentSoft = accent.copy(alpha = 0.14f),
+            onAccent = onAccentColor(accent),
+            danger = Color(0xFFFF3E5E)
         )
     } else {
         NexaPalette(
             isDark = false,
-            bgPlain = Color(0xFFFFFFFF),
-            surfaceElevated = Color(0xFFF4F4F6),
-            surfaceHover = Color(0xFFEAEAEF),
-            pillBg = Color(0xFFF2F2F5),
+            bgPlain = Color(0xFFF7F7F5),
+            cardBg = Color(0xFFFFFFFF),
+            surfaceElevated = Color(0xFFFFFFFF),
+            surfaceHover = Color(0xFFECECEE),
+            pillBg = Color(0xFFEFEFF2),
             pillActiveBg = Color(0xFF111114),
             pillActiveInk = Color(0xFFFFFFFF),
             inkPrimary = Color(0xFF111114),
-            inkSecondary = Color(0xFF63636B),
+            inkSilver = Color(0xFF45494F),
+            inkSecondary = Color(0xFF6B7280),
             lineSubtle = Color(0xFFE5E5EA),
-            borderPopover = Color(0xFFD4D4DC),
-            thumbBg = Color(0xFFEFEFF3),
+            borderPopover = Color(0xFFD6D8DE),
+            thumbBg = Color(0xFFEAEAEF),
             toggleOff = Color(0xFFD1D1D6),
             accent = accent,
-            accentSoft = accent.copy(alpha = 0.12f)
+            accentSoft = accent.copy(alpha = 0.16f),
+            onAccent = onAccentColor(accent),
+            danger = Color(0xFFE11D48)
         )
     }
 
 val LocalNexaPalette = staticCompositionLocalOf {
-    buildNexaPalette(isDark = true, accent = AccentPreset.ORANGE.color)
+    buildNexaPalette(isDark = true, accent = AccentPreset.ACID_LIME.color)
 }
 
 object NexaTheme {
@@ -105,112 +117,117 @@ object NexaTheme {
 }
 
 /**
- * Custom FolderIconDrawable equivalent rendered in Compose Canvas.
- * Matches NexaTheme.FolderIconDrawable(darkMode, highlighted, accentColor).
+ * Exact HTML 50dp × 50dp rounded-13dp folder icon rendered in Compose Canvas.
+ * Supports deterministic curated gradient pairs matching the HTML reference.
  */
 @Composable
 fun NexaFolderIcon(
     darkMode: Boolean,
     highlighted: Boolean,
     accentColor: Color,
-    modifier: Modifier = Modifier.size(48.dp)
+    colorIndex: Int = 0,
+    modifier: Modifier = Modifier.size(50.dp)
 ) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val backColor = when {
-            highlighted -> accentColor.copy(alpha = 0.72f)
-            darkMode -> Color(0xFF2E2E34)
-            else -> Color(0xFFD2D2DA)
-        }
-        val frontColor = when {
-            highlighted -> accentColor
-            darkMode -> Color(0xFF3E3E46)
-            else -> Color(0xFFE4E4EC)
-        }
-        val tabHighlight = if (highlighted) {
-            Color.White.copy(alpha = 0.18f)
-        } else if (darkMode) {
-            Color.White.copy(alpha = 0.08f)
+    val pair = remember(colorIndex, highlighted, accentColor) {
+        val safeIdx = abs(colorIndex) % FolderGradientPairs.size
+        val base = FolderGradientPairs[safeIdx]
+        if (highlighted) {
+            accentColor to accentColor.copy(alpha = 0.72f)
         } else {
-            Color.White.copy(alpha = 0.45f)
+            base
         }
+    }
 
-        // Folder back silhouette with raised left tab
-        val backPath = Path().apply {
-            val r = w * 0.10f
-            val topY = h * 0.12f
-            val tabEnd = w * 0.44f
-            val shoulderY = h * 0.24f
-            moveTo(0f, topY + r)
-            quadraticTo(0f, topY, r, topY)
-            lineTo(tabEnd - r * 0.35f, topY)
-            lineTo(tabEnd + w * 0.08f, shoulderY)
-            lineTo(w - r, shoulderY)
-            quadraticTo(w, shoulderY, w, shoulderY + r)
-            lineTo(w, h * 0.86f - r)
-            quadraticTo(w, h * 0.86f, w - r, h * 0.86f)
-            lineTo(r, h * 0.86f)
-            quadraticTo(0f, h * 0.86f, 0f, h * 0.86f - r)
+    Canvas(modifier = modifier) {
+        val sx = size.width / 56f
+        val sy = size.height / 56f
+        val outerFill = if (darkMode) Color(0xFF121316) else Color(0xFFF0F1F4)
+        val outerStroke = if (darkMode) Color(0xFF26292E) else Color(0xFFD2D5DC)
+        val frontFill = if (darkMode) Color(0xFF1B1D21) else Color(0xFFE1E4EA)
+        val bevelColor = if (darkMode) Color(0xFF2D3138) else Color(0xFFC5C9D2)
+
+        // Outer rounded square container (2,4,52,48 rx=13)
+        drawRoundRect(
+            color = outerFill,
+            topLeft = Offset(2f * sx, 4f * sy),
+            size = Size(52f * sx, 48f * sy),
+            cornerRadius = CornerRadius(13f * sx, 13f * sy)
+        )
+        drawRoundRect(
+            color = outerStroke,
+            topLeft = Offset(2f * sx, 4f * sy),
+            size = Size(52f * sx, 48f * sy),
+            cornerRadius = CornerRadius(13f * sx, 13f * sy),
+            style = Stroke(width = (1.5f * sx).coerceAtLeast(1f))
+        )
+
+        // Peeking gradient tab layer (5,7 -> 51,25 top rounded 10)
+        val gradBrush = Brush.linearGradient(
+            colors = listOf(pair.first, pair.second),
+            start = Offset(12f * sx, 4f * sy),
+            end = Offset(52f * sx, 24f * sy)
+        )
+        val tabPath = Path().apply {
+            moveTo(5f * sx, 17f * sy)
+            cubicTo(5f * sx, 11.477f * sy, 9.477f * sx, 7f * sy, 15f * sx, 7f * sy)
+            lineTo(41f * sx, 7f * sy)
+            cubicTo(46.523f * sx, 7f * sy, 51f * sx, 11.477f * sy, 51f * sx, 17f * sy)
+            lineTo(51f * sx, 25f * sy)
+            lineTo(5f * sx, 25f * sy)
             close()
         }
-        drawPath(backPath, color = backColor)
+        drawPath(tabPath, brush = gradBrush)
 
-        // Subtle inner paper strip visible between back and front flaps
-        drawRoundRect(
-            color = if (darkMode) Color(0xFF52525C) else Color(0xFFFFFFFF),
-            topLeft = Offset(w * 0.08f, h * 0.27f),
-            size = Size(w * 0.84f, h * 0.14f),
-            cornerRadius = CornerRadius(w * 0.04f, w * 0.04f)
-        )
-
-        // Front rounded flap
-        drawRoundRect(
-            color = frontColor,
-            topLeft = Offset(0f, h * 0.33f),
-            size = Size(w, h * 0.55f),
-            cornerRadius = CornerRadius(w * 0.10f, w * 0.10f)
-        )
-
-        // Top sheen on front flap
-        drawLine(
-            color = tabHighlight,
-            start = Offset(w * 0.10f, h * 0.355f),
-            end = Offset(w * 0.90f, h * 0.355f),
-            strokeWidth = (h * 0.032f).coerceAtLeast(1f),
-            cap = StrokeCap.Round
-        )
-
-        // Minimal play notch on highlighted folder
-        if (highlighted) {
-            val playPath = Path().apply {
-                val cx = w * 0.50f
-                val cy = h * 0.61f
-                val s = w * 0.11f
-                moveTo(cx - s * 0.55f, cy - s * 0.72f)
-                lineTo(cx + s * 0.85f, cy)
-                lineTo(cx - s * 0.55f, cy + s * 0.72f)
-                close()
-            }
-            drawPath(playPath, color = Color.White.copy(alpha = 0.92f))
+        // Front beveled flap (matches SVG path M4 21...)
+        val frontPath = Path().apply {
+            moveTo(4f * sx, 21f * sy)
+            cubicTo(4f * sx, 18.791f * sy, 5.791f * sx, 17f * sy, 8f * sx, 17f * sy)
+            lineTo(21.2f * sx, 17f * sy)
+            cubicTo(22.4f * sx, 17f * sy, 23.5f * sx, 17.55f * sy, 24.25f * sx, 18.5f * sy)
+            lineTo(26.4f * sx, 21.2f * sy)
+            cubicTo(27.15f * sx, 22.15f * sy, 28.25f * sx, 22.7f * sy, 29.45f * sx, 22.7f * sy)
+            lineTo(48f * sx, 22.7f * sy)
+            cubicTo(50.209f * sx, 22.7f * sy, 52f * sx, 24.491f * sy, 52f * sx, 26.7f * sy)
+            lineTo(52f * sx, 41f * sy)
+            cubicTo(52f * sx, 46.523f * sy, 47.523f * sx, 51f * sy, 42f * sx, 51f * sy)
+            lineTo(14f * sx, 51f * sy)
+            cubicTo(8.477f * sx, 51f * sy, 4f * sx, 46.523f * sy, 4f * sx, 41f * sy)
+            close()
         }
+        drawPath(frontPath, color = frontFill)
+
+        // Top bevel stroke
+        val bevelPath = Path().apply {
+            moveTo(4.5f * sx, 21f * sy)
+            cubicTo(4.5f * sx, 19.067f * sy, 6.067f * sx, 17.5f * sy, 8f * sx, 17.5f * sy)
+            lineTo(21.2f * sx, 17.5f * sy)
+            cubicTo(22.25f * sx, 17.5f * sy, 23.22f * sx, 17.98f * sy, 23.88f * sx, 18.81f * sy)
+            lineTo(26.03f * sx, 21.51f * sy)
+            cubicTo(26.86f * sx, 22.56f * sy, 28.12f * sx, 23.2f * sy, 29.45f * sx, 23.2f * sy)
+            lineTo(48f * sx, 23.2f * sy)
+            cubicTo(49.933f * sx, 23.2f * sy, 51.5f * sx, 24.767f * sy, 51.5f * sx, 26.7f * sy)
+        }
+        drawPath(
+            path = bevelPath,
+            color = bevelColor,
+            style = Stroke(width = (1f * sx).coerceAtLeast(1f))
+        )
     }
 }
 
-/**
- * Custom FolderPermissionIconDrawable equivalent rendered in Compose Canvas.
- */
 @Composable
 fun NexaFolderPermissionIcon(
     darkMode: Boolean,
     accentColor: Color,
     modifier: Modifier = Modifier.size(64.dp)
 ) {
+    val plusTint = onAccentColor(accentColor)
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         NexaFolderIcon(
             darkMode = darkMode,
             highlighted = false,
             accentColor = accentColor,
+            colorIndex = 0,
             modifier = Modifier.size(56.dp)
         )
         Canvas(modifier = Modifier.size(64.dp)) {
@@ -218,7 +235,7 @@ fun NexaFolderPermissionIcon(
             val cy = size.height * 0.70f
             val r = size.minDimension * 0.19f
             drawCircle(
-                color = if (darkMode) Color(0xFF0F0F11) else Color.White,
+                color = if (darkMode) Color(0xFF0A0A0A) else Color.White,
                 radius = r + 3.dp.toPx(),
                 center = Offset(cx, cy)
             )
@@ -227,20 +244,20 @@ fun NexaFolderPermissionIcon(
                 radius = r,
                 center = Offset(cx, cy)
             )
-            val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+            val strokeWidth = 2.dp.toPx()
             val pad = r * 0.42f
             drawLine(
-                color = Color.White,
+                color = plusTint,
                 start = Offset(cx - pad, cy),
                 end = Offset(cx + pad, cy),
-                strokeWidth = stroke.width,
+                strokeWidth = strokeWidth,
                 cap = StrokeCap.Round
             )
             drawLine(
-                color = Color.White,
+                color = plusTint,
                 start = Offset(cx, cy - pad),
                 end = Offset(cx, cy + pad),
-                strokeWidth = stroke.width,
+                strokeWidth = strokeWidth,
                 cap = StrokeCap.Round
             )
         }
@@ -248,8 +265,7 @@ fun NexaFolderPermissionIcon(
 }
 
 /**
- * Exact NexaTheme pill switch: 44dp x 24dp track, accent when on / toggleOff(dark) when off.
- * Zero animations, preserves >= 48dp accessible touch target.
+ * Exact 44dp x 24dp pill switch with zero animation and >=48dp touch target.
  */
 @Composable
 fun NexaPillSwitch(
@@ -266,7 +282,11 @@ fun NexaPillSwitch(
         checked -> accentColor
         else -> palette.toggleOff
     }
-    val thumbColor = if (enabled) Color.White else Color.White.copy(alpha = 0.7f)
+    val thumbColor = when {
+        checked && enabled -> onAccentColor(accentColor)
+        enabled -> Color(0xFFF7F7F1)
+        else -> Color.White.copy(alpha = 0.6f)
+    }
     val trackWidth: Dp = 44.dp
     val trackHeight: Dp = 24.dp
 
@@ -301,3 +321,103 @@ fun NexaPillSwitch(
         }
     }
 }
+
+/**
+ * Rounded-square multi-select checkbox matching the selection screenshot:
+ * 22dp, 6dp corner radius, muted gray outline unselected, active accent fill + checkmark when selected.
+ */
+@Composable
+fun NexaSelectionCheckbox(
+    isSelected: Boolean,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val palette = NexaTheme.colors
+    val shape = remember { RoundedCornerShape(6.dp) }
+    val unselectedBorder = if (palette.isDark) Color(0xFF5A5E66) else palette.borderPopover
+    Box(
+        modifier = modifier
+            .size(22.dp)
+            .clip(shape)
+            .background(if (isSelected) accentColor else Color.Transparent)
+            .then(
+                if (isSelected) Modifier
+                else Modifier.padding(0.dp)
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(22.dp)) {
+            val strokePx = 1.8.dp.toPx()
+            val radiusPx = 6.dp.toPx()
+            if (!isSelected) {
+                drawRoundRect(
+                    color = unselectedBorder,
+                    topLeft = Offset(strokePx / 2f, strokePx / 2f),
+                    size = Size(size.width - strokePx, size.height - strokePx),
+                    cornerRadius = CornerRadius(radiusPx, radiusPx),
+                    style = Stroke(width = strokePx)
+                )
+            } else {
+                val checkInk = onAccentColor(accentColor)
+                val path = Path().apply {
+                    moveTo(size.width * 0.25f, size.height * 0.52f)
+                    lineTo(size.width * 0.43f, size.height * 0.70f)
+                    lineTo(size.width * 0.76f, size.height * 0.34f)
+                }
+                drawPath(
+                    path = path,
+                    color = checkInk,
+                    style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Folder-with-lock outline vector icon matching selection header screenshot.
+ */
+@Composable
+fun NexaFolderLockIcon(
+    tint: Color,
+    modifier: Modifier = Modifier.size(22.dp)
+) {
+    Canvas(modifier = modifier) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val stroke = 1.9f * sx
+
+        val folderPath = Path().apply {
+            moveTo(2.5f * sx, 6.5f * sy)
+            quadraticTo(2.5f * sx, 4.5f * sy, 4.5f * sx, 4.5f * sy)
+            lineTo(9.2f * sx, 4.5f * sy)
+            lineTo(11.3f * sx, 6.8f * sy)
+            lineTo(19.5f * sx, 6.8f * sy)
+            quadraticTo(21.5f * sx, 6.8f * sy, 21.5f * sx, 8.8f * sy)
+            lineTo(21.5f * sx, 17.5f * sy)
+            quadraticTo(21.5f * sx, 19.5f * sy, 19.5f * sx, 19.5f * sy)
+            lineTo(4.5f * sx, 19.5f * sy)
+            quadraticTo(2.5f * sx, 19.5f * sy, 2.5f * sx, 17.5f * sy)
+            close()
+        }
+        drawPath(folderPath, color = tint, style = Stroke(width = stroke))
+
+        // Inner padlock body + shackle in lower-right inside folder
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(13.2f * sx, 13.0f * sy),
+            size = Size(5.6f * sx, 4.2f * sy),
+            cornerRadius = CornerRadius(1.0f * sx, 1.0f * sy)
+        )
+        drawArc(
+            color = tint,
+            startAngle = 180f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(14.3f * sx, 10.2f * sy),
+            size = Size(3.4f * sx, 3.6f * sy),
+            style = Stroke(width = 1.4f * sx, cap = StrokeCap.Round)
+        )
+    }
+}
+
