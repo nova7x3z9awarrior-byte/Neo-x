@@ -1,44 +1,62 @@
 package com.example.ui.screens.vault
 
+import android.app.Activity
 import android.graphics.Bitmap
 import android.net.Uri
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockReset
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,46 +64,114 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.fragment.app.FragmentActivity
 import com.example.data.local.VaultVideoEntity
-import com.example.ui.theme.InkOnAccent
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SignalCoral
-import com.example.ui.theme.SurfaceBorder
-import com.example.ui.theme.SurfaceElevated
+import com.example.data.vault.BiometricHelper
+import com.example.data.vault.PrivateVaultManager
+import com.example.player.SortOrder
+import com.example.ui.theme.InterFamily
+import com.example.ui.theme.NexaPillSwitch
+import com.example.ui.theme.NexaTheme
 
 @Composable
 fun PrivateVaultScreen(
     hasVaultPin: Boolean,
     isVaultLocked: Boolean,
+    vaultBiometricEnabled: Boolean,
+    hasRecoverySecret: Boolean,
+    vaultSortOrder: SortOrder,
+    vaultSearchQuery: String,
+    lockoutRemainingMs: Long,
     vaultVideos: List<VaultVideoEntity>,
     isBusy: Boolean,
     vaultError: String?,
     accentColor: Color,
     loadThumbnail: suspend (VaultVideoEntity) -> Bitmap?,
-    onSetupPin: (String) -> Unit,
+    onSetupPin: (String, String) -> Unit,
     onUnlockPin: (String) -> Unit,
+    onUnlockWithBiometric: () -> Unit,
     onChangePin: (String, String, (Boolean) -> Unit) -> Unit,
+    onUpdateRecoverySecret: (String, (Boolean) -> Unit) -> Unit,
+    onResetPinWithRecovery: (String, String, (Boolean) -> Unit) -> Unit,
+    onResetPinWithBiometric: (String, (Boolean) -> Unit) -> Unit,
+    onToggleVaultBiometric: (Boolean) -> Unit,
+    onRefreshLockout: () -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onSortOrderChange: (SortOrder) -> Unit,
     onLockVault: () -> Unit,
     onImportPickedVideos: (List<Uri>) -> Unit,
     onPlayVaultVideo: (VaultVideoEntity) -> Unit,
     onRestoreVaultVideo: (VaultVideoEntity) -> Unit,
+    onRestoreVaultVideos: (List<VaultVideoEntity>) -> Unit,
     onDeleteVaultVideo: (VaultVideoEntity) -> Unit,
+    onDeleteVaultVideos: (List<VaultVideoEntity>) -> Unit,
     onClearError: () -> Unit,
+    onPickerError: (String) -> Unit = {},
     onSuppressNextAutoLock: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BackHandler { onBack() }
+    val palette = NexaTheme.colors
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val fragActivity = context as? FragmentActivity
+    val biometricAvailable = remember(context) { BiometricHelper.canUseBiometricWeak(context) }
 
+    // Block screenshots & recents thumbnails while inside Private Vault
+    DisposableEffect(activity) {
+        val window = activity?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val isSelectionMode = selectedIds.isNotEmpty()
+    var showSortSheet by remember { mutableStateOf(false) }
+    var showInfoDialog by remember { mutableStateOf(false) }
     var showChangePinDialog by remember { mutableStateOf(false) }
+    var showRecoveryKeyDialog by remember { mutableStateOf(false) }
+    var confirmBulkDelete by remember { mutableStateOf(false) }
+    var autoPromptedBio by remember { mutableStateOf(false) }
+
+    when {
+        showSortSheet -> BackHandler { showSortSheet = false }
+        isSelectionMode -> BackHandler { selectedIds = emptySet() }
+        else -> BackHandler { onBack() }
+    }
+
+    // Auto-prompt biometric when opening locked Vault with biometric enabled
+    LaunchedEffect(hasVaultPin, isVaultLocked, vaultBiometricEnabled, biometricAvailable) {
+        onRefreshLockout()
+        if (hasVaultPin && isVaultLocked && vaultBiometricEnabled && biometricAvailable && !autoPromptedBio) {
+            autoPromptedBio = true
+            fragActivity?.let { act ->
+                BiometricHelper.promptBiometric(
+                    activity = act,
+                    title = "Unlock Private Vault",
+                    subtitle = "Confirm biometric to access encrypted videos",
+                    negativeButtonText = "Use PIN",
+                    onSuccess = { onUnlockWithBiometric() },
+                    onCancelOrError = { err -> if (err != null) onPickerError(err) }
+                )
+            }
+        }
+        if (!isVaultLocked) {
+            autoPromptedBio = false
+        }
+    }
 
     val mediaPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia()
@@ -93,166 +179,494 @@ fun PrivateVaultScreen(
         if (uris.isNotEmpty()) onImportPickedVideos(uris)
     }
 
-    Column(
+    fun launchVideoPicker() {
+        onSuppressNextAutoLock()
+        runCatching {
+            mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+        }.onFailure {
+            onPickerError("Video picker is unavailable on this device.")
+        }
+    }
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(ObsidianBg)
-            .padding(horizontal = 18.dp)
+            .background(palette.bgPlain)
     ) {
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier.testTag("vault_back_button")
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = InkPrimary)
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Private Vault",
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                    color = InkPrimary
-                )
-                Text(
-                    text = if (isVaultLocked) "AES-256-GCM ENCRYPTED" else "${vaultVideos.size} SECURE VIDEOS",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
-                    color = accentColor
-                )
-            }
-            if (!isVaultLocked && hasVaultPin) {
-                IconButton(
-                    onClick = {
-                        onSuppressNextAutoLock()
-                        mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                    },
-                    modifier = Modifier.testTag("vault_add_button")
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Import videos to vault", tint = accentColor)
-                }
-                IconButton(
-                    onClick = { showChangePinDialog = true },
-                    modifier = Modifier.testTag("vault_change_pin_button")
-                ) {
-                    Icon(Icons.Rounded.LockReset, contentDescription = "Change PIN", tint = InkPrimary)
-                }
-                IconButton(
-                    onClick = onLockVault,
-                    modifier = Modifier.testTag("vault_lock_now_button")
-                ) {
-                    Icon(Icons.Rounded.Lock, contentDescription = "Lock Vault", tint = SignalCoral)
-                }
-            }
-        }
-
-        if (isBusy) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                CircularProgressIndicator(color = accentColor, strokeWidth = 2.5.dp, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(10.dp))
-                Text("Encrypting / decrypting securely...", style = MaterialTheme.typography.labelMedium, color = InkSecondary)
-            }
-        }
-
-        if (!isVaultLocked && hasVaultPin && !vaultError.isNullOrBlank()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 6.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(SurfaceElevated)
-                    .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = vaultError,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = InkPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(onClick = onClearError) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Dismiss message",
-                        tint = InkSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        }
-
-        if (!hasVaultPin || isVaultLocked) {
-            VaultPinGate(
-                isSetupMode = !hasVaultPin,
-                errorMessage = vaultError,
-                accentColor = accentColor,
-                onSubmitPin = { pin ->
-                    onClearError()
-                    if (!hasVaultPin) onSetupPin(pin) else onUnlockPin(pin)
-                },
-                onDigitTyped = onClearError
-            )
-        } else if (vaultVideos.isEmpty()) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(Icons.Rounded.Shield, contentDescription = null, tint = accentColor, modifier = Modifier.size(48.dp))
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(
-                    text = "Vault Is Empty",
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                    color = InkPrimary
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Import videos with + or move any video from your library into the AES-256-GCM encrypted vault.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = InkSecondary,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(22.dp))
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Top bar or multi-select bar
+            if (isSelectionMode && !isVaultLocked && hasVaultPin) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(accentColor)
-                        .clickable {
-                            onSuppressNextAutoLock()
-                            mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                        }
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                        .fillMaxWidth()
+                        .background(palette.surfaceElevated)
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, tint = InkOnAccent)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Import Videos", style = MaterialTheme.typography.labelLarge, color = InkOnAccent)
+                    IconButton(onClick = { selectedIds = emptySet() }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Cancel selection", tint = palette.inkPrimary)
+                    }
+                    Text(
+                        text = "${selectedIds.size} selected",
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 16.sp,
+                        color = palette.inkPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = {
+                        selectedIds = if (selectedIds.size == vaultVideos.size) emptySet()
+                        else vaultVideos.map { it.id }.toSet()
+                    }) {
+                        Icon(
+                            imageVector = Icons.Rounded.SelectAll,
+                            contentDescription = "Select all",
+                            tint = if (selectedIds.size == vaultVideos.size) accentColor else palette.inkPrimary
+                        )
+                    }
+                    IconButton(onClick = {
+                        val targets = vaultVideos.filter { it.id in selectedIds }
+                        selectedIds = emptySet()
+                        onRestoreVaultVideos(targets)
+                    }) {
+                        Icon(Icons.Rounded.LockOpen, contentDescription = "Restore selected", tint = palette.inkPrimary)
+                    }
+                    IconButton(onClick = { confirmBulkDelete = true }) {
+                        Icon(Icons.Rounded.DeleteForever, contentDescription = "Delete selected", tint = palette.danger)
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("vault_back_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = palette.inkPrimary)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Private Vault",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            color = palette.inkPrimary
+                        )
+                        Text(
+                            text = if (!hasVaultPin || isVaultLocked) {
+                                "AES-256-CTR • Hardware KeyStore"
+                            } else {
+                                "${vaultVideos.size} encrypted video${if (vaultVideos.size == 1) "" else "s"}"
+                            },
+                            fontFamily = InterFamily,
+                            fontSize = 11.5.sp,
+                            color = palette.inkSecondary
+                        )
+                    }
+                    if (!isVaultLocked && hasVaultPin) {
+                        IconButton(
+                            onClick = { showSortSheet = true },
+                            modifier = Modifier.testTag("vault_sort_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "Sort vault", tint = palette.inkPrimary)
+                        }
+                        IconButton(
+                            onClick = { showInfoDialog = true },
+                            modifier = Modifier.testTag("vault_info_button")
+                        ) {
+                            Icon(Icons.Rounded.Info, contentDescription = "Vault settings", tint = palette.inkPrimary)
+                        }
+                        IconButton(
+                            onClick = onLockVault,
+                            modifier = Modifier.testTag("vault_lock_now_button")
+                        ) {
+                            Icon(Icons.Rounded.Lock, contentDescription = "Lock Vault", tint = accentColor)
+                        }
+                    }
                 }
             }
-        } else {
-            LazyColumn(
-                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(vaultVideos, key = { it.id }, contentType = { "vault_video" }) { item ->
-                    VaultVideoRow(
-                        item = item,
-                        accentColor = accentColor,
-                        loadThumbnail = loadThumbnail,
-                        onPlay = { onPlayVaultVideo(item) },
-                        onRestore = { onRestoreVaultVideo(item) },
-                        onDelete = { onDeleteVaultVideo(item) }
+
+            HorizontalDivider(color = palette.lineSubtle, thickness = 0.8.dp)
+
+            if (isBusy) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    CircularProgressIndicator(color = accentColor, strokeWidth = 2.5.dp, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        "Encrypting / decrypting securely...",
+                        fontFamily = InterFamily,
+                        fontSize = 12.5.sp,
+                        color = palette.inkSecondary
                     )
-                    HorizontalDivider(color = SurfaceBorder.copy(alpha = 0.4f), thickness = 0.6.dp)
+                }
+            }
+
+            if (!isVaultLocked && hasVaultPin && !vaultError.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.surfaceElevated)
+                        .border(1.dp, palette.borderPopover, RoundedCornerShape(10.dp))
+                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = vaultError,
+                        fontFamily = InterFamily,
+                        fontSize = 12.5.sp,
+                        color = palette.inkPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onClearError) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Dismiss message",
+                            tint = palette.inkSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            if (!hasVaultPin || isVaultLocked) {
+                VaultPinGate(
+                    isSetupMode = !hasVaultPin,
+                    errorMessage = vaultError,
+                    lockoutRemainingMs = lockoutRemainingMs,
+                    biometricEnabled = vaultBiometricEnabled,
+                    biometricAvailable = biometricAvailable,
+                    accentColor = accentColor,
+                    onSetupComplete = { pin, recovery ->
+                        onClearError()
+                        onSetupPin(pin, recovery)
+                    },
+                    onUnlockPin = { pin ->
+                        onClearError()
+                        onUnlockPin(pin)
+                    },
+                    onTriggerBiometricUnlock = {
+                        fragActivity?.let { act ->
+                            BiometricHelper.promptBiometric(
+                                activity = act,
+                                title = "Unlock Private Vault",
+                                subtitle = "Confirm biometric to access encrypted videos",
+                                negativeButtonText = "Use PIN",
+                                onSuccess = { onUnlockWithBiometric() },
+                                onCancelOrError = { err -> if (err != null) onPickerError(err) }
+                            )
+                        }
+                    },
+                    onResetPinWithRecovery = onResetPinWithRecovery,
+                    onTriggerBiometricForgotReset = { newPin, onDone ->
+                        val act = fragActivity
+                        if (act == null) {
+                            onDone(false)
+                        } else {
+                            BiometricHelper.promptBiometric(
+                                activity = act,
+                                title = "Reset Vault PIN",
+                                subtitle = "Verify biometric to set a new PIN",
+                                negativeButtonText = "Cancel",
+                                onSuccess = { onResetPinWithBiometric(newPin, onDone) },
+                                onCancelOrError = { onDone(false) }
+                            )
+                        }
+                    },
+                    onLockoutExpired = onRefreshLockout,
+                    onDigitTyped = onClearError
+                )
+            } else {
+                // Unlocked Search Pill
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(palette.pillBg)
+                        .border(1.dp, palette.borderPopover, RoundedCornerShape(16.dp))
+                        .padding(start = 14.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Search, contentDescription = "Search vault", tint = palette.inkSecondary, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (vaultSearchQuery.isEmpty()) {
+                            Text(
+                                "Search encrypted videos...",
+                                fontFamily = InterFamily,
+                                fontSize = 13.5.sp,
+                                color = palette.inkSecondary
+                            )
+                        }
+                        BasicTextField(
+                            value = vaultSearchQuery,
+                            onValueChange = onSearchQueryChange,
+                            singleLine = true,
+                            cursorBrush = SolidColor(accentColor),
+                            textStyle = TextStyle(
+                                fontFamily = InterFamily,
+                                fontSize = 13.5.sp,
+                                color = palette.inkPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("vault_search_input")
+                        )
+                    }
+                    if (vaultSearchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchQueryChange("") }) {
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.surfaceElevated),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = palette.inkPrimary, modifier = Modifier.size(13.dp))
+                            }
+                        }
+                    }
+                }
+
+                if (vaultVideos.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(68.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(palette.accentSoft),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Shield, contentDescription = null, tint = accentColor, modifier = Modifier.size(34.dp))
+                        }
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = if (vaultSearchQuery.isNotBlank()) "No Matching Videos" else "Vault Is Empty",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 19.sp,
+                            color = palette.inkPrimary
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Tap + to encrypt videos with hardware-backed AES-256-CTR. Playback streams directly in memory with zero disk decryption.",
+                            fontFamily = InterFamily,
+                            fontSize = 13.sp,
+                            color = palette.inkSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 92.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(vaultVideos, key = { it.id }, contentType = { "vault_video" }) { item ->
+                            VaultVideoRow(
+                                item = item,
+                                isSelectionMode = isSelectionMode,
+                                isSelected = item.id in selectedIds,
+                                accentColor = accentColor,
+                                loadThumbnail = loadThumbnail,
+                                onPlay = { onPlayVaultVideo(item) },
+                                onToggleSelect = {
+                                    selectedIds = if (item.id in selectedIds) selectedIds - item.id
+                                    else selectedIds + item.id
+                                },
+                                onLongPress = { selectedIds = selectedIds + item.id },
+                                onRestore = { onRestoreVaultVideo(item) },
+                                onDelete = { onDeleteVaultVideo(item) }
+                            )
+                            HorizontalDivider(color = palette.lineSubtle, thickness = 0.6.dp)
+                        }
+                    }
                 }
             }
         }
+
+        // + FAB when unlocked
+        if (!isVaultLocked && hasVaultPin && !isSelectionMode && !showSortSheet) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(end = 20.dp, bottom = 20.dp)
+                    .shadow(6.dp, RoundedCornerShape(16.dp))
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(accentColor)
+                    .clickable(onClick = ::launchVideoPicker)
+                    .testTag("vault_add_fab"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = "Import videos to vault", tint = Color.White, modifier = Modifier.size(26.dp))
+            }
+        }
+
+        // Sort Bottom Sheet
+        if (showSortSheet) {
+            VaultSortSheet(
+                currentOrder = vaultSortOrder,
+                accentColor = accentColor,
+                onSelect = {
+                    onSortOrderChange(it)
+                    showSortSheet = false
+                },
+                onDismiss = { showSortSheet = false }
+            )
+        }
+    }
+
+    if (showInfoDialog) {
+        AlertDialog(
+            onDismissRequest = { showInfoDialog = false },
+            containerColor = palette.surfaceElevated,
+            title = {
+                Text(
+                    "Vault Security",
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.inkPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                "Biometric unlock",
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                color = palette.inkPrimary
+                            )
+                            Text(
+                                if (biometricAvailable) "Use fingerprint/face to unlock Vault" else "Not enrolled on device",
+                                fontFamily = InterFamily,
+                                fontSize = 12.sp,
+                                color = palette.inkSecondary
+                            )
+                        }
+                        NexaPillSwitch(
+                            checked = vaultBiometricEnabled,
+                            enabled = biometricAvailable || vaultBiometricEnabled,
+                            accentColor = accentColor,
+                            onCheckedChange = { wantOn ->
+                                if (!wantOn && fragActivity != null && biometricAvailable) {
+                                    BiometricHelper.promptBiometric(
+                                        activity = fragActivity,
+                                        title = "Disable Vault Biometric",
+                                        subtitle = "Confirm biometric to turn off",
+                                        negativeButtonText = "Cancel",
+                                        onSuccess = { onToggleVaultBiometric(false) },
+                                        onCancelOrError = {}
+                                    )
+                                } else {
+                                    onToggleVaultBiometric(wantOn)
+                                }
+                            }
+                        )
+                    }
+                    HorizontalDivider(color = palette.lineSubtle, thickness = 0.7.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.pillBg)
+                            .clickable {
+                                showInfoDialog = false
+                                showRecoveryKeyDialog = true
+                            }
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            if (hasRecoverySecret) "Change Recovery Key" else "Set Recovery Key",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 14.sp,
+                            color = palette.inkPrimary
+                        )
+                        Text(
+                            if (hasRecoverySecret) "Active" else "Required",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            color = accentColor
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.pillBg)
+                            .clickable {
+                                showInfoDialog = false
+                                showChangePinDialog = true
+                            }
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "Change Vault PIN",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 14.sp,
+                            color = palette.inkPrimary
+                        )
+                        Text("4 digits", fontFamily = InterFamily, fontSize = 12.sp, color = palette.inkSecondary)
+                    }
+                    Text(
+                        "NXC2 AES-256-CTR • Hardware KeyStore • Zero-disk streaming into libmpv • Restores to Movies/Zynk Vault.",
+                        fontFamily = InterFamily,
+                        fontSize = 11.5.sp,
+                        color = palette.inkSecondary
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showInfoDialog = false }) {
+                    Text("Done", fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, color = accentColor)
+                }
+            }
+        )
+    }
+
+    if (showRecoveryKeyDialog) {
+        RecoveryKeyDialog(
+            accentColor = accentColor,
+            onSave = { secret ->
+                onUpdateRecoverySecret(secret) { ok ->
+                    if (ok) showRecoveryKeyDialog = false
+                }
+            },
+            onDismiss = { showRecoveryKeyDialog = false }
+        )
     }
 
     if (showChangePinDialog) {
@@ -273,6 +687,184 @@ fun PrivateVaultScreen(
             }
         )
     }
+
+    if (confirmBulkDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmBulkDelete = false },
+            containerColor = palette.surfaceElevated,
+            title = { Text("Delete Permanently?", fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, color = palette.inkPrimary) },
+            text = {
+                Text(
+                    "Permanently erase ${selectedIds.size} encrypted video(s) from the Vault? This cannot be undone.",
+                    fontFamily = InterFamily,
+                    fontSize = 13.5.sp,
+                    color = palette.inkSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val targets = vaultVideos.filter { it.id in selectedIds }
+                    selectedIds = emptySet()
+                    confirmBulkDelete = false
+                    onDeleteVaultVideos(targets)
+                }) {
+                    Text("Delete", fontFamily = InterFamily, fontWeight = FontWeight.Bold, color = palette.danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmBulkDelete = false }) {
+                    Text("Cancel", fontFamily = InterFamily, color = palette.inkSecondary)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun VaultSortSheet(
+    currentOrder: SortOrder,
+    accentColor: Color,
+    onSelect: (SortOrder) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = NexaTheme.colors
+    val backdropInteraction = remember { MutableInteractionSource() }
+    val sheetInteraction = remember { MutableInteractionSource() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.48f))
+            .clickable(interactionSource = backdropInteraction, indication = null, onClick = onDismiss)
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+                .background(palette.surfaceElevated)
+                .border(1.dp, palette.borderPopover, RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+                .clickable(interactionSource = sheetInteraction, indication = null, onClick = {})
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 24.dp, vertical = 14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(bottom = 14.dp)
+                    .width(36.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(palette.lineSubtle)
+            )
+            Text(
+                text = "Sort Vault",
+                fontFamily = InterFamily,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.inkSecondary,
+                modifier = Modifier.padding(bottom = 10.dp)
+            )
+            SortOrder.entries.forEach { order ->
+                val selected = order == currentOrder
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 46.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (selected) palette.accentSoft else Color.Transparent)
+                        .clickable { onSelect(order) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .border(2.dp, if (selected) accentColor else palette.inkSecondary.copy(alpha = 0.6f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(accentColor))
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Text(
+                        text = order.label,
+                        fontFamily = InterFamily,
+                        fontSize = 14.5.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) accentColor else palette.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+        }
+    }
+}
+
+@Composable
+private fun RecoveryKeyDialog(
+    accentColor: Color,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = NexaTheme.colors
+    var secret by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surfaceElevated,
+        title = { Text("Update Recovery Key", fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, color = palette.inkPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Used to reset your Vault PIN if forgotten. Minimum 4 characters.",
+                    fontFamily = InterFamily,
+                    fontSize = 12.5.sp,
+                    color = palette.inkSecondary
+                )
+                OutlinedTextField(
+                    value = secret,
+                    onValueChange = {
+                        secret = it
+                        err = null
+                    },
+                    label = { Text("New recovery key", fontFamily = InterFamily) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accentColor,
+                        unfocusedBorderColor = palette.borderPopover,
+                        focusedTextColor = palette.inkPrimary,
+                        unfocusedTextColor = palette.inkPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!err.isNullOrBlank()) {
+                    Text(err!!, fontFamily = InterFamily, fontSize = 12.sp, color = palette.danger)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val clean = secret.trim()
+                if (clean.length < PrivateVaultManager.MIN_RECOVERY_LENGTH) {
+                    err = "Recovery key must be at least 4 characters."
+                } else {
+                    onSave(clean)
+                }
+            }) {
+                Text("Save", fontFamily = InterFamily, fontWeight = FontWeight.Bold, color = accentColor)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", fontFamily = InterFamily, color = palette.inkSecondary)
+            }
+        }
+    )
 }
 
 @Composable
@@ -284,6 +876,7 @@ private fun ChangePinDialog(
     onSave: (String, String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = NexaTheme.colors
     var oldPin by remember { mutableStateOf("") }
     var newPin by remember { mutableStateOf("") }
     var localError by remember { mutableStateOf<String?>(null) }
@@ -291,8 +884,8 @@ private fun ChangePinDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SurfaceElevated,
-        title = { Text("Change Vault PIN", color = InkPrimary) },
+        containerColor = palette.surfaceElevated,
+        title = { Text("Change Vault PIN", fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, color = palette.inkPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
@@ -304,9 +897,15 @@ private fun ChangePinDialog(
                             onClearError()
                         }
                     },
-                    label = { Text("Current 4-digit PIN") },
+                    label = { Text("Current 4-digit PIN", fontFamily = InterFamily) },
                     singleLine = true,
-                    isError = !displayError.isNullOrBlank()
+                    isError = !displayError.isNullOrBlank(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accentColor,
+                        unfocusedBorderColor = palette.borderPopover,
+                        focusedTextColor = palette.inkPrimary,
+                        unfocusedTextColor = palette.inkPrimary
+                    )
                 )
                 OutlinedTextField(
                     value = newPin,
@@ -317,15 +916,17 @@ private fun ChangePinDialog(
                             onClearError()
                         }
                     },
-                    label = { Text("New 4-digit PIN") },
-                    singleLine = true
+                    label = { Text("New 4-digit PIN", fontFamily = InterFamily) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accentColor,
+                        unfocusedBorderColor = palette.borderPopover,
+                        focusedTextColor = palette.inkPrimary,
+                        unfocusedTextColor = palette.inkPrimary
+                    )
                 )
                 if (!displayError.isNullOrBlank()) {
-                    Text(
-                        text = displayError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = SignalCoral
-                    )
+                    Text(displayError, fontFamily = InterFamily, fontSize = 12.sp, color = palette.danger)
                 }
             }
         },
@@ -341,12 +942,12 @@ private fun ChangePinDialog(
                     }
                 }
             ) {
-                Text("Save PIN", color = accentColor)
+                Text("Save PIN", fontFamily = InterFamily, fontWeight = FontWeight.Bold, color = accentColor)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = InkSecondary)
+                Text("Cancel", fontFamily = InterFamily, color = palette.inkSecondary)
             }
         }
     )

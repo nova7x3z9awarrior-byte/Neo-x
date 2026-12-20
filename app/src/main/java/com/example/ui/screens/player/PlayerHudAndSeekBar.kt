@@ -1,9 +1,11 @@
 package com.example.ui.screens.player
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -15,15 +17,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.BrightnessLow
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -77,6 +83,7 @@ internal class GestureHudState {
     var seekDeltaSec by mutableDoubleStateOf(0.0)
     var badgeText by mutableStateOf("")
     var eventTick by mutableLongStateOf(0L)
+    private var lastDoubleTapTimeMs: Long = 0L
 
     fun update(
         type: GestureHudType,
@@ -92,6 +99,16 @@ internal class GestureHudState {
         this.seekTargetSec = seekTarget
         this.seekDeltaSec = seekDelta
         if (timedAutoHide) eventTick = SystemClock.elapsedRealtime()
+    }
+
+    fun accumulateDoubleTap(isForward: Boolean, stepSeconds: Int) {
+        val now = SystemClock.elapsedRealtime()
+        val targetType = if (isForward) GestureHudType.DOUBLE_TAP_FWD else GestureHudType.DOUBLE_TAP_REW
+        val isContinuing = (this.type == targetType) && (now - lastDoubleTapTimeMs) < 950L
+        this.type = targetType
+        this.intValue = if (isContinuing) this.intValue + stepSeconds else stepSeconds
+        this.lastDoubleTapTimeMs = now
+        this.eventTick = now
     }
 
     fun showBadge(text: String) {
@@ -137,66 +154,54 @@ internal fun LongPress2xPill(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun UnlockScreenPill(
     visible: Boolean,
+    isKidsLock: Boolean,
     accentColor: Color,
     onUnlock: () -> Unit,
+    onKidsLockHint: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (!visible) return
-    Row(
+    Box(
         modifier = modifier
-            .height(44.dp)
-            .clip(RoundedCornerShape(50))
+            .size(44.dp)
+            .clip(CircleShape)
             .background(SurfaceCarbon)
-            .border(1.2.dp, accentColor, RoundedCornerShape(50))
-            .clickable(onClick = onUnlock)
-            .padding(horizontal = 14.dp)
+            .border(1.2.dp, if (isKidsLock) SignalCoral else accentColor, CircleShape)
+            .combinedClickable(
+                onClick = {
+                    if (isKidsLock) onKidsLockHint() else onUnlock()
+                },
+                onLongClick = onUnlock
+            )
             .testTag("unlock_screen_button"),
-        verticalAlignment = Alignment.CenterVertically
+        contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = Icons.Rounded.LockOpen,
-            contentDescription = "Unlock",
-            tint = accentColor,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = "Unlock",
-            style = MaterialTheme.typography.labelLarge,
-            color = InkPrimary,
-            maxLines = 1,
-            softWrap = false
+            contentDescription = if (isKidsLock) "Long-press to unlock Kids Lock" else "Unlock screen",
+            tint = if (isKidsLock) SignalCoral else accentColor,
+            modifier = Modifier.size(20.dp)
         )
     }
 }
 
 /**
- * Minimalist cardless vertical strip indicator for brightness (right side) & volume (left side).
- * Fills bottom-to-top with zero background box/card so it stays unobtrusive and collision-free.
+ * Compact top-center pill shown just below the Title row for Brightness & Volume adjustments.
+ * Replaces the old side vertical bars per user request.
  */
 @Composable
-internal fun VerticalGestureStrip(
+internal fun TopVolumeBrightnessPill(
     isBrightness: Boolean,
-    fraction: Float,
     percentValue: Int,
     accentColor: Color,
     modifier: Modifier = Modifier
 ) {
     val isBoosted = !isBrightness && percentValue > 100
     val activeColor = if (isBoosted) SignalCoral else accentColor
-    val trackBg = remember { Color.White.copy(alpha = 0.28f) }
-    val trackEdge = remember { Color.Black.copy(alpha = 0.35f) }
-    val textShadow = remember {
-        Shadow(
-            color = Color.Black.copy(alpha = 0.85f),
-            offset = Offset(0f, 1.5f),
-            blurRadius = 6f
-        )
-    }
-    val clamped = fraction.coerceIn(0f, 1f)
     val icon = when {
         isBrightness && percentValue < 35 -> Icons.Rounded.BrightnessLow
         isBrightness -> Icons.Rounded.BrightnessHigh
@@ -204,66 +209,198 @@ internal fun VerticalGestureStrip(
         else -> Icons.AutoMirrored.Rounded.VolumeUp
     }
 
-    Column(
-        modifier = modifier.testTag(if (isBrightness) "brightness_strip" else "volume_strip"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(SurfaceCarbon.copy(alpha = 0.92f))
+            .border(1.dp, SurfaceBorder, RoundedCornerShape(50))
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+            .testTag(if (isBrightness) "top_brightness_pill" else "top_volume_pill"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        Text(
-            text = "$percentValue%",
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = JetBrainsMonoFamily,
-                fontWeight = FontWeight.Bold,
-                shadow = textShadow
-            ),
-            color = if (isBoosted) SignalCoral else Color.White,
-            maxLines = 1,
-            softWrap = false
-        )
-
-        Canvas(
-            modifier = Modifier
-                .width(7.dp)
-                .height(116.dp)
-        ) {
-            val stripWidth = 5.dp.toPx()
-            val left = (size.width - stripWidth) / 2f
-            val corner = CornerRadius(stripWidth / 2f, stripWidth / 2f)
-
-            // Subtle dark outline so the strip reads clearly on pure white frames without a card
-            drawRoundRect(
-                color = trackEdge,
-                topLeft = Offset(left - 0.75.dp.toPx(), -0.75.dp.toPx()),
-                size = Size(stripWidth + 1.5.dp.toPx(), size.height + 1.5.dp.toPx()),
-                cornerRadius = corner
-            )
-
-            // Unfilled vertical track
-            drawRoundRect(
-                color = trackBg,
-                topLeft = Offset(left, 0f),
-                size = Size(stripWidth, size.height),
-                cornerRadius = corner
-            )
-
-            // Filled level growing upward from bottom
-            val fillHeight = (size.height * clamped).coerceIn(0f, size.height)
-            if (fillHeight > 0f) {
-                drawRoundRect(
-                    color = activeColor,
-                    topLeft = Offset(left, size.height - fillHeight),
-                    size = Size(stripWidth, fillHeight),
-                    cornerRadius = corner
-                )
-            }
-        }
-
         Icon(
             imageVector = icon,
             contentDescription = if (isBrightness) "Brightness" else "Volume",
-            tint = if (isBoosted) SignalCoral else activeColor,
+            tint = activeColor,
             modifier = Modifier.size(18.dp)
         )
+        Text(
+            text = "$percentValue%",
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.Bold
+            ),
+            color = if (isBoosted) SignalCoral else InkPrimary,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+internal fun AbLoopTopBadge(
+    abA: Double?,
+    abB: Double?,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    if (abA == null) return
+    val text = if (abB == null) {
+        "A ${formatDurationSeconds(abA)} → …"
+    } else {
+        "A–B ${formatDurationSeconds(abA)}–${formatDurationSeconds(abB)}"
+    }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(SurfaceCarbon.copy(alpha = 0.9f))
+            .border(1.dp, accentColor, RoundedCornerShape(50))
+            .padding(horizontal = 12.dp, vertical = 5.dp)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.Bold
+            ),
+            color = accentColor,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+internal fun DoubleTapSidePill(
+    isForward: Boolean,
+    seconds: Int,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(SurfaceCarbon.copy(alpha = 0.9f))
+            .border(1.dp, SurfaceBorder, RoundedCornerShape(50))
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        if (!isForward) {
+            Icon(Icons.Rounded.FastRewind, contentDescription = null, tint = accentColor, modifier = Modifier.size(18.dp))
+            Text(
+                text = "-${seconds}s",
+                style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                color = InkPrimary,
+                maxLines = 1,
+                softWrap = false
+            )
+        } else {
+            Text(
+                text = "+${seconds}s",
+                style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
+                color = InkPrimary,
+                maxLines = 1,
+                softWrap = false
+            )
+            Icon(Icons.Rounded.FastForward, contentDescription = null, tint = accentColor, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+/**
+ * Floating 3-part "Start Over" pill:
+ * 1) Start over from MM:SS  |  2) Gear icon (Resume Mode Sheet)  |  3) Close X
+ */
+@Composable
+internal fun StartOverFloatingPill(
+    visible: Boolean,
+    savedTimeLabel: String,
+    accentColor: Color,
+    onStartOver: () -> Unit,
+    onOpenResumeSettings: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (!visible) return
+    Row(
+        modifier = modifier
+            .height(40.dp)
+            .clip(RoundedCornerShape(50))
+            .background(SurfaceCarbon.copy(alpha = 0.95f))
+            .border(1.dp, SurfaceBorder, RoundedCornerShape(50)),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier
+                .clickable(onClick = onStartOver)
+                .padding(start = 12.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
+                .testTag("start_over_main_button"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Refresh,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "Start over",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = InkPrimary,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = savedTimeLabel,
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
+                color = accentColor,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(20.dp)
+                .background(SurfaceBorder)
+        )
+        Box(
+            modifier = Modifier
+                .size(width = 36.dp, height = 40.dp)
+                .clickable(onClick = onOpenResumeSettings)
+                .testTag("start_over_settings_button"),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Tune,
+                contentDescription = "Resume mode settings",
+                tint = InkPrimary,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(20.dp)
+                .background(SurfaceBorder)
+        )
+        Box(
+            modifier = Modifier
+                .size(width = 36.dp, height = 40.dp)
+                .clickable(onClick = onDismiss)
+                .testTag("start_over_dismiss_button"),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "Dismiss",
+                tint = InkPrimary,
+                modifier = Modifier.size(16.dp)
+            )
+        }
     }
 }
 
@@ -394,7 +531,7 @@ internal fun KinoXDotSeekBar(
     val latestOnScrub by rememberUpdatedState(onScrub)
     val latestOnScrubFinished by rememberUpdatedState(onScrubFinished)
     val displayedProgress = (if (isDragging) dragFraction else progress).coerceIn(0f, 1f)
-    val trackBgColor = remember { Color.White.copy(alpha = 0.24f) }
+    val trackBgColor = remember { Color.White.copy(alpha = 0.28f) }
 
     Canvas(
         modifier = modifier
@@ -433,16 +570,17 @@ internal fun KinoXDotSeekBar(
                 )
             }
     ) {
-        val trackHeight = 3.dp.toPx()
+        val trackHeight = (if (isDragging) 5.5.dp else 4.dp).toPx()
         val trackTop = (size.height - trackHeight) / 2f
         val corner = CornerRadius(trackHeight / 2f, trackHeight / 2f)
-        val dotRadius = (if (isDragging) 8.dp else 6.5.dp).toPx()
-        val strokePx = 1.8.dp.toPx()
-        val usableWidth = (size.width - dotRadius * 2f - strokePx).coerceAtLeast(0f)
-        val cx = dotRadius + strokePx / 2f + usableWidth * displayedProgress
+        val borderPx = 3.dp.toPx()
+        val outerRadius = (if (isDragging) 9.dp else 8.dp).toPx()
+        val innerRadius = (outerRadius - borderPx / 2f).coerceAtLeast(2f)
+        val usableWidth = (size.width - outerRadius * 2f).coerceAtLeast(0f)
+        val cx = outerRadius + usableWidth * displayedProgress
         val cy = size.height / 2f
 
-        // Thin inactive track
+        // Inactive track: rgba(255, 255, 255, 0.28)
         drawRoundRect(
             color = trackBgColor,
             topLeft = Offset(0f, trackTop),
@@ -450,7 +588,7 @@ internal fun KinoXDotSeekBar(
             cornerRadius = corner
         )
 
-        // Thin active fill
+        // Active fill: #FF4518
         if (cx > 0f) {
             drawRoundRect(
                 color = accentColor,
@@ -460,14 +598,14 @@ internal fun KinoXDotSeekBar(
             )
         }
 
-        // Accent-filled circular dot with crisp white stroke border
+        // Thumb: 16dp white circle with 3dp #FF4518 border
         val center = Offset(cx, cy)
-        drawCircle(color = accentColor, radius = dotRadius, center = center)
+        drawCircle(color = Color.White, radius = innerRadius, center = center)
         drawCircle(
-            color = Color.White,
-            radius = dotRadius,
+            color = accentColor,
+            radius = innerRadius,
             center = center,
-            style = Stroke(width = strokePx)
+            style = Stroke(width = borderPx)
         )
     }
 }

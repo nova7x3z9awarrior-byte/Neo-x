@@ -1,11 +1,13 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.IntentSender
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.local.BookmarkEntity
 import com.example.data.local.FolderEntity
 import com.example.data.local.KinoXDatabase
 import com.example.data.local.PlaylistWithCount
@@ -22,8 +24,10 @@ import com.example.player.FolderViewSize
 import com.example.player.HomeQuickFilter
 import com.example.player.ResumeMode
 import com.example.player.SortOrder
+import com.example.player.SubtitleFont
 import com.example.player.VideoOrientationMode
 import com.example.ui.theme.AccentPreset
+import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +38,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -46,6 +51,12 @@ data class ActivePlaybackQueue(
     val hasNext: Boolean get() = currentIndex in 0 until (items.size - 1)
     val hasPrevious: Boolean get() = currentIndex > 0
 }
+
+data class PendingDeletePrompt(
+    val intentSender: IntentSender,
+    val vaultItem: VaultVideoEntity,
+    val originalVideo: VideoEntity
+)
 
 class KinoXViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -62,6 +73,9 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _vaultSearchQuery = MutableStateFlow("")
+    val vaultSearchQuery: StateFlow<String> = _vaultSearchQuery.asStateFlow()
 
     private val _selectedFolder = MutableStateFlow<FolderEntity?>(null)
     val selectedFolder: StateFlow<FolderEntity?> = _selectedFolder.asStateFlow()
@@ -81,6 +95,9 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     private var hasCompletedInitialScan = false
     private var pendingVaultVideo: VideoEntity? = null
 
+    private val _pendingDeletePrompt = MutableStateFlow<PendingDeletePrompt?>(null)
+    val pendingDeletePrompt: StateFlow<PendingDeletePrompt?> = _pendingDeletePrompt.asStateFlow()
+
     private val _playbackQueue = MutableStateFlow<ActivePlaybackQueue?>(null)
     val playbackQueue: StateFlow<ActivePlaybackQueue?> = _playbackQueue.asStateFlow()
 
@@ -96,12 +113,21 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     private val _vaultError = MutableStateFlow<String?>(null)
     val vaultError: StateFlow<String?> = _vaultError.asStateFlow()
 
+    private val _vaultLockoutRemainingMs = MutableStateFlow(0L)
+    val vaultLockoutRemainingMs: StateFlow<Long> = _vaultLockoutRemainingMs.asStateFlow()
+
+    @Volatile
+    var sessionGeneration: Int = 0
+        private set
+
     val folders: StateFlow<List<FolderEntity>> = combine(
         repository.foldersFlow,
-        _searchQuery
-    ) { list, query ->
-        if (query.isBlank()) list
+        _searchQuery,
+        settings
+    ) { list, query, prefs ->
+        val filtered = if (query.isBlank()) list
         else list.filter { it.name.contains(query, ignoreCase = true) }
+        sortFolders(filtered, prefs.sortOrder)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -134,40 +160,44 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
 
     val recentlyPlayedVideos: StateFlow<List<VideoEntity>> = combine(
         repository.videosFlow,
-        _searchQuery
-    ) { list, query ->
-        list.filter { it.lastPlayedAt > 0L }
+        _searchQuery,
+        settings
+    ) { list, query, prefs ->
+        val filtered = list.filter { it.lastPlayedAt > 0L }
             .filter { query.isBlank() || it.title.contains(query, ignoreCase = true) }
-            .sortedByDescending { it.lastPlayedAt }
+        sortVideos(filtered, prefs.sortOrder)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val recentlyAddedVideos: StateFlow<List<VideoEntity>> = combine(
         repository.videosFlow,
-        _searchQuery
-    ) { list, query ->
-        list.filter { query.isBlank() || it.title.contains(query, ignoreCase = true) }
-            .sortedByDescending { it.addedAt }
+        _searchQuery,
+        settings
+    ) { list, query, prefs ->
+        val filtered = list.filter { query.isBlank() || it.title.contains(query, ignoreCase = true) }
+        sortVideos(filtered, prefs.sortOrder)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val favoriteVideos: StateFlow<List<VideoEntity>> = combine(
         repository.videosFlow,
-        _searchQuery
-    ) { list, query ->
-        list.filter { it.isFavorite }
+        _searchQuery,
+        settings
+    ) { list, query, prefs ->
+        val filtered = list.filter { it.isFavorite }
             .filter { query.isBlank() || it.title.contains(query, ignoreCase = true) }
-            .sortedBy { it.title.lowercase() }
+        sortVideos(filtered, prefs.sortOrder)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val unplayedVideos: StateFlow<List<VideoEntity>> = combine(
         repository.videosFlow,
-        _searchQuery
-    ) { list, query ->
-        list.filter { it.lastPlayedAt == 0L && it.lastPositionMs < 2_000L }
+        _searchQuery,
+        settings
+    ) { list, query, prefs ->
+        val filtered = list.filter { it.lastPlayedAt == 0L && it.lastPositionMs < 2_000L }
             .filter { query.isBlank() || it.title.contains(query, ignoreCase = true) }
-            .sortedByDescending { it.addedAt }
+        sortVideos(filtered, prefs.sortOrder)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -175,22 +205,47 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val selectedPlaylistVideos: StateFlow<List<VideoEntity>> = _selectedPlaylist
-        .flatMapLatest { playlist ->
+    val selectedPlaylistVideos: StateFlow<List<VideoEntity>> = combine(
+        _selectedPlaylist.flatMapLatest { playlist ->
             if (playlist == null) flowOf(emptyList())
             else repository.observeVideosForPlaylist(playlist.id)
-        }
+        },
+        _searchQuery,
+        settings
+    ) { list, query, prefs ->
+        val filtered = if (query.isBlank()) list
+        else list.filter { it.title.contains(query, ignoreCase = true) }
+        sortVideos(filtered, prefs.sortOrder)
+    }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val vaultVideos: StateFlow<List<VaultVideoEntity>> = repository.vaultVideosFlow
+    val vaultVideos: StateFlow<List<VaultVideoEntity>> = combine(
+        repository.vaultVideosFlow.onEach { vaultManager.syncVaultItemsIndex(it) },
+        _vaultSearchQuery,
+        settings
+    ) { list, query, prefs ->
+        val filtered = if (query.isBlank()) list
+        else list.filter { it.title.contains(query, ignoreCase = true) }
+        sortVaultVideos(filtered, prefs.vaultSortOrder)
+    }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val vaultCount: StateFlow<Int> = repository.vaultCountFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val activeVideoBookmarks: StateFlow<List<BookmarkEntity>> = _playbackQueue
+        .flatMapLatest { q ->
+            val uri = q?.currentVideo?.uri
+            if (uri == null || isVaultStreamUri(uri)) flowOf(emptyList())
+            else repository.observeBookmarksForVideo(uri)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     init {
         viewModelScope.launch {
             vaultManager.wipeTempPlaybackCache()
+            refreshVaultLockout()
             runCatching { repository.ensureDemoVideosSeeded() }
         }
     }
@@ -199,6 +254,9 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
         vaultManager.wipeTempPlaybackCache()
     }
+
+    private fun isVaultStreamUri(uri: String): Boolean =
+        uri.contains("/vault_play/") || uri.contains(".vault/")
 
     fun setMediaPermissionGranted(granted: Boolean, forceScan: Boolean = false) {
         val wasGranted = _hasMediaPermission.value
@@ -223,6 +281,10 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSearchQuery(query: String) {
         _searchQuery.value = query
+    }
+
+    fun setVaultSearchQuery(query: String) {
+        _vaultSearchQuery.value = query
     }
 
     fun selectQuickFilter(filter: HomeQuickFilter?) {
@@ -257,7 +319,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
 
     fun removeFolder(folder: FolderEntity) {
         viewModelScope.launch {
-            repository.removeFolder(folder.treeUri)
+            runCatching { repository.removeFolder(folder.treeUri) }
             if (_selectedFolder.value?.treeUri == folder.treeUri) {
                 _selectedFolder.value = null
             }
@@ -265,7 +327,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleFavorite(video: VideoEntity) {
-        viewModelScope.launch { repository.toggleFavorite(video.uri, !video.isFavorite) }
+        viewModelScope.launch { runCatching { repository.toggleFavorite(video.uri, !video.isFavorite) } }
     }
 
     fun createPlaylist(name: String, initialVideoUri: String? = null) {
@@ -298,81 +360,174 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun processPendingVaultVideoIfAny() {
         val pending = pendingVaultVideo ?: return
         pendingVaultVideo = null
-        val ok = repository.moveVideoToVault(pending)
-        if (!ok) {
-            _vaultError.value = "Unable to encrypt this video into the vault."
-        } else if (pending.uri.startsWith("content://")) {
-            _vaultError.value = "Encrypted copy saved in Vault; original remains in Gallery."
+        when (val outcome = repository.moveVideoToVaultDetailed(pending)) {
+            is MediaRepository.VaultMoveOutcome.Success -> {
+                _vaultError.value = if (!outcome.originalDeleted && pending.uri.startsWith("content://")) {
+                    "Encrypted copy saved in Vault; original remains in Gallery."
+                } else null
+            }
+            is MediaRepository.VaultMoveOutcome.PendingDelete -> {
+                _pendingDeletePrompt.value = PendingDeletePrompt(
+                    intentSender = outcome.intentSender,
+                    vaultItem = outcome.vaultItem,
+                    originalVideo = outcome.originalVideo
+                )
+            }
+            is MediaRepository.VaultMoveOutcome.Failed -> {
+                _vaultError.value = "Unable to encrypt this video into the vault."
+            }
         }
     }
 
-    fun setupVaultPin(pin: String) {
+    fun refreshVaultLockout() {
+        viewModelScope.launch {
+            _vaultLockoutRemainingMs.value = runCatching { vaultManager.getRemainingLockoutMs() }.getOrDefault(0L)
+        }
+    }
+
+    fun setupVaultPin(pin: String, recoverySecret: String) {
         viewModelScope.launch {
             _isVaultBusy.value = true
-            val ok = vaultManager.setupPinAndUnlock(pin)
-            _isVaultLocked.value = !ok
-            _vaultError.value = if (ok) null else "Unable to initialize vault encryption."
-            if (ok) processPendingVaultVideoIfAny()
-            _isVaultBusy.value = false
+            try {
+                val ok = runCatching { vaultManager.setupPinAndUnlock(pin, recoverySecret) }.getOrDefault(false)
+                _isVaultLocked.value = !ok
+                _vaultError.value = if (ok) null else "Enter a 4-digit PIN and a recovery key (4+ characters)."
+                if (ok) runCatching { processPendingVaultVideoIfAny() }
+            } finally {
+                _isVaultBusy.value = false
+            }
         }
     }
 
     fun unlockVault(pin: String) {
         viewModelScope.launch {
             _isVaultBusy.value = true
-            when (val result = vaultManager.verifyPinAndUnlock(pin)) {
-                is VaultAuthResult.Success -> {
-                    _isVaultLocked.value = false
-                    _vaultError.value = null
-                    processPendingVaultVideoIfAny()
+            try {
+                val result = runCatching { vaultManager.verifyPinAndUnlock(pin) }
+                    .getOrDefault(VaultAuthResult.KeystoreError)
+                when (result) {
+                    is VaultAuthResult.Success -> {
+                        _isVaultLocked.value = false
+                        _vaultLockoutRemainingMs.value = 0L
+                        _vaultError.value = null
+                        runCatching { processPendingVaultVideoIfAny() }
+                    }
+                    is VaultAuthResult.LockedOut -> {
+                        _isVaultLocked.value = true
+                        _vaultLockoutRemainingMs.value = vaultManager.getRemainingLockoutMs()
+                            .coerceAtLeast(result.remainingSeconds * 1000L)
+                        _vaultError.value = "Too many attempts. Try again in ${result.remainingSeconds}s."
+                    }
+                    is VaultAuthResult.InvalidPin -> {
+                        _isVaultLocked.value = true
+                        _vaultError.value = "Incorrect PIN (${result.attemptsRemaining} attempts left)."
+                    }
+                    is VaultAuthResult.KeystoreError -> {
+                        _isVaultLocked.value = true
+                        _vaultError.value = "Vault key could not be decrypted. Existing data is preserved."
+                    }
                 }
-                is VaultAuthResult.LockedOut -> {
-                    _isVaultLocked.value = true
-                    _vaultError.value = "Too many attempts. Try again in ${result.remainingSeconds}s."
-                }
-                is VaultAuthResult.InvalidPin -> {
-                    _isVaultLocked.value = true
-                    _vaultError.value = "Incorrect PIN (${result.attemptsRemaining} attempts left)."
-                }
-                is VaultAuthResult.KeystoreError -> {
-                    _isVaultLocked.value = true
-                    _vaultError.value = "Vault key could not be decrypted. Existing data is preserved."
-                }
+            } finally {
+                _isVaultBusy.value = false
             }
-            _isVaultBusy.value = false
+        }
+    }
+
+    fun unlockVaultWithBiometric() {
+        viewModelScope.launch {
+            val ok = runCatching { vaultManager.unlockWithBiometric() }.getOrDefault(false)
+            if (ok) {
+                _isVaultLocked.value = false
+                _vaultLockoutRemainingMs.value = 0L
+                _vaultError.value = null
+                runCatching { processPendingVaultVideoIfAny() }
+            } else {
+                _vaultError.value = "Unable to unlock vault with biometrics."
+            }
         }
     }
 
     fun changeVaultPin(currentPin: String, newPin: String, onResult: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
             _isVaultBusy.value = true
-            val ok = when (val result = vaultManager.changePin(currentPin, newPin)) {
-                is VaultAuthResult.Success -> {
-                    _vaultError.value = null
-                    true
+            val ok = try {
+                when (val result = runCatching { vaultManager.changePin(currentPin, newPin) }
+                    .getOrDefault(VaultAuthResult.KeystoreError)) {
+                    is VaultAuthResult.Success -> {
+                        _vaultError.value = null
+                        true
+                    }
+                    is VaultAuthResult.LockedOut -> {
+                        _vaultLockoutRemainingMs.value = vaultManager.getRemainingLockoutMs()
+                        _vaultError.value = "Too many attempts. Try again in ${result.remainingSeconds}s."
+                        false
+                    }
+                    is VaultAuthResult.InvalidPin -> {
+                        _vaultError.value = "Current PIN did not match (${result.attemptsRemaining} attempts left)."
+                        false
+                    }
+                    is VaultAuthResult.KeystoreError -> {
+                        _vaultError.value = "Vault key could not be decrypted. Existing data is preserved."
+                        false
+                    }
                 }
-                is VaultAuthResult.LockedOut -> {
-                    _vaultError.value = "Too many attempts. Try again in ${result.remainingSeconds}s."
-                    false
-                }
-                is VaultAuthResult.InvalidPin -> {
-                    _vaultError.value = "Current PIN did not match (${result.attemptsRemaining} attempts left)."
-                    false
-                }
-                is VaultAuthResult.KeystoreError -> {
-                    _vaultError.value = "Vault key could not be decrypted. Existing data is preserved."
-                    false
-                }
+            } finally {
+                _isVaultBusy.value = false
             }
-            _isVaultBusy.value = false
+            onResult(ok)
+        }
+    }
+
+    fun updateRecoverySecret(secret: String, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val ok = runCatching { vaultManager.setRecoverySecret(secret) }.getOrDefault(false)
+            if (!ok) _vaultError.value = "Recovery key must be at least 4 characters."
+            onResult(ok)
+        }
+    }
+
+    fun resetPinWithRecovery(recoverySecret: String, newPin: String, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            _isVaultBusy.value = true
+            val ok = try {
+                runCatching { vaultManager.resetPinWithRecovery(recoverySecret, newPin) }.getOrDefault(false)
+            } finally {
+                _isVaultBusy.value = false
+            }
+            if (ok) {
+                _isVaultLocked.value = false
+                _vaultLockoutRemainingMs.value = 0L
+                _vaultError.value = null
+            } else {
+                _vaultError.value = "Recovery key did not match or PIN is invalid."
+            }
+            onResult(ok)
+        }
+    }
+
+    fun resetPinWithBiometric(newPin: String, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            _isVaultBusy.value = true
+            val ok = try {
+                runCatching { vaultManager.resetPinWithBiometric(newPin) }.getOrDefault(false)
+            } finally {
+                _isVaultBusy.value = false
+            }
+            if (ok) {
+                _isVaultLocked.value = false
+                _vaultLockoutRemainingMs.value = 0L
+                _vaultError.value = null
+            }
             onResult(ok)
         }
     }
 
     fun lockVault() {
+        sessionGeneration++
         pendingVaultVideo = null
         vaultManager.lockVault()
         _isVaultLocked.value = true
+        _vaultSearchQuery.value = ""
         _vaultError.value = null
     }
 
@@ -380,82 +535,174 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         _vaultError.value = null
     }
 
+    fun reportVaultError(message: String) {
+        _vaultError.value = message
+    }
+
     suspend fun loadVaultThumbnail(item: VaultVideoEntity): Bitmap? =
-        vaultManager.getDecryptedThumbnail(item)
+        runCatching { vaultManager.getDecryptedThumbnail(item) }.getOrNull()
 
     fun moveVideoToVault(video: VideoEntity) {
         viewModelScope.launch {
             _isVaultBusy.value = true
-            val ok = repository.moveVideoToVault(video)
-            _vaultError.value = when {
-                !ok -> "Unable to encrypt this video into the vault."
-                video.uri.startsWith("content://") -> "Encrypted copy saved in Vault; original remains in Gallery."
-                else -> null
+            try {
+                when (val outcome = runCatching { repository.moveVideoToVaultDetailed(video) }
+                    .getOrDefault(MediaRepository.VaultMoveOutcome.Failed)) {
+                    is MediaRepository.VaultMoveOutcome.Success -> {
+                        _vaultError.value = if (!outcome.originalDeleted && video.uri.startsWith("content://")) {
+                            "Encrypted copy saved in Vault; original remains in Gallery."
+                        } else null
+                    }
+                    is MediaRepository.VaultMoveOutcome.PendingDelete -> {
+                        _pendingDeletePrompt.value = PendingDeletePrompt(
+                            intentSender = outcome.intentSender,
+                            vaultItem = outcome.vaultItem,
+                            originalVideo = outcome.originalVideo
+                        )
+                    }
+                    is MediaRepository.VaultMoveOutcome.Failed -> {
+                        _vaultError.value = "Unable to encrypt this video into the vault."
+                    }
+                }
+            } finally {
+                _isVaultBusy.value = false
             }
-            _isVaultBusy.value = false
+        }
+    }
+
+    fun confirmPendingVaultMove(prompt: PendingDeletePrompt) {
+        _pendingDeletePrompt.value = null
+        viewModelScope.launch {
+            _isVaultBusy.value = true
+            try {
+                runCatching { repository.finalizePendingVaultMove(prompt.vaultItem, prompt.originalVideo) }
+                _vaultError.value = null
+            } finally {
+                _isVaultBusy.value = false
+            }
+        }
+    }
+
+    fun rollbackPendingVaultMove(prompt: PendingDeletePrompt) {
+        _pendingDeletePrompt.value = null
+        viewModelScope.launch {
+            _isVaultBusy.value = true
+            try {
+                runCatching { repository.rollbackPendingVaultMove(prompt.vaultItem) }
+                _vaultError.value = "Move to Vault cancelled. Encrypted copy removed."
+            } finally {
+                _isVaultBusy.value = false
+            }
         }
     }
 
     fun importPickedVideosToVault(uris: List<Uri>) {
+        if (uris.isEmpty()) return
         viewModelScope.launch {
             _isVaultBusy.value = true
-            val count = repository.importUrisToVault(uris)
-            _vaultError.value = when {
-                count == 0 -> "No videos could be encrypted into the vault."
-                count < uris.size -> "Imported $count of ${uris.size} videos; originals remain in Gallery."
-                uris.any { it.scheme == "content" } -> "Encrypted copy saved in Vault; originals remain in Gallery."
-                else -> null
+            try {
+                val count = runCatching { repository.importUrisToVault(uris) }.getOrDefault(0)
+                _vaultError.value = when {
+                    count == 0 -> "No videos could be encrypted into the vault."
+                    count < uris.size -> "Imported $count of ${uris.size} videos; originals remain in Gallery."
+                    uris.any { it.scheme == "content" } -> "Encrypted copy saved in Vault; originals remain in Gallery."
+                    else -> null
+                }
+            } finally {
+                _isVaultBusy.value = false
             }
-            _isVaultBusy.value = false
         }
     }
 
+    /**
+     * Streams the Vault video directly into the untouched libmpv PlayerScreen via
+     * VaultContentProvider (zero plaintext disk writes on API 26+).
+     */
     fun playVaultVideo(item: VaultVideoEntity) {
-        viewModelScope.launch {
-            _isVaultBusy.value = true
-            val tempFile = vaultManager.decryptToTempPlaybackFile(item)
-            _isVaultBusy.value = false
-            if (tempFile != null) {
-                val playable = VideoEntity(
-                    uri = Uri.fromFile(tempFile).toString(),
-                    folderUri = null,
-                    title = item.title,
-                    mimeType = "video/mp4",
-                    durationMs = item.durationMs,
-                    sizeBytes = item.sizeBytes,
-                    width = item.width,
-                    height = item.height
-                )
-                startPlayback(playable, listOf(playable))
-            } else {
-                _vaultError.value = "Failed to decrypt video."
-            }
+        if (!vaultManager.isUnlocked()) {
+            _vaultError.value = "Vault is locked."
+            return
         }
+        val streamUri = vaultManager.getVaultStreamUri(item)
+        val playable = VideoEntity(
+            uri = streamUri.toString(),
+            folderUri = null,
+            title = item.title,
+            mimeType = "video/mp4",
+            durationMs = item.durationMs,
+            sizeBytes = item.sizeBytes,
+            width = item.width,
+            height = item.height
+        )
+        startPlayback(playable, listOf(playable))
     }
 
     fun restoreVaultVideo(item: VaultVideoEntity) {
         viewModelScope.launch {
             _isVaultBusy.value = true
-            val ok = repository.restoreVaultVideo(item)
-            if (!ok) {
-                _vaultError.value = "Failed to restore video from vault."
+            try {
+                val result = runCatching { repository.restoreVaultVideo(item) }.getOrNull()
+                if (result == null || !result.success) {
+                    _vaultError.value = "Failed to restore video from vault."
+                } else {
+                    _vaultError.value = "Restored to ${result.displayPath}"
+                }
+            } finally {
+                _isVaultBusy.value = false
             }
-            _isVaultBusy.value = false
+        }
+    }
+
+    fun restoreVaultVideos(items: List<VaultVideoEntity>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            _isVaultBusy.value = true
+            try {
+                var restored = 0
+                items.forEach { item ->
+                    val res = runCatching { repository.restoreVaultVideo(item) }.getOrNull()
+                    if (res?.success == true) restored++
+                }
+                _vaultError.value = if (restored == 0) {
+                    "Failed to restore selected videos."
+                } else {
+                    "Restored $restored video(s) to Movies/Zynk Vault."
+                }
+            } finally {
+                _isVaultBusy.value = false
+            }
         }
     }
 
     fun deleteVaultVideo(item: VaultVideoEntity) {
         viewModelScope.launch {
             _isVaultBusy.value = true
-            repository.deleteVaultVideo(item)
-            _isVaultBusy.value = false
+            try {
+                runCatching { repository.deleteVaultVideo(item) }
+            } finally {
+                _isVaultBusy.value = false
+            }
+        }
+    }
+
+    fun deleteVaultVideos(items: List<VaultVideoEntity>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            _isVaultBusy.value = true
+            try {
+                items.forEach { runCatching { repository.deleteVaultVideo(it) } }
+            } finally {
+                _isVaultBusy.value = false
+            }
         }
     }
 
     fun openExternalUri(uri: Uri, titleOverride: String? = null) {
         viewModelScope.launch {
-            val video = repository.ensureExternalUriTracked(uri, titleOverride)
-            startPlayback(video, listOf(video))
+            val video = runCatching { repository.ensureExternalUriTracked(uri, titleOverride) }.getOrNull()
+            if (video != null) {
+                startPlayback(video, listOf(video))
+            }
         }
     }
 
@@ -481,13 +728,22 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         return q.items[prevIdx]
     }
 
+    fun addBookmark(videoUri: String, positionMs: Long, label: String = "") {
+        if (isVaultStreamUri(videoUri)) return
+        viewModelScope.launch { repository.addBookmark(videoUri, positionMs, label) }
+    }
+
+    fun deleteBookmark(id: Long) {
+        viewModelScope.launch { repository.deleteBookmark(id) }
+    }
+
     fun closePlayer() {
         _playbackQueue.value = null
         vaultManager.wipeTempPlaybackCache()
     }
 
     fun saveVideoProgress(uri: String, positionMs: Long, durationMs: Long) {
-        if (uri.contains("/vault_play/")) return
+        if (isVaultStreamUri(uri)) return
         viewModelScope.launch { repository.saveProgress(uri, positionMs, durationMs) }
     }
 
@@ -510,7 +766,12 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Settings updates
+    fun updateThemeMode(mode: ThemeMode) = viewModelScope.launch { preferences.setThemeMode(mode) }
     fun updateAccent(preset: AccentPreset) = viewModelScope.launch { preferences.setAccentPreset(preset) }
+    fun updateAppLockEnabled(enabled: Boolean) = viewModelScope.launch { preferences.setAppLockEnabled(enabled) }
+    fun updateVaultBiometricEnabled(enabled: Boolean) = viewModelScope.launch { preferences.setVaultBiometricEnabled(enabled) }
+    fun updateVaultSortOrder(order: SortOrder) = viewModelScope.launch { preferences.setVaultSortOrder(order) }
+    fun resetAllUiSettings() = viewModelScope.launch { preferences.resetUiPreferencesToDefaults() }
     fun updateDecoder(mode: DecoderMode) = viewModelScope.launch { preferences.setDefaultDecoder(mode) }
     fun updateAspectMode(mode: AspectMode) = viewModelScope.launch { preferences.setDefaultAspectMode(mode) }
     fun updateOrientationMode(mode: VideoOrientationMode) = viewModelScope.launch { preferences.setOrientationMode(mode) }
@@ -528,18 +789,54 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     fun updateAutoPlayNext(enabled: Boolean) = viewModelScope.launch { preferences.setAutoPlayNext(enabled) }
     fun updateSubtitleSize(size: Int) = viewModelScope.launch { preferences.setSubtitleFontSize(size) }
     fun updateSubtitlePos(pos: Int) = viewModelScope.launch { preferences.setSubtitlePosition(pos) }
+    fun updateSubtitleFont(font: SubtitleFont) = viewModelScope.launch { preferences.setSubtitleFont(font) }
     fun updateSubtitleColor(hex: String) = viewModelScope.launch { preferences.setSubtitleColorHex(hex) }
     fun updateSubtitleBold(bold: Boolean) = viewModelScope.launch { preferences.setSubtitleBold(bold) }
+    fun updateSubtitleDropShadow(enabled: Boolean) = viewModelScope.launch { preferences.setSubtitleDropShadow(enabled) }
+    fun updateSubtitleBoxOpacity(opacity: Float) = viewModelScope.launch { preferences.setSubtitleBoxOpacity(opacity) }
+    fun updateSubtitleOutlineDp(widthDp: Float) = viewModelScope.launch { preferences.setSubtitleOutlineDp(widthDp) }
+    fun updateSubtitleBottomMarginDp(marginDp: Int) = viewModelScope.launch { preferences.setSubtitleBottomMarginDp(marginDp) }
+    fun updateSubtitleHudLiftGapDp(gapDp: Int) = viewModelScope.launch { preferences.setSubtitleHudLiftGapDp(gapDp) }
+    fun updateSubtitleOffset(xFrac: Float, yFrac: Float) = viewModelScope.launch { preferences.setSubtitleOffset(xFrac, yFrac) }
+    fun resetSubtitlePosition() = viewModelScope.launch { preferences.resetSubtitlePosition() }
     fun updateKeepScreenOn(keep: Boolean) = viewModelScope.launch { preferences.setKeepScreenOn(keep) }
     fun updateRememberBrightness(remember: Boolean) = viewModelScope.launch { preferences.setRememberBrightness(remember) }
     fun saveBrightness(value: Float) = viewModelScope.launch { preferences.setSavedBrightness(value) }
     fun updateSortOrder(order: SortOrder) = viewModelScope.launch { preferences.setSortOrder(order) }
+    fun updateHomeShowAllVideos(showAll: Boolean) = viewModelScope.launch {
+        preferences.setHomeShowAllVideos(showAll)
+    }
+
     fun updatePitchCorrection(enabled: Boolean) = viewModelScope.launch { preferences.setAudioPitchCorrection(enabled) }
 
     private fun sortVideos(list: List<VideoEntity>, order: SortOrder): List<VideoEntity> {
         return when (order) {
             SortOrder.NAME_ASC -> list.sortedBy { it.title.lowercase() }
+            SortOrder.NAME_DESC -> list.sortedByDescending { it.title.lowercase() }
             SortOrder.DATE_DESC -> list.sortedByDescending { maxOf(it.lastPlayedAt, it.addedAt) }
+            SortOrder.DATE_ASC -> list.sortedBy { maxOf(it.lastPlayedAt, it.addedAt) }
+            SortOrder.DURATION_DESC -> list.sortedByDescending { it.durationMs }
+            SortOrder.SIZE_DESC -> list.sortedByDescending { it.sizeBytes }
+        }
+    }
+
+    private fun sortFolders(list: List<FolderEntity>, order: SortOrder): List<FolderEntity> {
+        return when (order) {
+            SortOrder.NAME_ASC -> list.sortedBy { it.name.lowercase() }
+            SortOrder.NAME_DESC -> list.sortedByDescending { it.name.lowercase() }
+            SortOrder.DATE_DESC -> list.sortedByDescending { it.addedAt }
+            SortOrder.DATE_ASC -> list.sortedBy { it.addedAt }
+            SortOrder.DURATION_DESC -> list.sortedByDescending { it.totalDurationMs }
+            SortOrder.SIZE_DESC -> list.sortedByDescending { it.videoCount }
+        }
+    }
+
+    private fun sortVaultVideos(list: List<VaultVideoEntity>, order: SortOrder): List<VaultVideoEntity> {
+        return when (order) {
+            SortOrder.NAME_ASC -> list.sortedBy { it.title.lowercase() }
+            SortOrder.NAME_DESC -> list.sortedByDescending { it.title.lowercase() }
+            SortOrder.DATE_DESC -> list.sortedByDescending { it.addedAt }
+            SortOrder.DATE_ASC -> list.sortedBy { it.addedAt }
             SortOrder.DURATION_DESC -> list.sortedByDescending { it.durationMs }
             SortOrder.SIZE_DESC -> list.sortedByDescending { it.sizeBytes }
         }

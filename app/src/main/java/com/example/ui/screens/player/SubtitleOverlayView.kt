@@ -1,0 +1,281 @@
+package com.example.ui.screens.player
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.data.preferences.PlayerSettings
+import com.example.player.SubtitleFont
+import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.roundToInt
+
+private val RobotoSubtitleFont = FontFamily(Font(R.font.roboto))
+private val OutfitSubtitleFont = FontFamily(Font(R.font.outfit))
+private val PlusJakartaSubtitleFont = FontFamily(Font(R.font.plus_jakarta_sans))
+
+internal fun SubtitleFont.toFontFamily(): FontFamily = when (this) {
+    SubtitleFont.ROBOTO -> RobotoSubtitleFont
+    SubtitleFont.OUTFIT -> OutfitSubtitleFont
+    SubtitleFont.PLUS_JAKARTA -> PlusJakartaSubtitleFont
+    SubtitleFont.SYSTEM -> FontFamily.Default
+}
+
+/**
+ * Custom zero-animation Subtitle Overlay rendered above video & below/above HUD controls:
+ * - Supports embedded + auto-matched/manual external .srt/.ass/.vtt cues via mpv `sub-text`.
+ * - Roboto font & ZERO stroke/outline by default.
+ * - Direct gestures: long-press caption to drag anywhere on screen (persisted);
+ *   two-finger pinch on caption to live-resize between 12sp–56sp.
+ * - Smart HUD lift clearance: lifts instantaneously above the bottom bar when HUD is visible
+ *   if the resting position would collide with controls, and returns exactly to its saved
+ *   resting position when HUD hides.
+ */
+@Composable
+internal fun SubtitleOverlay(
+    subtitleTextFlow: StateFlow<String>,
+    settings: PlayerSettings,
+    hudVisible: Boolean,
+    bottomControlsHeightPx: Int,
+    isLocked: Boolean,
+    previewText: String? = null,
+    onSaveOffset: (xFrac: Float, yFrac: Float) -> Unit,
+    onSaveFontSize: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val liveCue by subtitleTextFlow.collectAsStateWithLifecycle()
+    val rawText = if (!previewText.isNullOrBlank()) previewText else liveCue
+    val cleanText = remember(rawText) { stripAssFormatting(rawText) }
+    if (cleanText.isBlank()) return
+
+    val density = LocalDensity.current
+    val fontFamily = remember(settings.subtitleFont) { settings.subtitleFont.toFontFamily() }
+    val fillColor = remember(settings.subtitleColorHex) {
+        runCatching { Color(android.graphics.Color.parseColor(settings.subtitleColorHex)) }
+            .getOrDefault(Color.White)
+    }
+    val boxColor = remember(settings.subtitleBoxOpacity) {
+        if (settings.subtitleBoxOpacity <= 0.01f) Color.Transparent
+        else Color.Black.copy(alpha = settings.subtitleBoxOpacity.coerceIn(0f, 1f))
+    }
+    val dropShadow = remember(settings.subtitleDropShadow) {
+        if (settings.subtitleDropShadow) {
+            Shadow(
+                color = Color.Black.copy(alpha = 0.9f),
+                offset = Offset(1.5f, 2f),
+                blurRadius = 4f
+            )
+        } else null
+    }
+    val strokePx = with(density) { settings.subtitleOutlineDp.dp.toPx() }
+    val bottomMarginPx = with(density) { settings.subtitleBottomMarginDp.dp.toPx() }
+    val liftGapPx = with(density) { settings.subtitleHudLiftGapDp.dp.toPx() }
+    val sideMarginPx = with(density) { 20.dp.toPx() }
+
+    var captionWidthPx by remember { mutableIntStateOf(0) }
+    var captionHeightPx by remember { mutableIntStateOf(0) }
+
+    var isDragging by remember { mutableStateOf(false) }
+    var liveXFrac by remember { mutableFloatStateOf(settings.subtitleOffsetXFrac) }
+    var liveYFrac by remember { mutableFloatStateOf(settings.subtitleOffsetYFrac) }
+    var liveFontSizeSp by remember { mutableFloatStateOf(settings.subtitleFontSize.toFloat()) }
+    var isPinching by remember { mutableStateOf(false) }
+
+    val latestLocked by rememberUpdatedState(isLocked)
+    val latestOnSaveOffset by rememberUpdatedState(onSaveOffset)
+    val latestOnSaveFontSize by rememberUpdatedState(onSaveFontSize)
+    val latestSettings by rememberUpdatedState(settings)
+
+    val displayedXFrac = if (isDragging) liveXFrac else settings.subtitleOffsetXFrac
+    val displayedYFrac = if (isDragging) liveYFrac else settings.subtitleOffsetYFrac
+    val displayedSizeSp = if (isPinching) liveFontSizeSp else settings.subtitleFontSize.toFloat()
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val containerW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val containerH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        val capW = captionWidthPx.toFloat()
+        val capH = captionHeightPx.toFloat()
+
+        val maxLeft = (containerW - capW - sideMarginPx).coerceAtLeast(sideMarginPx)
+        val targetLeftPx = (containerW * displayedXFrac - capW / 2f)
+            .coerceIn(sideMarginPx.coerceAtMost(maxLeft), maxLeft)
+
+        val minBottomPx = minOf(capH + 12f, containerH)
+        val restingBottomY = if (displayedYFrac < 0f) {
+            (containerH - bottomMarginPx).coerceIn(minBottomPx, containerH)
+        } else {
+            (containerH * displayedYFrac).coerceIn(minBottomPx, containerH)
+        }
+
+        // Lift ONLY when controls are visible AND resting caption would overlap the bottom bar
+        val effectiveBottomY = if (!isDragging && hudVisible && bottomControlsHeightPx > 0) {
+            val safeBottomLimit = containerH - bottomControlsHeightPx - liftGapPx
+            minOf(restingBottomY, safeBottomLimit).coerceAtLeast(minBottomPx)
+        } else {
+            restingBottomY
+        }
+        val targetTopPx = (effectiveBottomY - capH).coerceAtLeast(8f)
+
+        val textStyle = TextStyle(
+            fontFamily = fontFamily,
+            fontSize = displayedSizeSp.sp,
+            fontWeight = if (settings.subtitleBold) FontWeight.Bold else FontWeight.Normal,
+            lineHeight = (displayedSizeSp * 1.24f).sp,
+            textAlign = TextAlign.Center,
+            shadow = dropShadow
+        )
+
+        val strokeStyle = remember(textStyle, strokePx) {
+            textStyle.copy(
+                shadow = null,
+                drawStyle = Stroke(width = strokePx.coerceAtLeast(0.5f), join = StrokeJoin.Round)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(targetLeftPx.roundToInt(), targetTopPx.roundToInt()) }
+                .widthIn(max = (maxWidth - 40.dp).coerceAtLeast(120.dp))
+                .onSizeChanged {
+                    captionWidthPx = it.width
+                    captionHeightPx = it.height
+                }
+                .pointerInput(isLocked) {
+                    if (isLocked) return@pointerInput
+                    val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis
+                    awaitEachGesture {
+                        val firstDown = awaitFirstDown(requireUnconsumed = false)
+                        val downTime = firstDown.uptimeMillis
+                        var dragStarted = false
+                        var pinchStarted = false
+                        var startOffsetX = latestSettings.subtitleOffsetXFrac
+                        var startOffsetY = latestSettings.subtitleOffsetYFrac
+                        if (startOffsetY < 0f) {
+                            startOffsetY = (containerH - bottomMarginPx) / containerH
+                        }
+                        var accumDx = 0f
+                        var accumDy = 0f
+                        var currentFontSp = latestSettings.subtitleFontSize.toFloat()
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) {
+                                if (dragStarted) {
+                                    isDragging = false
+                                    latestOnSaveOffset(liveXFrac, liveYFrac)
+                                }
+                                if (pinchStarted) {
+                                    isPinching = false
+                                    latestOnSaveFontSize(liveFontSizeSp.roundToInt().coerceIn(12, 56))
+                                }
+                                break
+                            }
+                            if (latestLocked) break
+
+                            if (pressed.size >= 2) {
+                                val zoom = event.calculateZoom()
+                                if (!pinchStarted) {
+                                    pinchStarted = true
+                                    isPinching = true
+                                    currentFontSp = latestSettings.subtitleFontSize.toFloat()
+                                    liveFontSizeSp = currentFontSp
+                                }
+                                if (zoom != 1f) {
+                                    currentFontSp = (currentFontSp * zoom).coerceIn(12f, 56f)
+                                    liveFontSizeSp = currentFontSp
+                                    event.changes.forEach { it.consume() }
+                                }
+                            } else if (!pinchStarted && pressed.size == 1) {
+                                val ch = pressed.first()
+                                if (!dragStarted && (ch.uptimeMillis - downTime) >= longPressTimeoutMs) {
+                                    dragStarted = true
+                                    isDragging = true
+                                    liveXFrac = startOffsetX
+                                    liveYFrac = startOffsetY
+                                }
+                                if (dragStarted) {
+                                    val dx = ch.position.x - ch.previousPosition.x
+                                    val dy = ch.position.y - ch.previousPosition.y
+                                    accumDx += dx
+                                    accumDy += dy
+                                    liveXFrac = (startOffsetX + accumDx / containerW).coerceIn(0.08f, 0.92f)
+                                    liveYFrac = (startOffsetY + accumDy / containerH).coerceIn(0.08f, 0.96f)
+                                    ch.consume()
+                                }
+                            }
+                        }
+                    }
+                }
+                .clip(RoundedCornerShape(6.dp))
+                .background(boxColor)
+                .padding(
+                    horizontal = if (settings.subtitleBoxOpacity > 0.01f) 10.dp else 4.dp,
+                    vertical = if (settings.subtitleBoxOpacity > 0.01f) 4.dp else 2.dp
+                )
+                .testTag("subtitle_overlay_caption")
+        ) {
+            if (settings.subtitleOutlineDp > 0.1f) {
+                Text(
+                    text = cleanText,
+                    style = strokeStyle,
+                    color = Color.Black
+                )
+            }
+            Text(
+                text = cleanText,
+                style = textStyle,
+                color = fillColor
+            )
+        }
+    }
+}
+
+private val ASS_TAG_REGEX = Regex("\\{[^}]*\\}")
+private val HTML_TAG_REGEX = Regex("<[^>]+>")
+
+private fun stripAssFormatting(input: String): String {
+    if (input.isBlank()) return ""
+    return input
+        .replace("\\N", "\n")
+        .replace("\\n", "\n")
+        .replace(ASS_TAG_REGEX, "")
+        .replace(HTML_TAG_REGEX, "")
+        .trim()
+}

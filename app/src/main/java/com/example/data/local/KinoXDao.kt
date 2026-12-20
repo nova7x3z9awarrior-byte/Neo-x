@@ -54,8 +54,15 @@ interface KinoXDao {
     @Query("DELETE FROM videos WHERE folderUri LIKE 'mediastore://%'")
     suspend fun deleteAllMediaStoreVideos()
 
+    @Query("DELETE FROM folders WHERE treeUri IN (:ids)")
+    suspend fun deleteFoldersByIds(ids: List<String>)
+
+    @Query("DELETE FROM videos WHERE uri IN (:uris)")
+    suspend fun deleteVideosByUris(uris: List<String>)
+
     /**
      * Single atomic transaction so Room emits only one update per MediaStore scan (eliminates UI flicker).
+     * Deletes stale rows in chunks of 500 to avoid SQLite's 999 bind-parameter limit on API 24-29.
      */
     @Transaction
     suspend fun replaceMediaStoreSnapshot(
@@ -63,14 +70,22 @@ interface KinoXDao {
         folders: List<FolderEntity>
     ) {
         if (videos.isNotEmpty()) {
+            val activeUris = videos.mapTo(HashSet(videos.size)) { it.uri }
+            val staleVideoUris = getAllVideosOnce()
+                .filter { it.folderUri?.startsWith("mediastore://") == true && it.uri !in activeUris }
+                .map { it.uri }
             upsertVideos(videos)
-            deleteStaleMediaStoreVideos(videos.map { it.uri })
+            staleVideoUris.chunked(500).forEach { deleteVideosByUris(it) }
         } else {
             deleteAllMediaStoreVideos()
         }
         if (folders.isNotEmpty()) {
+            val activeFolderIds = folders.mapTo(HashSet(folders.size)) { it.treeUri }
+            val staleFolderIds = getFoldersOnce()
+                .filter { it.treeUri.startsWith("mediastore://") && it.treeUri !in activeFolderIds }
+                .map { it.treeUri }
             upsertFolders(folders)
-            deleteStaleMediaStoreFolders(folders.map { it.treeUri })
+            staleFolderIds.chunked(500).forEach { deleteFoldersByIds(it) }
         } else {
             deleteAllMediaStoreFolders()
         }
@@ -143,4 +158,14 @@ interface KinoXDao {
 
     @Query("SELECT * FROM vault_videos WHERE id = :id LIMIT 1")
     suspend fun getVaultVideoById(id: String): VaultVideoEntity?
+
+    // Bookmarks
+    @Query("SELECT * FROM bookmarks WHERE videoUri = :videoUri ORDER BY positionMs ASC")
+    fun observeBookmarksForVideo(videoUri: String): Flow<List<BookmarkEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertBookmark(bookmark: BookmarkEntity): Long
+
+    @Query("DELETE FROM bookmarks WHERE id = :id")
+    suspend fun deleteBookmark(id: Long)
 }

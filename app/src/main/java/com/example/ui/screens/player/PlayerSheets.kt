@@ -1,50 +1,62 @@
 package com.example.ui.screens.player
 
-import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.local.BookmarkEntity
+import com.example.data.local.PlaylistWithCount
+import com.example.data.local.VideoEntity
 import com.example.data.preferences.PlayerSettings
 import com.example.player.AspectMode
 import com.example.player.DecoderMode
-import com.example.player.LoopMode
 import com.example.player.PlaybackUiState
+import com.example.player.ResumeMode
+import com.example.player.SleepTimerAction
+import com.example.player.SubtitleFont
 import com.example.ui.theme.InkOnAccent
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
@@ -52,177 +64,631 @@ import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.SurfaceBorder
 import com.example.ui.theme.SurfaceCarbon
 import com.example.ui.theme.SurfaceElevated
-import java.util.Locale
 
 internal enum class ActivePlayerSheet {
     NONE,
-    SPEED,
+    DECODER,
     AUDIO,
+    EQUALIZER,
     SUBTITLES,
-    DECODER_TOOLS,
+    SUBTITLE_STYLE,
+    SPEED,
+    TOOLS,
+    ASPECT_ZOOM,
+    PICTURE_ROTATE,
+    SLEEP_TIMER,
+    AB_REPEAT,
+    BOOKMARKS,
+    RESUME_MODE,
+    PLAYLIST_PICKER,
     MEDIA_INFO
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PlayerSheetHost(
     activeSheet: ActivePlayerSheet,
+    video: VideoEntity,
     playbackState: PlaybackUiState,
+    currentPosMs: Long,
     settings: PlayerSettings,
     accentColor: Color,
+    isVaultItem: Boolean,
+    nightMode: Boolean,
+    mirrorFlip: Boolean,
+    videoRotationDeg: Int,
+    audioOnly: Boolean,
+    videoScale: Float,
+    softwareFallback: Boolean,
+    fastLavcDecode: Boolean,
+    eqEnabled: Boolean,
+    eqPreampDb: Float,
+    eqBandsDb: List<Float>,
+    picBrightness: Int,
+    picContrast: Int,
+    picSaturation: Int,
+    picGamma: Int,
+    picSharpness: Int,
+    deinterlaceMode: String,
     sleepTimerMinutesRemaining: Int?,
-    lastScreenshot: Bitmap?,
+    sleepAtEndOfVideo: Boolean,
+    sleepAction: SleepTimerAction,
+    bookmarks: List<BookmarkEntity>,
+    playlists: List<PlaylistWithCount>,
     onDismiss: () -> Unit,
+    onOpenSheet: (ActivePlayerSheet) -> Unit,
+    onDecoderChange: (DecoderMode) -> Unit,
+    onSoftwareFallbackChange: (Boolean) -> Unit,
+    onFastLavcChange: (Boolean) -> Unit,
     onSpeedChange: (Float) -> Unit,
     onPitchCorrectionToggle: (Boolean) -> Unit,
     onSelectAudioTrack: (Int) -> Unit,
     onAudioDelayChange: (Double) -> Unit,
     onMpvVolumeChange: (Int) -> Unit,
+    onEqEnabledChange: (Boolean) -> Unit,
+    onEqPreampChange: (Float) -> Unit,
+    onEqBandChange: (Int, Float) -> Unit,
+    onEqPresetApply: (Float, List<Float>) -> Unit,
     onSelectSubtitleTrack: (Int) -> Unit,
     onAddExternalSubtitle: () -> Unit,
     onSubDelayChange: (Double) -> Unit,
-    onSubStyleChange: (Int, Int, String, Boolean) -> Unit,
-    onDecoderChange: (DecoderMode) -> Unit,
+    onSubSpeedChange: (Int) -> Unit,
+    onSubFontChange: (SubtitleFont) -> Unit,
+    onSubSizeChange: (Int) -> Unit,
+    onSubColorChange: (String) -> Unit,
+    onSubBoxOpacityChange: (Float) -> Unit,
+    onSubOutlineChange: (Float) -> Unit,
+    onSubMarginChange: (Int) -> Unit,
+    onSubLiftGapChange: (Int) -> Unit,
+    onSubBoldChange: (Boolean) -> Unit,
+    onSubShadowChange: (Boolean) -> Unit,
+    onResetSubPosition: () -> Unit,
     onAspectChange: (AspectMode) -> Unit,
-    onLoopModeChange: (LoopMode) -> Unit,
-    onToggleABRepeat: () -> Unit,
+    onZoomChange: (Float) -> Unit,
+    onResetAspectZoom: () -> Unit,
+    onSelectRotation: (Int) -> Unit,
+    onToggleMirror: (Boolean) -> Unit,
+    onToggleNightMode: (Boolean) -> Unit,
+    onPicValuesChange: (brightness: Int, contrast: Int, saturation: Int, gamma: Int, sharpness: Int) -> Unit,
+    onCycleDeinterlace: () -> Unit,
+    onApplyPictureFilters: () -> Unit,
+    onResetPicture: () -> Unit,
+    onToggleAudioOnly: () -> Unit,
+    onSelectSleepAction: (SleepTimerAction) -> Unit,
+    onSelectSleepMinutes: (Int?) -> Unit,
+    onSelectSleepEndOfVideo: () -> Unit,
+    onSetAbA: () -> Unit,
+    onSetAbB: () -> Unit,
     onClearABRepeat: () -> Unit,
-    onSelectSleepTimer: (Int?) -> Unit,
-    onEnterPip: () -> Unit,
-    onCaptureFrame: () -> Unit,
-    onOpenMediaInfo: () -> Unit
+    onAddBookmark: () -> Unit,
+    onSeekToBookmark: (Long) -> Unit,
+    onDeleteBookmark: (Long) -> Unit,
+    onResumeModeChange: (ResumeMode) -> Unit,
+    onToggleFavorite: () -> Unit,
+    onAddVideoToPlaylist: (Long, String) -> Unit,
+    onCreatePlaylistWithVideo: (String, String) -> Unit,
+    onShareVideo: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     if (activeSheet == ActivePlayerSheet.NONE) return
     val dismissInteraction = remember { MutableInteractionSource() }
     val panelInteraction = remember { MutableInteractionSource() }
+    val density = LocalDensity.current
 
-    Box(
+    val isCompactLayout = activeSheet in setOf(
+        ActivePlayerSheet.ASPECT_ZOOM,
+        ActivePlayerSheet.EQUALIZER,
+        ActivePlayerSheet.PICTURE_ROTATE,
+        ActivePlayerSheet.SUBTITLE_STYLE,
+        ActivePlayerSheet.SLEEP_TIMER
+    )
+    val omitDragHandle = activeSheet == ActivePlayerSheet.AB_REPEAT ||
+        activeSheet == ActivePlayerSheet.BOOKMARKS
+    val isDraggable = activeSheet != ActivePlayerSheet.SUBTITLE_STYLE
+
+    var dragAccumPx by remember(activeSheet) { mutableFloatStateOf(0f) }
+    val dismissThresholdPx = with(density) { 80.dp.toPx() }
+    val scrollState = rememberScrollState()
+
+    val backdropAlpha = if (activeSheet == ActivePlayerSheet.SUBTITLE_STYLE) 0.24f else 0.48f
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.55f))
+            .background(Color.Black.copy(alpha = backdropAlpha))
             .clickable(
                 interactionSource = dismissInteraction,
                 indication = null,
                 onClick = onDismiss
             )
-            .statusBarsPadding()
     ) {
+        val isLandscape = maxWidth >= maxHeight
+        val sheetWidthModifier = if (isLandscape) {
+            Modifier.width(minOf(maxWidth * 0.85f, 410.dp))
+        } else {
+            Modifier.fillMaxWidth()
+        }
+
+        val maxBodyHeight: Dp = when (activeSheet) {
+            ActivePlayerSheet.TOOLS, ActivePlayerSheet.SUBTITLE_STYLE -> maxHeight * 0.56f
+            ActivePlayerSheet.ASPECT_ZOOM, ActivePlayerSheet.PICTURE_ROTATE -> maxHeight * 0.44f
+            ActivePlayerSheet.EQUALIZER, ActivePlayerSheet.AUDIO, ActivePlayerSheet.SUBTITLES -> maxHeight * 0.42f
+            ActivePlayerSheet.SLEEP_TIMER, ActivePlayerSheet.BOOKMARKS -> maxHeight * 0.38f
+            else -> maxHeight * 0.46f
+        }
+
+        val hPad = if (isCompactLayout) 14.dp else 24.dp
+        val topPad = when {
+            isCompactLayout -> 10.dp
+            omitDragHandle -> 18.dp
+            else -> 14.dp
+        }
+        val bottomPad = if (isCompactLayout) 12.dp else 22.dp
+
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .heightIn(max = 520.dp)
-                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                .then(sheetWidthModifier)
+                .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
                 .background(SurfaceCarbon)
                 .clickable(
                     interactionSource = panelInteraction,
                     indication = null,
                     onClick = {}
                 )
+                .then(
+                    if (isDraggable) {
+                        Modifier.pointerInput(activeSheet) {
+                            detectVerticalDragGestures(
+                                onDragStart = { dragAccumPx = 0f },
+                                onDragCancel = { dragAccumPx = 0f },
+                                onDragEnd = {
+                                    if (dragAccumPx >= dismissThresholdPx) onDismiss()
+                                    dragAccumPx = 0f
+                                },
+                                onVerticalDrag = { _, dragAmount ->
+                                    if (dragAmount > 0f && scrollState.value == 0) {
+                                        dragAccumPx += dragAmount
+                                    }
+                                }
+                            )
+                        }
+                    } else Modifier
+                )
+                .windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
+                .padding(start = hPad, end = hPad, top = topPad, bottom = bottomPad)
         ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(vertical = 8.dp)
-                    .width(34.dp)
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(SurfaceBorder)
-            )
+            if (!omitDragHandle) {
+                val handleW = if (isCompactLayout) 34.dp else 36.dp
+                val handleH = if (isCompactLayout) 3.5.dp else 4.dp
+                val handleBottom = if (isCompactLayout) 8.dp else 14.dp
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(bottom = handleBottom)
+                        .width(handleW)
+                        .height(handleH)
+                        .clip(RoundedCornerShape(50))
+                        .background(SurfaceBorder)
+                )
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 14.dp)
-                    .navigationBarsPadding()
+                    .heightIn(max = maxBodyHeight)
+                    .verticalScroll(scrollState)
             ) {
-            when (activeSheet) {
-                ActivePlayerSheet.SPEED -> SpeedSheetContent(
-                    speed = playbackState.speed,
-                    pitchCorrection = playbackState.audioPitchCorrection,
-                    accentColor = accentColor,
-                    onSpeedChange = onSpeedChange,
-                    onPitchCorrectionToggle = onPitchCorrectionToggle
-                )
-                ActivePlayerSheet.AUDIO -> AudioSheetContent(
-                    tracks = playbackState.tracks.filter { it.type == "audio" },
-                    audioDelaySec = playbackState.audioDelaySec,
-                    mpvVolume = playbackState.mpvVolume,
-                    volumeBoostEnabled = settings.volumeBoostEnabled,
-                    accentColor = accentColor,
-                    onSelectTrack = onSelectAudioTrack,
-                    onAudioDelayChange = onAudioDelayChange,
-                    onMpvVolumeChange = onMpvVolumeChange
-                )
-                ActivePlayerSheet.SUBTITLES -> SubtitleSheetContent(
-                    tracks = playbackState.tracks.filter { it.type == "sub" },
-                    subDelaySec = playbackState.subDelaySec,
-                    subSize = settings.subtitleFontSize,
-                    subPos = settings.subtitlePosition,
-                    subColorHex = settings.subtitleColorHex,
-                    subBold = settings.subtitleBold,
-                    accentColor = accentColor,
-                    onSelectTrack = onSelectSubtitleTrack,
-                    onAddExternalSubtitle = onAddExternalSubtitle,
-                    onSubDelayChange = onSubDelayChange,
-                    onSubStyleChange = onSubStyleChange
-                )
-                ActivePlayerSheet.DECODER_TOOLS -> DecoderAndToolsSheetContent(
-                    playbackState = playbackState,
-                    accentColor = accentColor,
-                    sleepTimerMinutesRemaining = sleepTimerMinutesRemaining,
-                    lastScreenshot = lastScreenshot,
-                    onDecoderChange = onDecoderChange,
-                    onAspectChange = onAspectChange,
-                    onLoopModeChange = onLoopModeChange,
-                    onToggleABRepeat = onToggleABRepeat,
-                    onClearABRepeat = onClearABRepeat,
-                    onSelectSleepTimer = onSelectSleepTimer,
-                    onEnterPip = onEnterPip,
-                    onCaptureFrame = onCaptureFrame,
-                    onOpenMediaInfo = onOpenMediaInfo
-                )
-                ActivePlayerSheet.MEDIA_INFO -> MediaInfoSheetContent(
-                    playbackState = playbackState,
-                    accentColor = accentColor
-                )
-                ActivePlayerSheet.NONE -> Unit
-            }
+                when (activeSheet) {
+                    ActivePlayerSheet.DECODER -> DecoderSheetContent(
+                        currentMode = playbackState.decoderMode,
+                        softwareFallback = softwareFallback,
+                        fastLavcDecode = fastLavcDecode,
+                        accentColor = accentColor,
+                        onSelectMode = {
+                            onDecoderChange(it)
+                            onDismiss()
+                        },
+                        onSoftwareFallbackChange = onSoftwareFallbackChange,
+                        onFastLavcChange = onFastLavcChange
+                    )
+                    ActivePlayerSheet.AUDIO -> AudioSheetContent(
+                        tracks = playbackState.tracks.filter { it.type == "audio" },
+                        audioDelaySec = playbackState.audioDelaySec,
+                        mpvVolume = playbackState.mpvVolume,
+                        volumeBoostEnabled = settings.volumeBoostEnabled,
+                        accentColor = accentColor,
+                        onSelectTrack = onSelectAudioTrack,
+                        onAudioDelayChange = onAudioDelayChange,
+                        onMpvVolumeChange = onMpvVolumeChange,
+                        onOpenEqualizer = { onOpenSheet(ActivePlayerSheet.EQUALIZER) },
+                        onResetSync = { onAudioDelayChange(0.0) }
+                    )
+                    ActivePlayerSheet.EQUALIZER -> EqualizerSheetContent(
+                        enabled = eqEnabled,
+                        preampDb = eqPreampDb,
+                        bandsDb = eqBandsDb,
+                        accentColor = accentColor,
+                        onEnabledChange = onEqEnabledChange,
+                        onPreampChange = onEqPreampChange,
+                        onBandChange = onEqBandChange,
+                        onPresetApply = onEqPresetApply
+                    )
+                    ActivePlayerSheet.SUBTITLES -> SubtitleSheetContent(
+                        tracks = playbackState.tracks.filter { it.type == "sub" },
+                        subDelaySec = playbackState.subDelaySec,
+                        subSpeedPercent = playbackState.subSpeedPercent,
+                        accentColor = accentColor,
+                        onSelectTrack = onSelectSubtitleTrack,
+                        onAddExternalSubtitle = onAddExternalSubtitle,
+                        onSubDelayChange = onSubDelayChange,
+                        onSubSpeedChange = onSubSpeedChange,
+                        onOpenStyleSheet = { onOpenSheet(ActivePlayerSheet.SUBTITLE_STYLE) }
+                    )
+                    ActivePlayerSheet.SUBTITLE_STYLE -> SubtitleStyleSheetContent(
+                        settings = settings,
+                        accentColor = accentColor,
+                        onFontChange = onSubFontChange,
+                        onSizeChange = onSubSizeChange,
+                        onColorChange = onSubColorChange,
+                        onBoxOpacityChange = onSubBoxOpacityChange,
+                        onOutlineChange = onSubOutlineChange,
+                        onMarginChange = onSubMarginChange,
+                        onLiftGapChange = onSubLiftGapChange,
+                        onBoldChange = onSubBoldChange,
+                        onShadowChange = onSubShadowChange,
+                        onResetPosition = onResetSubPosition,
+                        onDone = onDismiss
+                    )
+                    ActivePlayerSheet.SPEED -> SpeedSheetContent(
+                        speed = playbackState.speed,
+                        pitchCorrection = playbackState.audioPitchCorrection,
+                        accentColor = accentColor,
+                        onSpeedChange = onSpeedChange,
+                        onPitchCorrectionToggle = onPitchCorrectionToggle
+                    )
+                    ActivePlayerSheet.TOOLS -> ToolsGridSheetContent(
+                        playbackState = playbackState,
+                        accentColor = accentColor,
+                        isVaultItem = isVaultItem,
+                        nightMode = nightMode,
+                        mirrorFlip = mirrorFlip,
+                        audioOnly = audioOnly,
+                        eqEnabled = eqEnabled,
+                        isFavorite = video.isFavorite,
+                        sleepTimerMinutesRemaining = sleepTimerMinutesRemaining,
+                        sleepAtEndOfVideo = sleepAtEndOfVideo,
+                        onOpenSheet = onOpenSheet,
+                        onToggleNightMode = { onToggleNightMode(!nightMode) },
+                        onToggleMirrorFlip = { onToggleMirror(!mirrorFlip) },
+                        onToggleAudioOnly = onToggleAudioOnly,
+                        onToggleFavorite = onToggleFavorite,
+                        onShareVideo = onShareVideo,
+                        onOpenSettings = onOpenSettings
+                    )
+                    ActivePlayerSheet.ASPECT_ZOOM -> AspectZoomSheetContent(
+                        currentAspect = playbackState.aspectMode,
+                        videoScale = videoScale,
+                        accentColor = accentColor,
+                        onSelectAspect = onAspectChange,
+                        onZoomChange = onZoomChange,
+                        onReset = onResetAspectZoom
+                    )
+                    ActivePlayerSheet.PICTURE_ROTATE -> PictureRotateSheetContent(
+                        rotationDegrees = videoRotationDeg,
+                        mirrorFlip = mirrorFlip,
+                        nightMode = nightMode,
+                        picBrightness = picBrightness,
+                        picContrast = picContrast,
+                        picSaturation = picSaturation,
+                        picGamma = picGamma,
+                        picSharpness = picSharpness,
+                        deinterlaceMode = deinterlaceMode,
+                        accentColor = accentColor,
+                        onSelectRotation = onSelectRotation,
+                        onToggleMirror = onToggleMirror,
+                        onToggleNightMode = onToggleNightMode,
+                        onPicValuesChange = onPicValuesChange,
+                        onCycleDeinterlace = onCycleDeinterlace,
+                        onApplyFilters = onApplyPictureFilters,
+                        onReset = onResetPicture
+                    )
+                    ActivePlayerSheet.SLEEP_TIMER -> SleepTimerSheetContent(
+                        sleepTimerMinutesRemaining = sleepTimerMinutesRemaining,
+                        sleepAtEndOfVideo = sleepAtEndOfVideo,
+                        sleepAction = sleepAction,
+                        accentColor = accentColor,
+                        onSelectAction = onSelectSleepAction,
+                        onSelectMinutes = onSelectSleepMinutes,
+                        onSelectEndOfVideo = onSelectSleepEndOfVideo
+                    )
+                    ActivePlayerSheet.AB_REPEAT -> AbRepeatSheetContent(
+                        abA = playbackState.abRepeatA,
+                        abB = playbackState.abRepeatB,
+                        accentColor = accentColor,
+                        onSetA = onSetAbA,
+                        onSetB = onSetAbB,
+                        onReset = onClearABRepeat
+                    )
+                    ActivePlayerSheet.BOOKMARKS -> BookmarksSheetContent(
+                        isVaultItem = isVaultItem,
+                        bookmarks = bookmarks,
+                        currentPosMs = currentPosMs,
+                        accentColor = accentColor,
+                        onAddBookmark = onAddBookmark,
+                        onSeekTo = {
+                            onSeekToBookmark(it)
+                            onDismiss()
+                        },
+                        onDelete = onDeleteBookmark
+                    )
+                    ActivePlayerSheet.RESUME_MODE -> ResumeModeSheetContent(
+                        currentMode = settings.resumeMode,
+                        accentColor = accentColor,
+                        onSelectMode = {
+                            onResumeModeChange(it)
+                            onDismiss()
+                        }
+                    )
+                    ActivePlayerSheet.PLAYLIST_PICKER -> PlayerPlaylistPickerContent(
+                        video = video,
+                        playlists = playlists,
+                        accentColor = accentColor,
+                        onAddExisting = { plId, uri ->
+                            onAddVideoToPlaylist(plId, uri)
+                            onDismiss()
+                        },
+                        onCreateAndAdd = { name, uri ->
+                            onCreatePlaylistWithVideo(name, uri)
+                            onDismiss()
+                        }
+                    )
+                    ActivePlayerSheet.MEDIA_INFO -> MediaInfoSheetContent(
+                        playbackState = playbackState,
+                        accentColor = accentColor
+                    )
+                    ActivePlayerSheet.NONE -> Unit
+                }
             }
         }
     }
 }
 
 @Composable
-internal fun SheetTitleRow(
-    icon: ImageVector,
+internal fun OverlaySheetTitle(
     title: String,
-    accentColor: Color,
-    trailingAction: @Composable (() -> Unit)? = null
+    bottomSpacing: Dp = 14.dp
+) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall.copy(
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold
+        ),
+        color = InkSecondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = bottomSpacing)
+    )
+}
+
+@Composable
+internal fun CompactSheetTitle(
+    title: String,
+    trailing: @Composable (() -> Unit)? = null
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 36.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(accentColor),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, contentDescription = null, tint = InkOnAccent, modifier = Modifier.size(16.dp))
-        }
-        Spacer(modifier = Modifier.width(10.dp))
         Text(
             text = title,
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Bold
+            ),
             color = InkPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
-        trailingAction?.invoke()
+        trailing?.invoke()
+    }
+}
+
+/**
+ * Spec radio row: minHeight 42.dp (6.dp V pad), 20.dp circle (2.dp stroke) + 10.dp accent dot,
+ * 14.dp end gap, 14.5.sp label (600 selected / 400 unselected, max 2 lines).
+ */
+@Composable
+internal fun OverlayRadioRow(
+    label: String,
+    selected: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 42.dp)
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .border(
+                    width = 2.dp,
+                    color = if (selected) accentColor else InkSecondary.copy(alpha = 0.65f),
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(accentColor)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(14.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 14.5.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+            ),
+            color = if (selected) InkPrimary else InkPrimary.copy(alpha = 0.84f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * Spec stepper row: minHeight 40.dp, left label 14.sp Medium (weight=1),
+ * right 24.dp white circles (- / +) with center tabular readout (minWidth 68.dp, tap resets!).
+ */
+@Composable
+internal fun OverlayStepperRow(
+    label: String,
+    valueText: String,
+    onMinus: () -> Unit,
+    onReset: () -> Unit,
+    onPlus: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 40.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            ),
+            color = InkPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clickable(onClick = onMinus),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(Color.White),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "−",
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.Black,
+                    lineHeight = 16.sp
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .widthIn(min = 68.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(onClick = onReset)
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = valueText,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontFamily = JetBrainsMonoFamily,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = InkPrimary,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clickable(onClick = onPlus),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(Color.White),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "+",
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.Black,
+                    lineHeight = 16.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun OverlayFooterLinks(
+    leftLabel: String,
+    rightLabel: String,
+    accentColor: Color,
+    onLeftClick: () -> Unit,
+    onRightClick: () -> Unit
+) {
+    Spacer(modifier = Modifier.height(14.dp))
+    HorizontalDivider(color = SurfaceBorder, thickness = 1.dp)
+    Spacer(modifier = Modifier.height(10.dp))
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = leftLabel,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = accentColor,
+            textAlign = TextAlign.Start,
+            modifier = Modifier
+                .weight(1f)
+                .clickable(onClick = onLeftClick)
+                .padding(vertical = 8.dp)
+        )
+        Text(
+            text = rightLabel,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold
+            ),
+            color = accentColor,
+            textAlign = TextAlign.End,
+            modifier = Modifier
+                .weight(1f)
+                .clickable(onClick = onRightClick)
+                .padding(vertical = 8.dp)
+        )
     }
 }
 
@@ -231,100 +697,31 @@ internal fun SheetChip(
     label: String,
     selected: Boolean,
     accentColor: Color,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    height: Dp = 36.dp,
+    cornerRadius: Dp = 12.dp
 ) {
     Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(9.dp))
+        modifier = modifier
+            .height(height)
+            .clip(RoundedCornerShape(cornerRadius))
             .background(if (selected) accentColor else SurfaceElevated)
+            .border(1.dp, if (selected) accentColor else SurfaceBorder, RoundedCornerShape(cornerRadius))
             .clickable(onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 7.dp)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium.copy(
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold
             ),
             color = if (selected) InkOnAccent else InkPrimary,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
-    }
-}
-
-@Composable
-internal fun TrackOptionRow(
-    label: String,
-    selected: Boolean,
-    accentColor: Color,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) SurfaceElevated else Color.Transparent)
-            .border(
-                width = 1.dp,
-                color = if (selected) accentColor else SurfaceBorder,
-                shape = RoundedCornerShape(10.dp)
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-            ),
-            color = if (selected) accentColor else InkPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-        if (selected) {
-            Spacer(modifier = Modifier.width(6.dp))
-            Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = accentColor, modifier = Modifier.size(16.dp))
-        }
-    }
-}
-
-@Composable
-internal fun DelayStepperRow(
-    title: String,
-    delaySec: Double,
-    accentColor: Color,
-    onStep: (Double) -> Unit,
-    onReset: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(SurfaceElevated)
-            .padding(start = 12.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.labelLarge, color = InkPrimary, maxLines = 1)
-            Text(
-                text = String.format(Locale.US, "%+.2f s", delaySec),
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
-                color = accentColor,
-                maxLines = 1
-            )
-        }
-        IconButton(onClick = { onStep(-0.1) }) {
-            Icon(Icons.Rounded.Remove, contentDescription = "Decrease delay", tint = InkPrimary, modifier = Modifier.size(18.dp))
-        }
-        IconButton(onClick = onReset) {
-            Icon(Icons.Rounded.Close, contentDescription = "Reset delay", tint = InkSecondary, modifier = Modifier.size(16.dp))
-        }
-        IconButton(onClick = { onStep(0.1) }) {
-            Icon(Icons.Rounded.Add, contentDescription = "Increase delay", tint = InkPrimary, modifier = Modifier.size(18.dp))
-        }
     }
 }

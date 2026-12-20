@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import com.example.data.local.BookmarkEntity
 import com.example.data.local.FolderEntity
 import com.example.data.local.KinoXDao
 import com.example.data.local.PlaylistEntity
@@ -98,25 +99,29 @@ class MediaRepository(
         val added = mutableListOf<VideoEntity>()
         for (uri in uris) {
             runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+                val entity = scanner.extractVideoMetadata(uri, folderUri = null)
+                dao.insertVideosIgnore(listOf(entity))
+                added.add(dao.getVideoByUri(uri.toString()) ?: entity)
             }
-            val entity = scanner.extractVideoMetadata(uri, folderUri = null)
-            dao.insertVideosIgnore(listOf(entity))
-            added.add(dao.getVideoByUri(uri.toString()) ?: entity)
         }
         added
     }
 
-    suspend fun ensureExternalUriTracked(uri: Uri, titleOverride: String? = null): VideoEntity =
+    suspend fun ensureExternalUriTracked(uri: Uri, titleOverride: String? = null): VideoEntity? =
         withContext(Dispatchers.IO) {
-            val existing = dao.getVideoByUri(uri.toString())
-            if (existing != null) return@withContext existing
-            val entity = scanner.extractVideoMetadata(uri, folderUri = null, titleOverride = titleOverride)
-            dao.insertVideosIgnore(listOf(entity))
-            dao.getVideoByUri(uri.toString()) ?: entity
+            runCatching {
+                val existing = dao.getVideoByUri(uri.toString())
+                if (existing != null) return@runCatching existing
+                val entity = scanner.extractVideoMetadata(uri, folderUri = null, titleOverride = titleOverride)
+                dao.insertVideosIgnore(listOf(entity))
+                dao.getVideoByUri(uri.toString()) ?: entity
+            }.getOrNull()
         }
 
     suspend fun saveProgress(uri: String, positionMs: Long, durationMs: Long) =
@@ -162,64 +167,129 @@ class MediaRepository(
         dao.removeVideoFromPlaylist(playlistId, videoUri)
     }
 
-    // Private Vault
-    suspend fun moveVideoToVault(video: VideoEntity): Boolean = withContext(Dispatchers.IO) {
-        val uri = Uri.parse(video.uri)
-        val encrypted = vaultManager.encryptVideoIntoVault(
-            sourceUri = uri,
-            title = video.title,
-            durationMs = video.durationMs,
-            sizeBytes = video.sizeBytes,
-            width = video.width,
-            height = video.height
-        ) ?: return@withContext false
+    // Bookmarks
+    fun observeBookmarksForVideo(videoUri: String): Flow<List<BookmarkEntity>> =
+        dao.observeBookmarksForVideo(videoUri)
 
-        dao.upsertVaultVideo(encrypted)
-        dao.removeVideoFromAllPlaylists(video.uri)
-        dao.deleteVideo(video.uri)
-        video.folderUri?.let { refreshFolderCount(it) }
-        true
+    suspend fun addBookmark(videoUri: String, positionMs: Long, label: String = ""): Long =
+        withContext(Dispatchers.IO) {
+            dao.insertBookmark(
+                BookmarkEntity(
+                    videoUri = videoUri,
+                    positionMs = positionMs.coerceAtLeast(0L),
+                    label = label.trim()
+                )
+            )
+        }
+
+    suspend fun deleteBookmark(id: Long) = withContext(Dispatchers.IO) {
+        dao.deleteBookmark(id)
+    }
+
+    // Private Vault
+    sealed class VaultMoveOutcome {
+        data class Success(val vaultItem: VaultVideoEntity, val originalDeleted: Boolean) : VaultMoveOutcome()
+        data class PendingDelete(
+            val intentSender: android.content.IntentSender,
+            val vaultItem: VaultVideoEntity,
+            val originalVideo: VideoEntity
+        ) : VaultMoveOutcome()
+        data object Failed : VaultMoveOutcome()
+    }
+
+    suspend fun moveVideoToVaultDetailed(video: VideoEntity): VaultMoveOutcome = withContext(Dispatchers.IO) {
+        runCatching {
+            val uri = Uri.parse(video.uri)
+            val encrypted = vaultManager.encryptVideoIntoVault(
+                sourceUri = uri,
+                title = video.title,
+                durationMs = video.durationMs,
+                sizeBytes = video.sizeBytes,
+                width = video.width,
+                height = video.height
+            ) ?: return@runCatching VaultMoveOutcome.Failed
+
+            when (val del = vaultManager.deleteOriginalAfterVaultMove(uri)) {
+                is com.example.data.vault.DeleteOriginalResult.Deleted -> {
+                    dao.upsertVaultVideo(encrypted)
+                    dao.removeVideoFromAllPlaylists(video.uri)
+                    dao.deleteVideo(video.uri)
+                    video.folderUri?.let { refreshFolderCount(it) }
+                    VaultMoveOutcome.Success(encrypted, originalDeleted = true)
+                }
+                is com.example.data.vault.DeleteOriginalResult.PendingPermission -> {
+                    VaultMoveOutcome.PendingDelete(del.intentSender, encrypted, video)
+                }
+                is com.example.data.vault.DeleteOriginalResult.Unavailable -> {
+                    dao.upsertVaultVideo(encrypted)
+                    dao.removeVideoFromAllPlaylists(video.uri)
+                    dao.deleteVideo(video.uri)
+                    video.folderUri?.let { refreshFolderCount(it) }
+                    VaultMoveOutcome.Success(encrypted, originalDeleted = false)
+                }
+            }
+        }.getOrDefault(VaultMoveOutcome.Failed)
+    }
+
+    suspend fun finalizePendingVaultMove(vaultItem: VaultVideoEntity, originalVideo: VideoEntity) =
+        withContext(Dispatchers.IO) {
+            dao.upsertVaultVideo(vaultItem)
+            dao.removeVideoFromAllPlaylists(originalVideo.uri)
+            dao.deleteVideo(originalVideo.uri)
+            originalVideo.folderUri?.let { refreshFolderCount(it) }
+        }
+
+    suspend fun rollbackPendingVaultMove(vaultItem: VaultVideoEntity) = withContext(Dispatchers.IO) {
+        vaultManager.deleteVaultItemFiles(vaultItem)
+        dao.deleteVaultVideo(vaultItem.id)
     }
 
     suspend fun importUrisToVault(uris: List<Uri>): Int = withContext(Dispatchers.IO) {
         var count = 0
         for (uri in uris) {
-            val meta = scanner.extractVideoMetadata(uri, folderUri = null)
-            val encrypted = vaultManager.encryptVideoIntoVault(
-                sourceUri = uri,
-                title = meta.title,
-                durationMs = meta.durationMs,
-                sizeBytes = meta.sizeBytes,
-                width = meta.width,
-                height = meta.height
-            )
-            if (encrypted != null) {
-                dao.upsertVaultVideo(encrypted)
-                count++
+            runCatching {
+                val meta = scanner.extractVideoMetadata(uri, folderUri = null)
+                val encrypted = vaultManager.encryptVideoIntoVault(
+                    sourceUri = uri,
+                    title = meta.title,
+                    durationMs = meta.durationMs,
+                    sizeBytes = meta.sizeBytes,
+                    width = meta.width,
+                    height = meta.height
+                )
+                if (encrypted != null) {
+                    dao.upsertVaultVideo(encrypted)
+                    count++
+                }
             }
         }
         count
     }
 
-    suspend fun restoreVaultVideo(item: VaultVideoEntity): Boolean = withContext(Dispatchers.IO) {
-        val restoredFile = vaultManager.restoreFromVault(item) ?: return@withContext false
-        val restoredFolderUri = "vault://restored"
-        val video = VideoEntity(
-            uri = Uri.fromFile(restoredFile).toString(),
-            folderUri = restoredFolderUri,
-            title = item.title,
-            mimeType = "video/mp4",
-            durationMs = item.durationMs,
-            sizeBytes = restoredFile.length(),
-            width = item.width,
-            height = item.height,
-            addedAt = System.currentTimeMillis()
-        )
-        dao.upsertVideo(video)
-        dao.deleteVaultVideo(item.id)
-        refreshFolderCount(restoredFolderUri, fallbackName = "Restored Videos")
-        true
-    }
+    suspend fun restoreVaultVideo(item: VaultVideoEntity): com.example.data.vault.VaultRestoreResult =
+        withContext(Dispatchers.IO) {
+            val result = vaultManager.restoreFromVaultDetailed(item)
+            if (!result.success) return@withContext result
+            dao.deleteVaultVideo(item.id)
+            if (result.restoredUri.startsWith("file://")) {
+                val restoredFolderUri = "vault://restored"
+                val file = java.io.File(Uri.parse(result.restoredUri).path.orEmpty())
+                val video = VideoEntity(
+                    uri = result.restoredUri,
+                    folderUri = restoredFolderUri,
+                    title = item.title,
+                    mimeType = "video/mp4",
+                    durationMs = item.durationMs,
+                    sizeBytes = if (file.exists()) file.length() else item.sizeBytes,
+                    width = item.width,
+                    height = item.height,
+                    addedAt = System.currentTimeMillis()
+                )
+                dao.upsertVideo(video)
+                refreshFolderCount(restoredFolderUri, fallbackName = "Zynk Vault")
+            }
+            result
+        }
 
     suspend fun deleteVaultVideo(item: VaultVideoEntity) = withContext(Dispatchers.IO) {
         vaultManager.deleteVaultItemFiles(item)

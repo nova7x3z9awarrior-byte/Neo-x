@@ -1,17 +1,21 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
-import java.io.File
-import androidx.activity.ComponentActivity
+import android.os.PowerManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.EnterTransition
@@ -22,9 +26,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,15 +42,18 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -59,7 +68,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -73,18 +85,23 @@ import coil.decode.VideoFrameDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.example.data.local.VideoEntity
+import com.example.data.preferences.PlayerSettings
+import com.example.data.vault.BiometricHelper
+import com.example.player.VideoOrientationMode
 import com.example.ui.KinoXViewModel
+import com.example.ui.PendingDeletePrompt
 import com.example.ui.screens.MeScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.library.LibraryScreen
 import com.example.ui.screens.player.PlayerScreen
 import com.example.ui.screens.vault.PrivateVaultScreen
-import com.example.ui.theme.InkMuted
-import com.example.ui.theme.InkOnAccent
-import com.example.ui.theme.InkPrimary
+import com.example.ui.theme.InterFamily
+import com.example.ui.theme.KinoXOrange
 import com.example.ui.theme.KinoXTheme
+import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SurfaceBorder
+import com.example.ui.theme.resolveIsDark
+import java.io.File
 
 private object KinoXRoutes {
     const val HOME = "home"
@@ -93,15 +110,15 @@ private object KinoXRoutes {
     const val SETTINGS = "settings"
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private val viewModel: KinoXViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(ObsidianBg.toArgb()),
-            navigationBarStyle = SystemBarStyle.dark(ObsidianBg.toArgb())
+            statusBarStyle = SystemBarStyle.auto(Color.Transparent.toArgb(), Color.Transparent.toArgb()),
+            navigationBarStyle = SystemBarStyle.auto(Color.Transparent.toArgb(), Color.Transparent.toArgb())
         )
         handleIncomingIntent(intent)
 
@@ -109,10 +126,100 @@ class MainActivity : ComponentActivity() {
             val context = LocalContext.current
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             val accentColor = settings.accentPreset.color
+            val isDark = resolveIsDark(settings.themeMode)
             val playbackQueue by viewModel.playbackQueue.collectAsStateWithLifecycle()
             val isInPipMode by viewModel.isInPipMode.collectAsStateWithLifecycle()
+            val activeBookmarks by viewModel.activeVideoBookmarks.collectAsStateWithLifecycle()
+            val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+            var pendingOpenSettings by remember { mutableStateOf(false) }
 
-            // Single process-scoped ImageLoader preserved across player open/close
+            var appUnlocked by remember { mutableStateOf(false) }
+            var appLockError by remember { mutableStateOf<String?>(null) }
+            var startedCount by remember { mutableIntStateOf(0) }
+            var suppressNextAutoLock by remember { mutableStateOf(false) }
+
+            val latestIsPlaying by rememberUpdatedState(playbackQueue != null)
+            val latestIsInPip by rememberUpdatedState(isInPipMode)
+            val latestAppLockEnabled by rememberUpdatedState(settings.appLockEnabled)
+
+            // Handle Scoped Storage pending-delete dialog for Move-to-Vault with immediate rollback on cancel
+            val pendingDeletePrompt by viewModel.pendingDeletePrompt.collectAsStateWithLifecycle()
+            var activeDeleteRequest by remember { mutableStateOf<PendingDeletePrompt?>(null) }
+
+            val deleteSenderLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.StartIntentSenderForResult()
+            ) { result ->
+                val req = activeDeleteRequest
+                activeDeleteRequest = null
+                if (req != null) {
+                    if (result.resultCode == Activity.RESULT_OK) {
+                        viewModel.confirmPendingVaultMove(req)
+                    } else {
+                        viewModel.rollbackPendingVaultMove(req)
+                    }
+                }
+            }
+
+            LaunchedEffect(pendingDeletePrompt) {
+                val req = pendingDeletePrompt ?: return@LaunchedEffect
+                activeDeleteRequest = req
+                suppressNextAutoLock = true
+                runCatching {
+                    deleteSenderLauncher.launch(IntentSenderRequest.Builder(req.intentSender).build())
+                }.onFailure {
+                    activeDeleteRequest = null
+                    viewModel.rollbackPendingVaultMove(req)
+                }
+            }
+
+            // Track foreground/background & screen-off auto-relock
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_START -> {
+                            startedCount++
+                        }
+                        Lifecycle.Event.ON_RESUME -> {
+                            suppressNextAutoLock = false
+                        }
+                        Lifecycle.Event.ON_STOP -> {
+                            startedCount = (startedCount - 1).coerceAtLeast(0)
+                            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                            val screenOff = pm?.isInteractive == false
+                            if (!suppressNextAutoLock && !latestIsPlaying && !latestIsInPip && (startedCount == 0 || screenOff)) {
+                                viewModel.lockVault()
+                                if (latestAppLockEnabled) {
+                                    appUnlocked = false
+                                }
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+
+            val biometricAvailable = remember(context) { BiometricHelper.canUseBiometricWeak(context) }
+            val needsAppGate = settings.appLockEnabled && biometricAvailable && !appUnlocked
+
+            LaunchedEffect(needsAppGate) {
+                if (needsAppGate) {
+                    BiometricHelper.promptBiometric(
+                        activity = this@MainActivity,
+                        title = "Unlock KinoX",
+                        subtitle = "Confirm biometric to continue",
+                        negativeButtonText = "Cancel",
+                        onSuccess = {
+                            appUnlocked = true
+                            appLockError = null
+                        },
+                        onCancelOrError = { err -> appLockError = err }
+                    )
+                }
+            }
+
             val sharedVideoImageLoader = remember(context) {
                 ImageLoader.Builder(context.applicationContext)
                     .components { add(VideoFrameDecoder.Factory()) }
@@ -132,33 +239,92 @@ class MainActivity : ComponentActivity() {
                     .build()
             }
 
-            KinoXTheme(accentColor = accentColor) {
-                Box(modifier = Modifier.fillMaxSize().background(ObsidianBg)) {
-                    // Keep MainShell alive behind the player so scroll state, NavHost route,
-                    // and thumbnail caches survive video playback instantaneously.
+            KinoXTheme(themeMode = settings.themeMode, accentColor = accentColor) {
+                val palette = NexaTheme.colors
+                // Apply Light/Dark system bars for outer app; keep dark inside PlayerScreen
+                SideEffect {
+                    val useDarkBars = playbackQueue != null || isDark
+                    val barBg = if (playbackQueue != null) ObsidianBg else palette.bgPlain
+                    window.setBackgroundDrawable(ColorDrawable(barBg.toArgb()))
+                    val controller = WindowInsetsControllerCompat(window, window.decorView)
+                    controller.isAppearanceLightStatusBars = !useDarkBars
+                    controller.isAppearanceLightNavigationBars = !useDarkBars
+                }
+
+                Box(modifier = Modifier.fillMaxSize().background(palette.bgPlain)) {
                     MainShell(
                         viewModel = viewModel,
                         accentColor = accentColor,
-                        sharedVideoImageLoader = sharedVideoImageLoader
+                        sharedVideoImageLoader = sharedVideoImageLoader,
+                        openSettingsTrigger = pendingOpenSettings,
+                        onSettingsTriggerConsumed = { pendingOpenSettings = false },
+                        onSuppressNextAutoLock = { suppressNextAutoLock = true }
                     )
 
+                    if (needsAppGate && playbackQueue == null) {
+                        AppLockGateOverlay(
+                            accentColor = accentColor,
+                            errorMessage = appLockError,
+                            onUnlockClick = {
+                                appLockError = null
+                                BiometricHelper.promptBiometric(
+                                    activity = this@MainActivity,
+                                    title = "Unlock KinoX",
+                                    subtitle = "Confirm biometric to continue",
+                                    negativeButtonText = "Cancel",
+                                    onSuccess = {
+                                        appUnlocked = true
+                                        appLockError = null
+                                    },
+                                    onCancelOrError = { err -> appLockError = err }
+                                )
+                            }
+                        )
+                    }
+
+                    // Untouched libmpv PlayerScreen (uses original dark-orange styling)
                     val activeQueue = playbackQueue
                     if (activeQueue != null) {
                         PlayerScreen(
                             queue = activeQueue,
                             settings = settings,
-                            accentColor = accentColor,
+                            accentColor = KinoXOrange,
                             isInPipMode = isInPipMode,
+                            bookmarks = activeBookmarks,
+                            playlists = playlists,
                             onNextVideo = { viewModel.playNextInQueue() },
                             onPreviousVideo = { viewModel.playPreviousInQueue() },
                             onSaveProgress = viewModel::saveVideoProgress,
                             onSaveBrightness = viewModel::saveBrightness,
                             onPitchCorrectionChange = viewModel::updatePitchCorrection,
-                            onSubStyleChange = { size, pos, color, bold ->
-                                viewModel.updateSubtitleSize(size)
-                                viewModel.updateSubtitlePos(pos)
-                                viewModel.updateSubtitleColor(color)
-                                viewModel.updateSubtitleBold(bold)
+                            onResumeModeChange = viewModel::updateResumeMode,
+                            onToggleFavorite = {
+                                activeQueue.currentVideo?.let { viewModel.toggleFavorite(it) }
+                            },
+                            onAddVideoToPlaylist = viewModel::addVideoToPlaylist,
+                            onCreatePlaylistWithVideo = { name, uri ->
+                                viewModel.createPlaylist(name, uri)
+                            },
+                            onAddBookmark = { posMs ->
+                                activeQueue.currentVideo?.let {
+                                    viewModel.addBookmark(it.uri, posMs)
+                                }
+                            },
+                            onDeleteBookmark = viewModel::deleteBookmark,
+                            onSubFontChange = viewModel::updateSubtitleFont,
+                            onSubSizeChange = viewModel::updateSubtitleSize,
+                            onSubColorChange = viewModel::updateSubtitleColor,
+                            onSubBoxOpacityChange = viewModel::updateSubtitleBoxOpacity,
+                            onSubOutlineChange = viewModel::updateSubtitleOutlineDp,
+                            onSubMarginChange = viewModel::updateSubtitleBottomMarginDp,
+                            onSubLiftGapChange = viewModel::updateSubtitleHudLiftGapDp,
+                            onSubBoldChange = viewModel::updateSubtitleBold,
+                            onSubShadowChange = viewModel::updateSubtitleDropShadow,
+                            onSubOffsetChange = viewModel::updateSubtitleOffset,
+                            onResetSubPosition = viewModel::resetSubtitlePosition,
+                            onOpenSettings = {
+                                viewModel.closePlayer()
+                                pendingOpenSettings = true
                             },
                             onExitPlayer = { viewModel.closePlayer() }
                         )
@@ -183,17 +349,86 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_VIEW) {
-            val dataUri = intent.data ?: return
-            if (dataUri.scheme.equals("file", ignoreCase = true)) {
-                val rawPath = dataUri.path ?: return
-                val canonical = runCatching { File(rawPath).canonicalPath }.getOrNull() ?: return
-                val appDataDir = runCatching { File(applicationInfo.dataDir).canonicalPath }.getOrNull()
-                if (appDataDir != null && canonical.startsWith(appDataDir + File.separator)) {
-                    return
+        runCatching {
+            if (intent?.action == Intent.ACTION_VIEW) {
+                val dataUri = intent.data ?: return
+                if (dataUri.scheme.equals("file", ignoreCase = true)) {
+                    val rawPath = dataUri.path ?: return
+                    val canonical = File(rawPath).canonicalPath
+                    val appDataDir = File(applicationInfo.dataDir).canonicalPath
+                    if (canonical.startsWith(appDataDir + File.separator)) {
+                        return
+                    }
                 }
+                viewModel.openExternalUri(dataUri)
             }
-            viewModel.openExternalUri(dataUri)
+        }
+    }
+}
+
+@Composable
+private fun AppLockGateOverlay(
+    accentColor: Color,
+    errorMessage: String?,
+    onUnlockClick: () -> Unit
+) {
+    val palette = NexaTheme.colors
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.bgPlain)
+            .padding(horizontal = 28.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(palette.accentSoft),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Lock,
+                contentDescription = "App locked",
+                tint = accentColor,
+                modifier = Modifier.size(34.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(18.dp))
+        Text(
+            text = "KinoX is Locked",
+            fontFamily = InterFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 22.sp,
+            color = palette.inkPrimary
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = errorMessage ?: "Verify biometric to unlock your library",
+            fontFamily = InterFamily,
+            fontSize = 13.5.sp,
+            color = if (errorMessage != null) palette.danger else palette.inkSecondary
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(accentColor)
+                .clickable(onClick = onUnlockClick)
+                .padding(horizontal = 24.dp, vertical = 13.dp)
+                .testTag("app_lock_unlock_button"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(Icons.Rounded.Fingerprint, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+            Text(
+                text = "Unlock with Biometric",
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                color = Color.White
+            )
         }
     }
 }
@@ -202,13 +437,25 @@ class MainActivity : ComponentActivity() {
 private fun MainShell(
     viewModel: KinoXViewModel,
     accentColor: Color,
-    sharedVideoImageLoader: ImageLoader
+    sharedVideoImageLoader: ImageLoader,
+    openSettingsTrigger: Boolean,
+    onSettingsTriggerConsumed: () -> Unit,
+    onSuppressNextAutoLock: () -> Unit
 ) {
+    val palette = NexaTheme.colors
     val context = LocalContext.current
+    val activity = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: KinoXRoutes.HOME
+
+    LaunchedEffect(openSettingsTrigger) {
+        if (openSettingsTrigger) {
+            navController.navigate(KinoXRoutes.SETTINGS) { launchSingleTop = true }
+            onSettingsTriggerConsumed()
+        }
+    }
 
     val requiredVideoPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_VIDEO
@@ -222,7 +469,6 @@ private fun MainShell(
         viewModel.setMediaPermissionGranted(granted)
     }
 
-    // Check permission & scan device folders on startup
     LaunchedEffect(Unit) {
         val granted = ContextCompat.checkSelfPermission(
             context,
@@ -234,30 +480,14 @@ private fun MainShell(
         }
     }
 
-    val playbackQueue by viewModel.playbackQueue.collectAsStateWithLifecycle()
-    val isInPipMode by viewModel.isInPipMode.collectAsStateWithLifecycle()
-    val latestIsPlaying by rememberUpdatedState(playbackQueue != null)
-    val latestIsInPip by rememberUpdatedState(isInPipMode)
-    var suppressNextAutoLock by remember { mutableStateOf(false) }
-
-    // Re-scan automatically on resume; auto-lock vault when leaving app (not during playback, PiP, or picker)
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> {
-                    suppressNextAutoLock = false
-                    val granted = ContextCompat.checkSelfPermission(
-                        context,
-                        requiredVideoPermission
-                    ) == PackageManager.PERMISSION_GRANTED
-                    viewModel.setMediaPermissionGranted(granted)
-                }
-                Lifecycle.Event.ON_STOP -> {
-                    if (!suppressNextAutoLock && !latestIsPlaying && !latestIsInPip) {
-                        viewModel.lockVault()
-                    }
-                }
-                else -> Unit
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    requiredVideoPermission
+                ) == PackageManager.PERMISSION_GRANTED
+                viewModel.setMediaPermissionGranted(granted)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -279,6 +509,8 @@ private fun MainShell(
     val selectedPlaylistVideos by viewModel.selectedPlaylistVideos.collectAsStateWithLifecycle()
     val vaultVideos by viewModel.vaultVideos.collectAsStateWithLifecycle()
     val vaultCount by viewModel.vaultCount.collectAsStateWithLifecycle()
+    val vaultSearchQuery by viewModel.vaultSearchQuery.collectAsStateWithLifecycle()
+    val vaultLockoutRemainingMs by viewModel.vaultLockoutRemainingMs.collectAsStateWithLifecycle()
     val isVaultLocked by viewModel.isVaultLocked.collectAsStateWithLifecycle()
     val isVaultBusy by viewModel.isVaultBusy.collectAsStateWithLifecycle()
     val vaultError by viewModel.vaultError.collectAsStateWithLifecycle()
@@ -289,11 +521,11 @@ private fun MainShell(
     val showBottomBar = currentRoute == KinoXRoutes.HOME || currentRoute == KinoXRoutes.ME
 
     Scaffold(
-        containerColor = ObsidianBg,
+        containerColor = palette.bgPlain,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             if (showBottomBar) {
-                KinoXBottomBar(
+                NexaBottomBar(
                     currentRoute = currentRoute,
                     accentColor = accentColor,
                     onOpenHome = {
@@ -327,7 +559,7 @@ private fun MainShell(
             popExitTransition = { ExitTransition.None },
             modifier = Modifier
                 .fillMaxSize()
-                .background(ObsidianBg)
+                .background(palette.bgPlain)
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .padding(innerPadding)
         ) {
@@ -367,9 +599,11 @@ private fun MainShell(
                     onRescanFolder = viewModel::rescanFolder,
                     onRemoveFolder = viewModel::removeFolder,
                     onPlayVideo = { video: VideoEntity, queue: List<VideoEntity> ->
+                        applyInitialVideoOrientation(activity, video, settings)
                         viewModel.startPlayback(video, queue)
                     },
                     onPlayFromStart = { video: VideoEntity, queue: List<VideoEntity> ->
+                        applyInitialVideoOrientation(activity, video, settings)
                         viewModel.startPlayback(video.copy(lastPositionMs = 0L), queue)
                     },
                     onToggleFavorite = viewModel::toggleFavorite,
@@ -384,6 +618,7 @@ private fun MainShell(
                     onRemoveVideo = viewModel::deleteVideoEntry,
                     onCycleFolderViewSize = viewModel::cycleFolderViewSize,
                     onSelectFolderViewSize = viewModel::setFolderViewSize,
+                    onChangeHomeShowAllVideos = viewModel::updateHomeShowAllVideos,
                     onChangeSortOrder = viewModel::updateSortOrder,
                     onOpenSettings = {
                         navController.navigate(KinoXRoutes.SETTINGS) { launchSingleTop = true }
@@ -412,6 +647,11 @@ private fun MainShell(
                 PrivateVaultScreen(
                     hasVaultPin = settings.hasVaultPin,
                     isVaultLocked = isVaultLocked,
+                    vaultBiometricEnabled = settings.vaultBiometricEnabled,
+                    hasRecoverySecret = settings.hasRecoverySecret,
+                    vaultSortOrder = settings.vaultSortOrder,
+                    vaultSearchQuery = vaultSearchQuery,
+                    lockoutRemainingMs = vaultLockoutRemainingMs,
                     vaultVideos = vaultVideos,
                     isBusy = isVaultBusy,
                     vaultError = vaultError,
@@ -419,14 +659,25 @@ private fun MainShell(
                     loadThumbnail = viewModel::loadVaultThumbnail,
                     onSetupPin = viewModel::setupVaultPin,
                     onUnlockPin = viewModel::unlockVault,
+                    onUnlockWithBiometric = viewModel::unlockVaultWithBiometric,
                     onChangePin = viewModel::changeVaultPin,
+                    onUpdateRecoverySecret = viewModel::updateRecoverySecret,
+                    onResetPinWithRecovery = viewModel::resetPinWithRecovery,
+                    onResetPinWithBiometric = viewModel::resetPinWithBiometric,
+                    onToggleVaultBiometric = viewModel::updateVaultBiometricEnabled,
+                    onRefreshLockout = viewModel::refreshVaultLockout,
+                    onSearchQueryChange = viewModel::setVaultSearchQuery,
+                    onSortOrderChange = viewModel::updateVaultSortOrder,
                     onLockVault = viewModel::lockVault,
                     onImportPickedVideos = viewModel::importPickedVideosToVault,
                     onPlayVaultVideo = viewModel::playVaultVideo,
                     onRestoreVaultVideo = viewModel::restoreVaultVideo,
+                    onRestoreVaultVideos = viewModel::restoreVaultVideos,
                     onDeleteVaultVideo = viewModel::deleteVaultVideo,
+                    onDeleteVaultVideos = viewModel::deleteVaultVideos,
                     onClearError = viewModel::clearVaultError,
-                    onSuppressNextAutoLock = { suppressNextAutoLock = true },
+                    onPickerError = viewModel::reportVaultError,
+                    onSuppressNextAutoLock = onSuppressNextAutoLock,
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -444,27 +695,28 @@ private fun MainShell(
 }
 
 @Composable
-private fun KinoXBottomBar(
+private fun NexaBottomBar(
     currentRoute: String,
     accentColor: Color,
     onOpenHome: () -> Unit,
     onOpenMe: () -> Unit
 ) {
+    val palette = NexaTheme.colors
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(ObsidianBg)
+            .background(palette.bgPlain)
             .windowInsetsPadding(WindowInsets.navigationBars)
     ) {
-        HorizontalDivider(color = SurfaceBorder.copy(alpha = 0.6f), thickness = 0.8.dp)
+        HorizontalDivider(color = palette.lineSubtle, thickness = 0.8.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            BottomNavItem(
+            NexaBottomNavItem(
                 selected = currentRoute == KinoXRoutes.HOME,
                 activeIcon = Icons.Filled.Home,
                 inactiveIcon = Icons.Outlined.Home,
@@ -473,7 +725,7 @@ private fun KinoXBottomBar(
                 onClick = onOpenHome,
                 testTag = "nav_home"
             )
-            BottomNavItem(
+            NexaBottomNavItem(
                 selected = currentRoute == KinoXRoutes.ME,
                 activeIcon = Icons.Filled.Person,
                 inactiveIcon = Icons.Outlined.Person,
@@ -487,7 +739,7 @@ private fun KinoXBottomBar(
 }
 
 @Composable
-private fun BottomNavItem(
+private fun NexaBottomNavItem(
     selected: Boolean,
     activeIcon: ImageVector,
     inactiveIcon: ImageVector,
@@ -496,28 +748,50 @@ private fun BottomNavItem(
     onClick: () -> Unit,
     testTag: String
 ) {
-    Row(
+    val palette = NexaTheme.colors
+    val tint = if (selected) accentColor else palette.inkSecondary
+    Column(
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) accentColor else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 9.dp)
+            .padding(horizontal = 28.dp, vertical = 6.dp)
             .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Icon(
             imageVector = if (selected) activeIcon else inactiveIcon,
             contentDescription = label,
-            tint = if (selected) InkOnAccent else InkMuted,
-            modifier = Modifier.size(21.dp)
+            tint = tint,
+            modifier = Modifier.size(22.dp)
         )
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-            ),
-            color = if (selected) InkOnAccent else InkPrimary
+            fontFamily = InterFamily,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            fontSize = 11.5.sp,
+            color = tint
         )
     }
+}
+
+private fun applyInitialVideoOrientation(
+    activity: Activity?,
+    video: VideoEntity,
+    settings: PlayerSettings
+) {
+    if (activity == null) return
+    val target = when (settings.orientationMode) {
+        VideoOrientationMode.VIDEO_AUTO -> when {
+            video.width > 0 && video.height > 0 && video.width > video.height ->
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            video.width > 0 && video.height > 0 ->
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            else -> return
+        }
+        VideoOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        VideoOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        VideoOrientationMode.SENSOR -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+    }
+    runCatching { activity.requestedOrientation = target }
 }

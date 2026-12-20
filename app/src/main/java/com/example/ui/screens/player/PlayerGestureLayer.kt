@@ -69,19 +69,11 @@ internal fun PlayerGestureLayer(
                         when {
                             offset.x < w * 0.35f -> {
                                 mpvView.seekBy(-delta)
-                                hudState.update(
-                                    type = GestureHudType.DOUBLE_TAP_REW,
-                                    intVal = s.doubleTapSeekSeconds,
-                                    timedAutoHide = true
-                                )
+                                hudState.accumulateDoubleTap(isForward = false, stepSeconds = s.doubleTapSeekSeconds)
                             }
                             offset.x > w * 0.65f -> {
                                 mpvView.seekBy(delta)
-                                hudState.update(
-                                    type = GestureHudType.DOUBLE_TAP_FWD,
-                                    intVal = s.doubleTapSeekSeconds,
-                                    timedAutoHide = true
-                                )
+                                hudState.accumulateDoubleTap(isForward = true, stepSeconds = s.doubleTapSeekSeconds)
                             }
                             else -> {
                                 mpvView.togglePlayPause()
@@ -223,6 +215,9 @@ internal fun PlayerGestureLayer(
                                     val maxVolPercent = if (s.volumeBoostEnabled) 200f else 100f
                                     val delta = (-totalDragY / dragRangePx) * 100f
                                     val targetPercent = (startCombinedVol + delta).coerceIn(0f, maxVolPercent)
+                                    if (mpvView.playbackState.value.isMuted && delta > 0f) {
+                                        mpvView.setMuted(false)
+                                    }
                                     if (targetPercent <= 100f) {
                                         val sysVol = ((targetPercent / 100f) * maxSystemVolume).roundToInt()
                                             .coerceIn(0, maxSystemVolume)

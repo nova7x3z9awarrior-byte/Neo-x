@@ -2,38 +2,55 @@ package com.example.ui.screens.player
 
 import android.app.Activity
 import android.app.PictureInPictureParams
+import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.util.Rational
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,9 +63,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -56,45 +78,78 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.BookmarkEntity
+import com.example.data.local.PlaylistWithCount
 import com.example.data.preferences.PlayerSettings
 import com.example.player.KinoXMpvView
+import com.example.player.LoopMode
 import com.example.player.ResumeMode
+import com.example.player.SleepTimerAction
+import com.example.player.SubtitleFont
 import com.example.player.VideoOrientationMode
 import com.example.ui.ActivePlaybackQueue
+import com.example.ui.theme.InkPrimary
+import com.example.ui.theme.InkSecondary
+import com.example.ui.theme.ObsidianBg
+import com.example.utils.formatDurationMs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.abs
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlayerScreen(
     queue: ActivePlaybackQueue,
     settings: PlayerSettings,
     accentColor: Color,
     isInPipMode: Boolean,
+    bookmarks: List<BookmarkEntity>,
+    playlists: List<PlaylistWithCount>,
     onNextVideo: () -> Unit,
     onPreviousVideo: () -> Unit,
     onSaveProgress: (uri: String, positionMs: Long, durationMs: Long) -> Unit,
     onSaveBrightness: (Float) -> Unit,
     onPitchCorrectionChange: (Boolean) -> Unit,
-    onSubStyleChange: (Int, Int, String, Boolean) -> Unit,
+    onResumeModeChange: (ResumeMode) -> Unit,
+    onToggleFavorite: () -> Unit,
+    onAddVideoToPlaylist: (Long, String) -> Unit,
+    onCreatePlaylistWithVideo: (String, String) -> Unit,
+    onAddBookmark: (positionMs: Long) -> Unit,
+    onDeleteBookmark: (Long) -> Unit,
+    onSubFontChange: (SubtitleFont) -> Unit,
+    onSubSizeChange: (Int) -> Unit,
+    onSubColorChange: (String) -> Unit,
+    onSubBoxOpacityChange: (Float) -> Unit,
+    onSubOutlineChange: (Float) -> Unit,
+    onSubMarginChange: (Int) -> Unit,
+    onSubLiftGapChange: (Int) -> Unit,
+    onSubBoldChange: (Boolean) -> Unit,
+    onSubShadowChange: (Boolean) -> Unit,
+    onSubOffsetChange: (Float, Float) -> Unit,
+    onResetSubPosition: () -> Unit,
+    onOpenSettings: () -> Unit,
     onExitPlayer: () -> Unit
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
     val view = LocalView.current
+    val density = LocalDensity.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
     val currentVideo = queue.currentVideo ?: return
+    val isVaultItem = remember(currentVideo.uri) { currentVideo.uri.contains("/vault_play/") }
+
     val latestOnSaveProgress by rememberUpdatedState(onSaveProgress)
     val latestOnSaveBrightness by rememberUpdatedState(onSaveBrightness)
     val latestRememberBrightness by rememberUpdatedState(settings.rememberBrightness)
     val latestIsInPipMode by rememberUpdatedState(isInPipMode)
     val latestVideo by rememberUpdatedState(currentVideo)
 
-    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-    val maxSystemVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
+    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
+    val maxSystemVolume = remember { audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15 }
 
     val mpvView = remember {
         KinoXMpvView(context).apply {
@@ -114,16 +169,35 @@ fun PlayerScreen(
 
     var osdVisible by remember { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
+    var isKidsLock by remember { mutableStateOf(false) }
     var showUnlockButton by remember { mutableStateOf(false) }
     var interactionTick by remember { mutableLongStateOf(0L) }
     var activeSheet by remember { mutableStateOf(ActivePlayerSheet.NONE) }
     var showRemainingTime by remember { mutableStateOf(false) }
     var isLandscapeForced by remember { mutableStateOf(false) }
     var hasManualOrientationOverride by remember(currentVideo.uri) { mutableStateOf(false) }
+    var bottomControlsHeightPx by remember { mutableIntStateOf(0) }
 
-    var showResumePrompt by remember(currentVideo.uri) {
+    var nightMode by remember { mutableStateOf(false) }
+    var mirrorFlip by remember { mutableStateOf(false) }
+    var videoRotationDeg by remember { mutableIntStateOf(0) }
+    var audioOnly by remember { mutableStateOf(false) }
+
+    var softwareFallback by remember { mutableStateOf(true) }
+    var fastLavcDecode by remember { mutableStateOf(true) }
+    var eqEnabled by remember { mutableStateOf(false) }
+    var eqPreampDb by remember { mutableFloatStateOf(0f) }
+    var eqBandsDb by remember { mutableStateOf(List(10) { 0f }) }
+    var picBrightness by remember { mutableIntStateOf(0) }
+    var picContrast by remember { mutableIntStateOf(0) }
+    var picSaturation by remember { mutableIntStateOf(0) }
+    var picGamma by remember { mutableIntStateOf(0) }
+    var picSharpness by remember { mutableIntStateOf(0) }
+    var deinterlaceMode by remember { mutableStateOf("no") }
+
+    var showStartOverPill by remember(currentVideo.uri) {
         mutableStateOf(
-            settings.resumeMode == ResumeMode.ASK && currentVideo.lastPositionMs > 5_000L
+            settings.resumeMode != ResumeMode.NEVER && currentVideo.lastPositionMs > 5_000L
         )
     }
 
@@ -137,7 +211,8 @@ fun PlayerScreen(
     val hudState = remember { GestureHudState() }
 
     var sleepTimerMinutes by remember { mutableStateOf<Int?>(null) }
-    var lastScreenshot by remember { mutableStateOf<Bitmap?>(null) }
+    var sleepAtEndOfVideo by remember { mutableStateOf(false) }
+    var sleepAction by remember { mutableStateOf(SleepTimerAction.PAUSE) }
 
     var lastSavedPosMs by remember(currentVideo.uri) { mutableLongStateOf(-1L) }
     var lastAppliedLandscape by remember(currentVideo.uri) { mutableStateOf<Boolean?>(null) }
@@ -210,12 +285,13 @@ fun PlayerScreen(
     }
 
     fun requestAudioFocus() {
+        val am = audioManager ?: return
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
-                audioManager.requestAudioFocus(audioFocusRequest)
+                am.requestAudioFocus(audioFocusRequest)
             } else {
                 @Suppress("DEPRECATION")
-                audioManager.requestAudioFocus(
+                am.requestAudioFocus(
                     audioFocusListener,
                     AudioManager.STREAM_MUSIC,
                     AudioManager.AUDIOFOCUS_GAIN
@@ -225,12 +301,13 @@ fun PlayerScreen(
     }
 
     fun abandonAudioFocus() {
+        val am = audioManager ?: return
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
-                audioManager.abandonAudioFocusRequest(audioFocusRequest)
+                am.abandonAudioFocusRequest(audioFocusRequest)
             } else {
                 @Suppress("DEPRECATION")
-                audioManager.abandonAudioFocus(audioFocusListener)
+                am.abandonAudioFocus(audioFocusListener)
             }
         }
     }
@@ -239,6 +316,59 @@ fun PlayerScreen(
         saveCurrentProgress(force = true)
         if (settings.rememberBrightness) onSaveBrightness(currentBrightness)
         onExitPlayer()
+    }
+
+    fun enterPipMode() {
+        activeSheet = ActivePlayerSheet.NONE
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
+            val rawW = playbackState.stats.width.takeIf { it > 0 } ?: 16
+            val rawH = playbackState.stats.height.takeIf { it > 0 } ?: 9
+            val ratio = (rawW.toFloat() / rawH.toFloat()).coerceIn(0.42f, 2.38f)
+            val safeRatio = Rational((ratio * 1000).toInt(), 1000)
+            runCatching {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(safeRatio)
+                    .build()
+                activity.enterPictureInPictureMode(params)
+            }
+        }
+    }
+
+    fun saveScreenshotToGallery() {
+        if (isVaultItem) {
+            hudState.showBadge("BLOCKED IN VAULT")
+            return
+        }
+        coroutineScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                val bmp = mpvView.captureFrame(1080) ?: return@withContext false
+                saveBitmapToMediaStore(context, bmp, latestVideo.title)
+            }
+            hudState.showBadge(if (saved) "SAVED TO PICTURES/KINOX" else "SCREENSHOT FAILED")
+        }
+        bumpInteraction()
+    }
+
+    fun shareCurrentVideo() {
+        if (isVaultItem) {
+            hudState.showBadge("VAULT VIDEOS ARE PRIVATE")
+            return
+        }
+        val shareUri = resolveSafeShareUri(context, latestVideo.uri)
+        if (shareUri == null) {
+            hudState.showBadge("CANNOT SHARE FILE")
+            return
+        }
+        runCatching {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = latestVideo.mimeType.ifBlank { "video/*" }
+                putExtra(Intent.EXTRA_STREAM, shareUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Share video"))
+        }.onFailure {
+            hudState.showBadge("SHARE UNAVAILABLE")
+        }
     }
 
     BackHandler {
@@ -325,18 +455,26 @@ fun PlayerScreen(
 
     LaunchedEffect(currentVideo.uri) {
         val startAtSec = when (settings.resumeMode) {
-            ResumeMode.ALWAYS -> {
+            ResumeMode.ALWAYS, ResumeMode.ASK -> {
                 if (currentVideo.lastPositionMs > 5_000L &&
                     (currentVideo.durationMs == 0L || currentVideo.lastPositionMs < currentVideo.durationMs - 10_000L)
                 ) currentVideo.lastPositionMs / 1000.0 else 0.0
             }
-            ResumeMode.ASK, ResumeMode.NEVER -> 0.0
+            ResumeMode.NEVER -> 0.0
         }
         videoScale = 1f
         videoOffset = Offset.Zero
         mpvView.loadMedia(currentVideo.uri, startPositionSec = startAtSec)
         osdVisible = true
         bumpInteraction()
+    }
+
+    // Auto-hide the 3-part Start Over floating pill after 5 seconds
+    LaunchedEffect(showStartOverPill, currentVideo.uri) {
+        if (showStartOverPill) {
+            delay(5_000L)
+            showStartOverPill = false
+        }
     }
 
     // Apply orientation based on user setting (default: match video's natural orientation)
@@ -357,10 +495,12 @@ fun PlayerScreen(
                     if (lastAppliedLandscape != shouldBeLandscape) {
                         lastAppliedLandscape = shouldBeLandscape
                         isLandscapeForced = shouldBeLandscape
-                        activity.requestedOrientation = if (shouldBeLandscape) {
-                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                        } else {
-                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                        runCatching {
+                            activity.requestedOrientation = if (shouldBeLandscape) {
+                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            } else {
+                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                            }
                         }
                     }
                 }
@@ -398,7 +538,14 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(playbackState.isCompleted) {
-        if (playbackState.isCompleted && settings.autoPlayNextEnabled && queue.hasNext) {
+        if (!playbackState.isCompleted) return@LaunchedEffect
+        if (sleepAtEndOfVideo) {
+            sleepAtEndOfVideo = false
+            mpvView.setPaused(true)
+            if (sleepAction == SleepTimerAction.PAUSE_AND_CLOSE) exitSafely()
+            return@LaunchedEffect
+        }
+        if ((playbackState.loopMode == LoopMode.ALL || settings.autoPlayNextEnabled) && queue.hasNext) {
             saveCurrentProgress(force = true)
             onNextVideo()
         }
@@ -421,12 +568,20 @@ fun PlayerScreen(
     LaunchedEffect(sleepTimerMinutes) {
         val mins = sleepTimerMinutes ?: return@LaunchedEffect
         if (mins <= 0) {
-            mpvView.setPaused(true)
             sleepTimerMinutes = null
+            mpvView.setPaused(true)
+            if (sleepAction == SleepTimerAction.PAUSE_AND_CLOSE) exitSafely()
         } else {
             delay(60_000L)
             sleepTimerMinutes = mins - 1
         }
+    }
+
+    val isOsdShowing = osdVisible && !isLocked && !isInPipMode && activeSheet == ActivePlayerSheet.NONE
+    val effectiveBottomLiftDp = if (isOsdShowing && bottomControlsHeightPx > 0) {
+        with(density) { bottomControlsHeightPx.toDp() } + 10.dp
+    } else {
+        22.dp
     }
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
@@ -435,14 +590,62 @@ fun PlayerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = videoScale
+                    scaleX = videoScale * (if (mirrorFlip) -1f else 1f)
                     scaleY = videoScale
+                    rotationZ = videoRotationDeg.toFloat()
                     translationX = videoOffset.x
                     translationY = videoOffset.y
                 }
         )
 
-        if (!isInPipMode) {
+        // Audio-Only matte-obsidian cover
+        if (audioOnly && !isInPipMode) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(ObsidianBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = 32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Headphones,
+                        contentDescription = "Audio only mode",
+                        tint = accentColor,
+                        modifier = Modifier.size(64.dp)
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = currentVideo.title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = InkPrimary,
+                        maxLines = 2,
+                        textAlign = TextAlign.Center,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "AUDIO ONLY",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = InkSecondary
+                    )
+                }
+            }
+        }
+
+        // Night mode warm amber tint overlay
+        if (nightMode && !isInPipMode) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x66190700))
+            )
+        }
+
+        if (!isInPipMode && audioManager != null) {
             PlayerGestureLayer(
                 mpvView = mpvView,
                 audioManager = audioManager,
@@ -485,11 +688,37 @@ fun PlayerScreen(
             )
         }
 
+        // Custom SubtitleOverlay with Roboto + 0 stroke default, direct drag & pinch gestures,
+        // and smart HUD lift clearance that returns cleanly to resting position when HUD hides.
+        SubtitleOverlay(
+            subtitleTextFlow = mpvView.subtitleText,
+            settings = settings,
+            hudVisible = isOsdShowing,
+            bottomControlsHeightPx = bottomControlsHeightPx,
+            isLocked = isLocked || isInPipMode,
+            previewText = if (activeSheet == ActivePlayerSheet.SUBTITLE_STYLE) {
+                "Sample subtitle preview"
+            } else null,
+            onSaveOffset = onSubOffsetChange,
+            onSaveFontSize = onSubSizeChange,
+            modifier = Modifier.fillMaxSize()
+        )
+
         if (playbackState.isBuffering && !isInPipMode) {
             CircularProgressIndicator(
                 color = accentColor,
                 strokeWidth = 3.dp,
                 modifier = Modifier.align(Alignment.Center).size(44.dp)
+            )
+        } else if (!playbackState.errorMessage.isNullOrBlank() && !isInPipMode) {
+            Text(
+                text = playbackState.errorMessage.orEmpty(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = InkPrimary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 28.dp)
             )
         }
 
@@ -498,65 +727,76 @@ fun PlayerScreen(
             accentColor = accentColor,
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .windowInsetsPadding(WindowInsets.displayCutout)
-                .padding(top = 18.dp)
+                .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout))
+                .padding(top = 14.dp)
         )
 
         if (!isInPipMode) {
+            AbLoopTopBadge(
+                abA = playbackState.abRepeatA,
+                abB = playbackState.abRepeatB,
+                accentColor = accentColor,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout))
+                    .padding(top = 92.dp)
+            )
+
             GestureOverlayHost(
                 hudState = hudState,
                 accentColor = accentColor
             )
         }
 
-        // Keep unlock pill right at the bottom-left Lock button position inside the player
-        UnlockScreenPill(
-            visible = isLocked && showUnlockButton && !isInPipMode,
-            accentColor = accentColor,
-            onUnlock = {
-                isLocked = false
-                showUnlockButton = false
-                osdVisible = true
-                bumpInteraction()
-            },
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .windowInsetsPadding(WindowInsets.displayCutout)
-                .padding(start = 12.dp, bottom = 14.dp)
-        )
-
         PlayerOsdOverlay(
-            visible = osdVisible && !isLocked && !isInPipMode && activeSheet == ActivePlayerSheet.NONE,
+            visible = isOsdShowing,
+            isLocked = isLocked && !isInPipMode && activeSheet == ActivePlayerSheet.NONE,
+            isKidsLock = isKidsLock,
+            showUnlockButton = showUnlockButton,
             video = currentVideo,
             playbackState = playbackState,
             positionSecFlow = mpvView.positionSec,
             accentColor = accentColor,
+            nightMode = nightMode,
             sleepTimerMinutes = sleepTimerMinutes,
             videoScale = videoScale,
-            showResumePrompt = showResumePrompt,
             showRemainingTime = showRemainingTime,
             hasPrevious = queue.hasPrevious,
             hasNext = queue.hasNext,
+            onBottomHeightChanged = { bottomControlsHeightPx = it },
             onBack = ::exitSafely,
-            onCycleDecoder = {
-                val next = mpvView.cycleDecoderMode()
-                hudState.showBadge("${next.label} DECODER")
-                bumpInteraction()
-            },
             onOpenSheet = { sheet ->
+                if (sheet == ActivePlayerSheet.MEDIA_INFO) mpvView.refreshTelemetry()
                 activeSheet = sheet
                 bumpInteraction()
             },
+            onScreenshot = ::saveScreenshotToGallery,
+            onToggleMute = {
+                val muted = mpvView.toggleMute()
+                hudState.showBadge(if (muted) "MUTED" else "UNMUTED")
+                bumpInteraction()
+            },
+            onRotate = {
+                hasManualOrientationOverride = true
+                isLandscapeForced = !isLandscapeForced
+                activity?.requestedOrientation = if (isLandscapeForced) {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                }
+                bumpInteraction()
+            },
+            onToggleNightMode = {
+                nightMode = !nightMode
+                hudState.showBadge(if (nightMode) "NIGHT MODE ON" else "NIGHT MODE OFF")
+                bumpInteraction()
+            },
+            onEnterPip = ::enterPipMode,
             onResetZoom = {
                 videoScale = 1f
                 videoOffset = Offset.Zero
                 bumpInteraction()
             },
-            onResumeFromSaved = {
-                mpvView.seekTo(currentVideo.lastPositionMs / 1000.0)
-                showResumePrompt = false
-            },
-            onDismissResume = { showResumePrompt = false },
             onToggleRemainingTime = { showRemainingTime = !showRemainingTime },
             onSeekPreview = { targetSec ->
                 mpvView.seekPreview(targetSec)
@@ -566,10 +806,23 @@ fun PlayerScreen(
                 mpvView.seekTo(targetSec)
                 bumpInteraction()
             },
-            onLockScreen = {
+            onLockScreen = { kids ->
                 isLocked = true
+                isKidsLock = kids
                 showUnlockButton = true
                 osdVisible = false
+                if (kids) hudState.showBadge("KIDS LOCK · HOLD TO UNLOCK")
+                bumpInteraction()
+            },
+            onUnlockScreen = {
+                isLocked = false
+                isKidsLock = false
+                showUnlockButton = false
+                osdVisible = true
+                bumpInteraction()
+            },
+            onKidsLockHint = {
+                hudState.showBadge("HOLD TO UNLOCK")
                 bumpInteraction()
             },
             onPrevious = {
@@ -588,31 +841,87 @@ fun PlayerScreen(
             },
             onCycleAspect = {
                 val nextMode = mpvView.cycleAspectMode()
+                videoScale = 1f
+                videoOffset = Offset.Zero
                 hudState.showBadge("ASPECT · ${nextMode.label.uppercase()}")
-                bumpInteraction()
-            },
-            onRotate = {
-                hasManualOrientationOverride = true
-                isLandscapeForced = !isLandscapeForced
-                activity?.requestedOrientation = if (isLandscapeForced) {
-                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                } else {
-                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                }
                 bumpInteraction()
             }
         )
 
+        // Floating 3-part Start Over pill (lifts automatically above bottom controls when HUD is visible)
+        StartOverFloatingPill(
+            visible = showStartOverPill && !isLocked && !isInPipMode && activeSheet == ActivePlayerSheet.NONE,
+            savedTimeLabel = formatDurationMs(currentVideo.lastPositionMs),
+            accentColor = accentColor,
+            onStartOver = {
+                mpvView.seekTo(0.0)
+                showStartOverPill = false
+                bumpInteraction()
+            },
+            onOpenResumeSettings = {
+                showStartOverPill = false
+                activeSheet = ActivePlayerSheet.RESUME_MODE
+                bumpInteraction()
+            },
+            onDismiss = { showStartOverPill = false },
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .windowInsetsPadding(
+                    WindowInsets.displayCutout.union(WindowInsets.navigationBarsIgnoringVisibility)
+                        .only(
+                            if (isOsdShowing) WindowInsetsSides.Start
+                            else WindowInsetsSides.Start + WindowInsetsSides.Bottom
+                        )
+                )
+                .padding(start = 14.dp, bottom = effectiveBottomLiftDp)
+        )
+
         PlayerSheetHost(
             activeSheet = activeSheet,
+            video = currentVideo,
             playbackState = playbackState,
+            currentPosMs = (mpvView.positionSec.value * 1000.0).toLong(),
             settings = settings,
             accentColor = accentColor,
+            isVaultItem = isVaultItem,
+            nightMode = nightMode,
+            mirrorFlip = mirrorFlip,
+            videoRotationDeg = videoRotationDeg,
+            audioOnly = audioOnly,
+            videoScale = videoScale,
+            softwareFallback = softwareFallback,
+            fastLavcDecode = fastLavcDecode,
+            eqEnabled = eqEnabled,
+            eqPreampDb = eqPreampDb,
+            eqBandsDb = eqBandsDb,
+            picBrightness = picBrightness,
+            picContrast = picContrast,
+            picSaturation = picSaturation,
+            picGamma = picGamma,
+            picSharpness = picSharpness,
+            deinterlaceMode = deinterlaceMode,
             sleepTimerMinutesRemaining = sleepTimerMinutes,
-            lastScreenshot = lastScreenshot,
+            sleepAtEndOfVideo = sleepAtEndOfVideo,
+            sleepAction = sleepAction,
+            bookmarks = bookmarks,
+            playlists = playlists,
             onDismiss = {
                 activeSheet = ActivePlayerSheet.NONE
                 bumpInteraction()
+            },
+            onOpenSheet = { sheet ->
+                if (sheet == ActivePlayerSheet.MEDIA_INFO) mpvView.refreshTelemetry()
+                activeSheet = sheet
+                bumpInteraction()
+            },
+            onDecoderChange = { mpvView.setDecoderMode(it) },
+            onSoftwareFallbackChange = {
+                softwareFallback = it
+                mpvView.setSoftwareFallback(it)
+            },
+            onFastLavcChange = {
+                fastLavcDecode = it
+                mpvView.setFastLavcDecode(it)
             },
             onSpeedChange = { mpvView.setSpeed(it) },
             onPitchCorrectionToggle = {
@@ -622,41 +931,129 @@ fun PlayerScreen(
             onSelectAudioTrack = { mpvView.selectAudioTrack(it) },
             onAudioDelayChange = { mpvView.setAudioDelay(it) },
             onMpvVolumeChange = { mpvView.setMpvVolume(it) },
+            onEqEnabledChange = {
+                eqEnabled = it
+                mpvView.setEqualizer(it, eqPreampDb, eqBandsDb)
+            },
+            onEqPreampChange = {
+                eqPreampDb = it
+                if (eqEnabled) mpvView.setEqualizer(true, it, eqBandsDb)
+            },
+            onEqBandChange = { idx, gain ->
+                val updated = eqBandsDb.toMutableList().also { list ->
+                    if (idx in list.indices) list[idx] = gain
+                }
+                eqBandsDb = updated
+                if (eqEnabled) mpvView.setEqualizer(true, eqPreampDb, updated)
+            },
+            onEqPresetApply = { preamp, bands ->
+                eqPreampDb = preamp
+                eqBandsDb = bands
+                eqEnabled = preamp != 0f || bands.any { abs(it) >= 0.1f }
+                mpvView.setEqualizer(eqEnabled, preamp, bands)
+            },
             onSelectSubtitleTrack = { mpvView.selectSubtitleTrack(it) },
-            onAddExternalSubtitle = { subtitlePicker.launch(arrayOf("*/*")) },
+            onAddExternalSubtitle = {
+                runCatching { subtitlePicker.launch(arrayOf("*/*")) }
+                    .onFailure { hudState.showBadge("FILE PICKER UNAVAILABLE") }
+            },
             onSubDelayChange = { mpvView.setSubtitleDelay(it) },
-            onSubStyleChange = { size, pos, color, bold ->
-                mpvView.setSubtitleStyling(size, pos, color, bold)
-                onSubStyleChange(size, pos, color, bold)
+            onSubSpeedChange = { mpvView.setSubtitleSpeedPercent(it) },
+            onSubFontChange = onSubFontChange,
+            onSubSizeChange = onSubSizeChange,
+            onSubColorChange = onSubColorChange,
+            onSubBoxOpacityChange = onSubBoxOpacityChange,
+            onSubOutlineChange = onSubOutlineChange,
+            onSubMarginChange = onSubMarginChange,
+            onSubLiftGapChange = onSubLiftGapChange,
+            onSubBoldChange = onSubBoldChange,
+            onSubShadowChange = onSubShadowChange,
+            onResetSubPosition = onResetSubPosition,
+            onAspectChange = {
+                mpvView.setAspectMode(it)
+                videoScale = 1f
+                videoOffset = Offset.Zero
             },
-            onDecoderChange = { mpvView.setDecoderMode(it) },
-            onAspectChange = { mpvView.setAspectMode(it) },
-            onLoopModeChange = { mpvView.setLoopMode(it) },
-            onToggleABRepeat = { mpvView.toggleABRepeatPoint() },
-            onClearABRepeat = { mpvView.clearABRepeat() },
-            onSelectSleepTimer = { sleepTimerMinutes = it },
-            onEnterPip = {
+            onZoomChange = { videoScale = it.coerceIn(0.5f, 3.0f) },
+            onResetAspectZoom = {
+                videoScale = 1f
+                videoOffset = Offset.Zero
+            },
+            onSelectRotation = { videoRotationDeg = it },
+            onToggleMirror = { mirrorFlip = it },
+            onToggleNightMode = { nightMode = it },
+            onPicValuesChange = { b, c, s, g, sh ->
+                picBrightness = b
+                picContrast = c
+                picSaturation = s
+                picGamma = g
+                picSharpness = sh
+            },
+            onCycleDeinterlace = {
+                val next = when (deinterlaceMode) {
+                    "no" -> "auto"
+                    "auto" -> "yes"
+                    else -> "no"
+                }
+                deinterlaceMode = next
+                mpvView.setDeinterlace(next)
+            },
+            onApplyPictureFilters = {
+                mpvView.setPictureFilters(
+                    brightness = picBrightness,
+                    contrast = picContrast,
+                    saturation = picSaturation,
+                    gamma = picGamma,
+                    sharpness = picSharpness
+                )
+                hudState.showBadge("FILTERS APPLIED")
+            },
+            onResetPicture = {
+                videoRotationDeg = 0
+                mirrorFlip = false
+                nightMode = false
+                picBrightness = 0
+                picContrast = 0
+                picSaturation = 0
+                picGamma = 0
+                picSharpness = 0
+                deinterlaceMode = "no"
+                mpvView.setPictureFilters(0, 0, 0, 0, 0)
+                mpvView.setDeinterlace("no")
+            },
+            onToggleAudioOnly = {
+                audioOnly = !audioOnly
                 activeSheet = ActivePlayerSheet.NONE
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
-                    val w = playbackState.stats.width.takeIf { it > 0 } ?: 16
-                    val h = playbackState.stats.height.takeIf { it > 0 } ?: 9
-                    val params = PictureInPictureParams.Builder()
-                        .setAspectRatio(Rational(w, h))
-                        .build()
-                    runCatching { activity.enterPictureInPictureMode(params) }
-                }
             },
-            onCaptureFrame = {
-                coroutineScope.launch {
-                    val captured = withContext(Dispatchers.IO) {
-                        mpvView.captureFrame(1080)
-                    }
-                    if (captured != null) lastScreenshot = captured
-                }
+            onSelectSleepAction = { sleepAction = it },
+            onSelectSleepMinutes = { mins ->
+                sleepAtEndOfVideo = false
+                sleepTimerMinutes = mins
             },
-            onOpenMediaInfo = {
-                mpvView.refreshTelemetry()
-                activeSheet = ActivePlayerSheet.MEDIA_INFO
+            onSelectSleepEndOfVideo = {
+                sleepTimerMinutes = null
+                sleepAtEndOfVideo = !sleepAtEndOfVideo
+            },
+            onSetAbA = { mpvView.setABRepeatA() },
+            onSetAbB = { mpvView.setABRepeatB() },
+            onClearABRepeat = { mpvView.clearABRepeat() },
+            onAddBookmark = {
+                val posMs = (mpvView.positionSec.value * 1000.0).toLong()
+                onAddBookmark(posMs)
+            },
+            onSeekToBookmark = { posMs ->
+                mpvView.seekTo(posMs / 1000.0)
+            },
+            onDeleteBookmark = onDeleteBookmark,
+            onResumeModeChange = onResumeModeChange,
+            onToggleFavorite = onToggleFavorite,
+            onAddVideoToPlaylist = onAddVideoToPlaylist,
+            onCreatePlaylistWithVideo = onCreatePlaylistWithVideo,
+            onShareVideo = ::shareCurrentVideo,
+            onOpenSettings = {
+                saveCurrentProgress(force = true)
+                if (settings.rememberBrightness) onSaveBrightness(currentBrightness)
+                onOpenSettings()
             }
         )
     }
@@ -664,10 +1061,11 @@ fun PlayerScreen(
 
 /**
  * Isolated gesture overlay reader:
- * - Brightness gesture (left drag) displays cardless vertical strip on RIGHT side (CenterEnd).
- * - Volume gesture (right drag) displays cardless vertical strip on LEFT side (CenterStart).
- * - Seek, zoom, double-tap and decoder badges appear cleanly centered.
+ * - Brightness & Volume display a single compact top-center pill just below the Title row.
+ * - Double-tap seek displays left/right side pills 42.dp from edges.
+ * - Seek drag, zoom, and status badges appear cleanly centered.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BoxScope.GestureOverlayHost(
     hudState: GestureHudState,
@@ -690,33 +1088,53 @@ private fun BoxScope.GestureOverlayHost(
     when (type) {
         GestureHudType.NONE -> Unit
         GestureHudType.BRIGHTNESS -> {
-            VerticalGestureStrip(
+            TopVolumeBrightnessPill(
                 isBrightness = true,
-                fraction = hudState.floatValue,
                 percentValue = hudState.intValue,
                 accentColor = accentColor,
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .windowInsetsPadding(
-                        WindowInsets.displayCutout.union(WindowInsets.navigationBars)
-                            .only(WindowInsetsSides.End)
-                    )
-                    .padding(end = 22.dp)
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout))
+                    .padding(top = 86.dp)
             )
         }
         GestureHudType.VOLUME -> {
-            VerticalGestureStrip(
+            TopVolumeBrightnessPill(
                 isBrightness = false,
-                fraction = hudState.floatValue,
                 percentValue = hudState.intValue,
+                accentColor = accentColor,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout))
+                    .padding(top = 86.dp)
+            )
+        }
+        GestureHudType.DOUBLE_TAP_REW -> {
+            DoubleTapSidePill(
+                isForward = false,
+                seconds = hudState.intValue,
                 accentColor = accentColor,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .windowInsetsPadding(
-                        WindowInsets.displayCutout.union(WindowInsets.navigationBars)
+                        WindowInsets.displayCutout.union(WindowInsets.navigationBarsIgnoringVisibility)
                             .only(WindowInsetsSides.Start)
                     )
-                    .padding(start = 22.dp)
+                    .padding(start = 42.dp)
+            )
+        }
+        GestureHudType.DOUBLE_TAP_FWD -> {
+            DoubleTapSidePill(
+                isForward = true,
+                seconds = hudState.intValue,
+                accentColor = accentColor,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .windowInsetsPadding(
+                        WindowInsets.displayCutout.union(WindowInsets.navigationBarsIgnoringVisibility)
+                            .only(WindowInsetsSides.End)
+                    )
+                    .padding(end = 42.dp)
             )
         }
         else -> {
@@ -731,4 +1149,45 @@ private fun BoxScope.GestureOverlayHost(
             )
         }
     }
+}
+
+private fun saveBitmapToMediaStore(context: Context, bitmap: Bitmap, title: String): Boolean {
+    return runCatching {
+        val safeName = title.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(36).ifBlank { "frame" }
+        val fileName = "KinoX_${safeName}_${System.currentTimeMillis()}.png"
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/KinoX")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+        }
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+        resolver.openOutputStream(uri)?.use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+        } ?: return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+        }
+        true
+    }.getOrDefault(false)
+}
+
+private fun resolveSafeShareUri(context: Context, uriString: String): Uri? {
+    if (uriString.contains("/vault_play/")) return null
+    val parsed = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
+    if (parsed.scheme.equals("content", ignoreCase = true)) return parsed
+    if (parsed.scheme.equals("file", ignoreCase = true)) {
+        val path = parsed.path ?: return null
+        val file = File(path)
+        if (!file.exists()) return null
+        return runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        }.getOrNull()
+    }
+    return null
 }

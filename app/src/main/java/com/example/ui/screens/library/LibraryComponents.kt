@@ -1,7 +1,6 @@
 package com.example.ui.screens.library
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,25 +15,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.PlayCircleOutline
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,25 +49,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.local.PlaylistWithCount
 import com.example.data.local.VideoEntity
 import com.example.player.HomeQuickFilter
-import com.example.ui.theme.InkMuted
-import com.example.ui.theme.InkOnAccent
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.SurfaceBorder
-import com.example.ui.theme.SurfaceCarbon
-import com.example.ui.theme.SurfaceElevated
-import com.example.ui.theme.SurfacePill
+import com.example.ui.theme.InterFamily
+import com.example.ui.theme.NexaFolderPermissionIcon
+import com.example.ui.theme.NexaTheme
 
 /**
- * KinoX architectural quick-access strip directly below the header:
- * Matte rectangular tiles (10.dp corners) with hairline borders and bottom accent bar.
+ * Exact NexaTheme quick-filter chips matching styleChip():
+ * pillBg idle / pillActiveBg active, 16dp radius, Inter 600,
+ * pillActiveInk text when active / inkPrimary idle, accent icon when active / inkPrimary idle.
  */
 @Composable
 internal fun QuickFilterStrip(
@@ -114,20 +110,16 @@ private fun QuickFilterTile(
     accentColor: Color,
     onClick: () -> Unit
 ) {
-    val shape = remember { RoundedCornerShape(10.dp) }
+    val palette = NexaTheme.colors
+    val shape = remember { RoundedCornerShape(16.dp) }
     val tag = remember(label) { "quick_filter_${label.lowercase().replace(' ', '_')}" }
     Box(
         modifier = Modifier
-            .height(38.dp)
+            .height(36.dp)
             .clip(shape)
-            .background(if (selected) accentColor.copy(alpha = 0.14f) else SurfaceCarbon)
-            .border(
-                width = if (selected) 1.2.dp else 1.dp,
-                color = if (selected) accentColor else SurfaceBorder,
-                shape = shape
-            )
+            .background(if (selected) palette.pillActiveBg else palette.pillBg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = 13.dp)
             .testTag(tag),
         contentAlignment = Alignment.Center
     ) {
@@ -138,64 +130,74 @@ private fun QuickFilterTile(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (selected) accentColor else InkSecondary,
+                tint = if (selected) accentColor else palette.inkPrimary,
                 modifier = Modifier.size(16.dp)
             )
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                ),
-                color = if (selected) InkPrimary else InkSecondary,
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.5.sp,
+                color = if (selected) palette.pillActiveInk else palette.inkPrimary,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        if (selected) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 3.dp)
-                    .width(24.dp)
-                    .height(2.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(accentColor)
-            )
-        }
     }
 }
 
+/**
+ * NexaTheme Search Pill: pillBg fill, 16dp radius, inkSecondary search icon,
+ * circular surfaceElevated clear button.
+ */
 @Composable
 internal fun SearchPillBar(
     query: String,
     onQueryChange: (String) -> Unit,
     accentColor: Color,
     focusRequester: FocusRequester,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    placeholder: String = "Search folders or videos..."
 ) {
+    val palette = NexaTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(SurfacePill)
-            .border(1.dp, SurfaceBorder, RoundedCornerShape(12.dp))
-            .padding(start = 14.dp, end = 2.dp),
+            .height(44.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(palette.pillBg)
+            .padding(start = 14.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(Icons.Rounded.Search, contentDescription = "Search", tint = accentColor, modifier = Modifier.size(20.dp))
+        Icon(
+            Icons.Rounded.Search,
+            contentDescription = "Search",
+            tint = palette.inkSecondary,
+            modifier = Modifier.size(19.dp)
+        )
         Spacer(modifier = Modifier.width(10.dp))
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
             if (query.isEmpty()) {
-                Text("Search folders or videos...", style = MaterialTheme.typography.bodyMedium, color = InkMuted)
+                Text(
+                    text = placeholder,
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 14.sp,
+                    color = palette.inkSecondary
+                )
             }
             BasicTextField(
                 value = query,
                 onValueChange = onQueryChange,
                 singleLine = true,
                 cursorBrush = SolidColor(accentColor),
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = InkPrimary),
+                textStyle = TextStyle(
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 14.sp,
+                    color = palette.inkPrimary
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(focusRequester)
@@ -203,7 +205,20 @@ internal fun SearchPillBar(
             )
         }
         IconButton(onClick = onClose) {
-            Icon(Icons.Rounded.Close, contentDescription = "Close search", tint = InkSecondary, modifier = Modifier.size(18.dp))
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(palette.surfaceElevated),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Rounded.Close,
+                    contentDescription = "Close search",
+                    tint = palette.inkPrimary,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
         }
     }
 }
@@ -216,46 +231,54 @@ internal fun PlainEmptyPrompt(
     accentColor: Color,
     onActionClick: () -> Unit
 ) {
+    val palette = NexaTheme.colors
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(
-            imageVector = Icons.Rounded.FolderOpen,
-            contentDescription = null,
-            tint = accentColor,
-            modifier = Modifier.size(44.dp)
+        NexaFolderPermissionIcon(
+            darkMode = palette.isDark,
+            accentColor = accentColor,
+            modifier = Modifier.size(72.dp)
         )
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
         Text(
             text = title,
-            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-            color = InkPrimary,
+            fontFamily = InterFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 18.sp,
+            color = palette.inkPrimary,
             textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = subtitle,
-            style = MaterialTheme.typography.bodyMedium,
-            color = InkSecondary,
+            fontFamily = InterFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = 13.5.sp,
+            color = palette.inkSecondary,
             textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(22.dp))
-        Row(
+        Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(accentColor)
                 .clickable(onClick = onActionClick)
                 .padding(horizontal = 24.dp, vertical = 12.dp)
                 .testTag("empty_action_button"),
-            verticalAlignment = Alignment.CenterVertically
+            contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Rounded.Refresh, contentDescription = null, tint = InkOnAccent, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(buttonLabel, style = MaterialTheme.typography.labelLarge, color = InkOnAccent)
+            Text(
+                text = buttonLabel,
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                color = Color.White
+            )
         }
     }
 }
@@ -269,11 +292,19 @@ internal fun AddToPlaylistDialog(
     onCreateAndAdd: (String, String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = NexaTheme.colors
     var newListName by remember(targetVideo.uri) { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SurfaceElevated,
-        title = { Text("Add to Playlist", color = InkPrimary) },
+        containerColor = palette.surfaceElevated,
+        title = {
+            Text(
+                "Add to Playlist",
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.inkPrimary
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (playlists.isNotEmpty()) {
@@ -282,7 +313,7 @@ internal fun AddToPlaylistDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(SurfaceCarbon)
+                                .background(palette.pillBg)
                                 .clickable {
                                     onAddExisting(pl.id, targetVideo.uri)
                                     onDismiss()
@@ -293,24 +324,42 @@ internal fun AddToPlaylistDialog(
                         ) {
                             Text(
                                 text = pl.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = InkPrimary,
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 14.sp,
+                                color = palette.inkPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
                                     .weight(1f)
                                     .padding(end = 8.dp)
                             )
-                            Text("${pl.videoCount}", style = MaterialTheme.typography.labelMedium, color = accentColor, maxLines = 1, softWrap = false)
+                            Text(
+                                "${pl.videoCount}",
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp,
+                                color = accentColor,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
-                    HorizontalDivider(color = SurfaceBorder, thickness = 0.7.dp)
+                    HorizontalDivider(color = palette.lineSubtle, thickness = 0.7.dp)
                 }
                 OutlinedTextField(
                     value = newListName,
                     onValueChange = { newListName = it },
-                    label = { Text("Create new playlist") },
+                    label = { Text("Create new playlist", fontFamily = InterFamily) },
                     singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accentColor,
+                        unfocusedBorderColor = palette.borderPopover,
+                        focusedTextColor = palette.inkPrimary,
+                        unfocusedTextColor = palette.inkPrimary,
+                        focusedLabelColor = accentColor,
+                        unfocusedLabelColor = palette.inkSecondary
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -324,12 +373,12 @@ internal fun AddToPlaylistDialog(
                     }
                 }
             ) {
-                Text("Create & Add", color = accentColor)
+                Text("Create & Add", fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, color = accentColor)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Close", color = InkSecondary)
+                Text("Close", fontFamily = InterFamily, color = palette.inkSecondary)
             }
         }
     )
@@ -341,17 +390,33 @@ internal fun NewPlaylistDialog(
     onCreate: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = NexaTheme.colors
     var nameInput by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SurfaceElevated,
-        title = { Text("New Playlist", color = InkPrimary) },
+        containerColor = palette.surfaceElevated,
+        title = {
+            Text(
+                "New Playlist",
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.inkPrimary
+            )
+        },
         text = {
             OutlinedTextField(
                 value = nameInput,
                 onValueChange = { nameInput = it },
-                label = { Text("Playlist name") },
+                label = { Text("Playlist name", fontFamily = InterFamily) },
                 singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = accentColor,
+                    unfocusedBorderColor = palette.borderPopover,
+                    focusedTextColor = palette.inkPrimary,
+                    unfocusedTextColor = palette.inkPrimary,
+                    focusedLabelColor = accentColor,
+                    unfocusedLabelColor = palette.inkSecondary
+                ),
                 modifier = Modifier.fillMaxWidth()
             )
         },
@@ -364,12 +429,12 @@ internal fun NewPlaylistDialog(
                     }
                 }
             ) {
-                Text("Create", color = accentColor)
+                Text("Create", fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, color = accentColor)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = InkSecondary)
+                Text("Cancel", fontFamily = InterFamily, color = palette.inkSecondary)
             }
         }
     )

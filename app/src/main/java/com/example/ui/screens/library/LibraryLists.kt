@@ -40,7 +40,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -58,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
@@ -69,16 +69,8 @@ import com.example.data.local.VideoEntity
 import com.example.player.FolderViewSize
 import com.example.ui.components.FolderFlatRow
 import com.example.ui.components.FolderTabTile
-import com.example.ui.theme.InkMuted
-import com.example.ui.theme.InkOnAccent
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SignalCoral
-import com.example.ui.theme.SurfaceBorder
-import com.example.ui.theme.SurfaceCarbon
-import com.example.ui.theme.SurfaceElevated
+import com.example.ui.theme.InterFamily
+import com.example.ui.theme.NexaTheme
 import com.example.utils.formatDurationMs
 import com.example.utils.formatFileSize
 import com.example.utils.formatResolutionTag
@@ -99,6 +91,7 @@ internal fun FoldersContent(
     onRescanFolder: (FolderEntity) -> Unit,
     onRemoveFolder: (FolderEntity) -> Unit
 ) {
+    val palette = NexaTheme.colors
     if (!hasMediaPermission && folders.isEmpty()) {
         PlainEmptyPrompt(
             title = "Allow Video Access",
@@ -116,7 +109,12 @@ internal fun FoldersContent(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator(color = accentColor, strokeWidth = 3.dp)
                     Spacer(modifier = Modifier.height(14.dp))
-                    Text("Scanning video folders...", style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
+                    Text(
+                        "Scanning video folders...",
+                        fontFamily = InterFamily,
+                        fontSize = 13.5.sp,
+                        color = palette.inkSecondary
+                    )
                 }
             }
         } else {
@@ -136,7 +134,7 @@ internal fun FoldersContent(
         when (viewSize) {
             FolderViewSize.LIST -> {
                 LazyColumn(
-                    contentPadding = PaddingValues(bottom = 24.dp),
+                    contentPadding = PaddingValues(bottom = 88.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(folders, key = { it.treeUri }, contentType = { "folder_list" }) { folder ->
@@ -146,7 +144,7 @@ internal fun FoldersContent(
                             onRescan = { onRescanFolder(folder) },
                             onRemove = { onRemoveFolder(folder) }
                         )
-                        HorizontalDivider(color = SurfaceBorder.copy(alpha = 0.35f), thickness = 0.6.dp)
+                        HorizontalDivider(color = palette.lineSubtle, thickness = 0.6.dp)
                     }
                 }
             }
@@ -161,8 +159,8 @@ internal fun FoldersContent(
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(columns),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(bottom = 88.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(
@@ -192,6 +190,7 @@ internal fun PlaylistsContent(
     onOpenPlaylist: (PlaylistWithCount) -> Unit,
     onDeletePlaylist: (PlaylistWithCount) -> Unit
 ) {
+    val palette = NexaTheme.colors
     LazyColumn(
         contentPadding = PaddingValues(bottom = 24.dp),
         modifier = Modifier.fillMaxSize()
@@ -201,8 +200,8 @@ internal fun PlaylistsContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(SurfaceCarbon)
-                    .border(1.dp, SurfaceBorder, RoundedCornerShape(12.dp))
+                    .background(palette.surfaceElevated)
+                    .border(1.dp, palette.lineSubtle, RoundedCornerShape(12.dp))
                     .clickable(onClick = onCreateNewClick)
                     .padding(horizontal = 14.dp, vertical = 14.dp)
                     .testTag("create_playlist_button"),
@@ -215,13 +214,15 @@ internal fun PlaylistsContent(
                         .background(accentColor),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, tint = InkOnAccent, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                 }
                 Spacer(modifier = Modifier.width(12.dp))
                 Text(
                     text = "Create New Playlist",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = InkPrimary
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    color = palette.inkPrimary
                 )
             }
             Spacer(modifier = Modifier.height(10.dp))
@@ -235,8 +236,9 @@ internal fun PlaylistsContent(
                 ) {
                     Text(
                         text = "No playlists yet. Create one above or add any video via its options menu.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = InkSecondary,
+                        fontFamily = InterFamily,
+                        fontSize = 13.sp,
+                        color = palette.inkSecondary,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -247,14 +249,14 @@ internal fun PlaylistsContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onOpenPlaylist(pl) }
-                        .padding(vertical = 14.dp),
+                        .padding(vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(SurfaceCarbon),
+                            .background(palette.pillBg),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -268,22 +270,25 @@ internal fun PlaylistsContent(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = pl.name,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = InkPrimary,
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                            color = palette.inkPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "${pl.videoCount} videos",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = InkSecondary
+                            fontFamily = InterFamily,
+                            fontSize = 12.sp,
+                            color = palette.inkSecondary
                         )
                     }
                     IconButton(onClick = { onDeletePlaylist(pl) }) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete playlist", tint = SignalCoral)
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete playlist", tint = palette.danger)
                     }
                 }
-                HorizontalDivider(color = SurfaceBorder.copy(alpha = 0.4f), thickness = 0.6.dp)
+                HorizontalDivider(color = palette.lineSubtle, thickness = 0.6.dp)
             }
         }
     }
@@ -305,6 +310,7 @@ internal fun VideoFlatList(
     onMoveToVault: (VideoEntity) -> Unit,
     onRemoveVideo: (VideoEntity) -> Unit
 ) {
+    val palette = NexaTheme.colors
     if (videos.isEmpty()) {
         PlainEmptyPrompt(
             title = emptyTitle,
@@ -316,13 +322,18 @@ internal fun VideoFlatList(
         return
     }
 
+    val lastPlayedUri = remember(videos) {
+        videos.filter { it.lastPlayedAt > 0L }.maxByOrNull { it.lastPlayedAt }?.uri
+    }
+
     LazyColumn(
-        contentPadding = PaddingValues(bottom = 24.dp),
+        contentPadding = PaddingValues(bottom = 88.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         items(videos, key = { it.uri }, contentType = { "video_row" }) { video ->
             VideoFlatRow(
                 video = video,
+                isActiveResume = video.uri == lastPlayedUri,
                 imageLoader = imageLoader,
                 accentColor = accentColor,
                 onClick = { onPlayVideo(video) },
@@ -332,7 +343,7 @@ internal fun VideoFlatList(
                 onMoveToVault = { onMoveToVault(video) },
                 onRemove = { onRemoveVideo(video) }
             )
-            HorizontalDivider(color = SurfaceBorder.copy(alpha = 0.4f), thickness = 0.6.dp)
+            HorizontalDivider(color = palette.lineSubtle, thickness = 0.6.dp)
         }
     }
 }
@@ -340,6 +351,7 @@ internal fun VideoFlatList(
 @Composable
 private fun VideoFlatRow(
     video: VideoEntity,
+    isActiveResume: Boolean,
     imageLoader: ImageLoader,
     accentColor: Color,
     onClick: () -> Unit,
@@ -349,6 +361,7 @@ private fun VideoFlatRow(
     onMoveToVault: () -> Unit,
     onRemove: () -> Unit
 ) {
+    val palette = NexaTheme.colors
     val context = LocalContext.current
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -363,7 +376,7 @@ private fun VideoFlatRow(
         if (video.sizeBytes > 0L) formatFileSize(video.sizeBytes) else ""
     }
     val playedText = remember(video.lastPositionMs) {
-        if (video.lastPositionMs > 5_000L) "· ${formatDurationMs(video.lastPositionMs)}" else ""
+        if (video.lastPositionMs > 5_000L) " • ${formatDurationMs(video.lastPositionMs)}" else ""
     }
     val progressFraction = remember(video.durationMs, video.lastPositionMs) {
         if (video.durationMs > 0L && video.lastPositionMs > 2_000L) {
@@ -396,7 +409,7 @@ private fun VideoFlatRow(
                 .width(112.dp)
                 .height(64.dp)
                 .clip(VideoThumbShape)
-                .background(SurfaceCarbon)
+                .background(palette.thumbBg)
         ) {
             AsyncImage(
                 model = thumbRequest,
@@ -410,10 +423,10 @@ private fun VideoFlatRow(
                     .align(Alignment.Center)
                     .size(26.dp)
                     .clip(CircleShape)
-                    .background(ObsidianBg.copy(alpha = 0.8f)),
+                    .background(Color.Black.copy(alpha = 0.6f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
             }
             if (durationText.isNotEmpty()) {
                 Box(
@@ -421,13 +434,15 @@ private fun VideoFlatRow(
                         .align(Alignment.BottomEnd)
                         .padding(4.dp)
                         .clip(VideoBadgeShape)
-                        .background(ObsidianBg)
+                        .background(Color.Black.copy(alpha = 0.78f))
                         .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = durationText,
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFamily),
-                        color = InkPrimary,
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 10.sp,
+                        color = Color.White,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -438,13 +453,13 @@ private fun VideoFlatRow(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .height(2.5.dp)
-                        .background(SurfaceElevated)
+                        .height(3.dp)
+                        .background(Color.Black.copy(alpha = 0.45f))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(progressFraction)
-                            .height(2.5.dp)
+                            .height(3.dp)
                             .background(accentColor)
                     )
                 }
@@ -456,8 +471,10 @@ private fun VideoFlatRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = video.title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = InkPrimary,
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.5.sp,
+                color = if (isActiveResume) accentColor else palette.inkPrimary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -469,8 +486,10 @@ private fun VideoFlatRow(
                 if (resTag.isNotBlank()) {
                     Text(
                         text = resTag,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = InkOnAccent,
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.5.sp,
+                        color = Color.White,
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier
@@ -479,14 +498,14 @@ private fun VideoFlatRow(
                             .padding(horizontal = 5.dp, vertical = 2.dp)
                     )
                 }
-                if (sizeText.isNotEmpty()) {
-                    Text(sizeText, style = MaterialTheme.typography.labelSmall, color = InkSecondary, maxLines = 1, softWrap = false)
-                }
-                if (playedText.isNotEmpty()) {
+                val metaColor = if (isActiveResume) accentColor else palette.inkSecondary
+                if (sizeText.isNotEmpty() || playedText.isNotEmpty()) {
                     Text(
-                        text = playedText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = accentColor,
+                        text = "$sizeText$playedText",
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 12.sp,
+                        color = metaColor,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
@@ -495,34 +514,33 @@ private fun VideoFlatRow(
             }
         }
 
-        // Unsized IconButtons preserve accessible 48dp touch targets
         IconButton(onClick = onToggleFavorite) {
             Icon(
                 imageVector = if (video.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                 contentDescription = "Favorite",
-                tint = if (video.isFavorite) SignalCoral else InkMuted,
+                tint = if (video.isFavorite) accentColor else palette.inkSecondary,
                 modifier = Modifier.size(20.dp)
             )
         }
 
         Box {
             IconButton(onClick = { menuExpanded = true }) {
-                Icon(Icons.Filled.MoreVert, contentDescription = "Video options", tint = InkSecondary)
+                Icon(Icons.Filled.MoreVert, contentDescription = "Video options", tint = palette.inkSecondary)
             }
             DropdownMenu(
                 expanded = menuExpanded,
                 onDismissRequest = { menuExpanded = false },
-                containerColor = SurfaceElevated
+                containerColor = palette.surfaceElevated
             ) {
                 DropdownMenuItem(
-                    text = { Text("Play from beginning", color = InkPrimary) },
+                    text = { Text("Play from beginning", fontFamily = InterFamily, color = palette.inkPrimary) },
                     onClick = {
                         menuExpanded = false
                         onPlayFromStart()
                     }
                 )
                 DropdownMenuItem(
-                    text = { Text("Add to Playlist", color = InkPrimary) },
+                    text = { Text("Add to Playlist", fontFamily = InterFamily, color = palette.inkPrimary) },
                     leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, tint = accentColor) },
                     onClick = {
                         menuExpanded = false
@@ -530,7 +548,7 @@ private fun VideoFlatRow(
                     }
                 )
                 DropdownMenuItem(
-                    text = { Text("Move to Private Vault", color = InkPrimary) },
+                    text = { Text("Move to Private Vault", fontFamily = InterFamily, color = palette.inkPrimary) },
                     leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, tint = accentColor) },
                     onClick = {
                         menuExpanded = false
@@ -538,7 +556,7 @@ private fun VideoFlatRow(
                     }
                 )
                 DropdownMenuItem(
-                    text = { Text("Hide from list", color = SignalCoral) },
+                    text = { Text("Hide from list", fontFamily = InterFamily, color = palette.danger) },
                     onClick = {
                         menuExpanded = false
                         onRemove()

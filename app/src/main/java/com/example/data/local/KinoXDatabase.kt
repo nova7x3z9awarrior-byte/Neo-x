@@ -13,9 +13,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         VideoEntity::class,
         PlaylistEntity::class,
         PlaylistVideoCrossRef::class,
-        VaultVideoEntity::class
+        VaultVideoEntity::class,
+        BookmarkEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class KinoXDatabase : RoomDatabase() {
@@ -48,6 +49,15 @@ abstract class KinoXDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS bookmarks (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, videoUri TEXT NOT NULL, positionMs INTEGER NOT NULL, label TEXT NOT NULL, createdAt INTEGER NOT NULL)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_bookmarks_videoUri ON bookmarks (videoUri)")
+            }
+        }
+
         fun getInstance(context: Context): KinoXDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -55,7 +65,7 @@ abstract class KinoXDatabase : RoomDatabase() {
                     KinoXDatabase::class.java,
                     "kinox_media.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

@@ -1,28 +1,18 @@
 package com.example.ui.screens.player
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -33,23 +23,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.player.TrackItem
 import com.example.ui.theme.InkOnAccent
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.SignalCoral
-import com.example.ui.theme.SurfaceBorder
 import com.example.ui.theme.SurfaceCarbon
 import com.example.ui.theme.SurfaceElevated
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SpeedSheetContent(
     speed: Float,
@@ -59,74 +48,74 @@ internal fun SpeedSheetContent(
     onPitchCorrectionToggle: (Boolean) -> Unit
 ) {
     val speedLabel = remember(speed) { String.format(Locale.US, "%.2fx", speed) }
-    val presets = remember { listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f) }
+    val presetRows = remember {
+        listOf(
+            (0.5f to "0.5x") to (0.75f to "0.75x"),
+            (1.0f to "1.0x (Normal)") to (1.25f to "1.25x"),
+            (1.5f to "1.5x") to (2.0f to "2.0x")
+        )
+    }
 
-    SheetTitleRow(
-        icon = Icons.Rounded.Speed,
-        title = "Playback Speed",
-        accentColor = accentColor,
-        trailingAction = {
-            Text(
-                text = speedLabel,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = accentColor,
-                maxLines = 1,
-                softWrap = false
-            )
-        }
-    )
+    OverlaySheetTitle(title = "Playback speed")
 
-    Spacer(modifier = Modifier.height(6.dp))
-
-    KinoXThinSlider(
-        value = speed,
-        valueRange = 0.25f..4.0f,
-        accentColor = accentColor,
-        onValueChange = { onSpeedChange(((it * 20f).roundToInt() / 20f).coerceIn(0.25f, 4.0f)) },
-        modifier = Modifier.fillMaxWidth().testTag("speed_slider")
-    )
-
-    Spacer(modifier = Modifier.height(6.dp))
-
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        presets.forEach { preset ->
-            SheetChip(
-                label = "${preset}x",
-                selected = abs(speed - preset) < 0.03f,
-                accentColor = accentColor,
-                onClick = { onSpeedChange(preset) }
-            )
+    Column(modifier = Modifier.fillMaxWidth()) {
+        presetRows.forEach { (left, right) ->
+            Row(modifier = Modifier.fillMaxWidth()) {
+                OverlayRadioRow(
+                    label = left.second,
+                    selected = abs(speed - left.first) < 0.02f,
+                    accentColor = accentColor,
+                    onClick = { onSpeedChange(left.first) },
+                    modifier = Modifier.weight(1f)
+                )
+                OverlayRadioRow(
+                    label = right.second,
+                    selected = abs(speed - right.first) < 0.02f,
+                    accentColor = accentColor,
+                    onClick = { onSpeedChange(right.first) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
 
-    Spacer(modifier = Modifier.height(10.dp))
+    Spacer(modifier = Modifier.height(6.dp))
 
+    OverlayStepperRow(
+        label = "Custom speed",
+        valueText = speedLabel,
+        onMinus = {
+            val next = (((speed - 0.05f) * 20f).roundToInt() / 20f).coerceIn(0.25f, 4.0f)
+            onSpeedChange(next)
+        },
+        onReset = { onSpeedChange(1.0f) },
+        onPlus = {
+            val next = (((speed + 0.05f) * 20f).roundToInt() / 20f).coerceIn(0.25f, 4.0f)
+            onSpeedChange(next)
+        }
+    )
+
+    Spacer(modifier = Modifier.height(6.dp))
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(SurfaceElevated)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .clickable { onPitchCorrectionToggle(!pitchCorrection) }
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-            Text("Pitch Correction", style = MaterialTheme.typography.labelLarge, color = InkPrimary, maxLines = 1)
-            Text("Keep natural voice at fast speeds", style = MaterialTheme.typography.labelSmall, color = InkSecondary, maxLines = 1)
-        }
+        Text(
+            text = "Pitch correction",
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+            color = InkPrimary,
+            modifier = Modifier.weight(1f)
+        )
         Switch(
             checked = pitchCorrection,
             onCheckedChange = onPitchCorrectionToggle,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = InkOnAccent,
                 checkedTrackColor = accentColor,
-                uncheckedTrackColor = SurfaceCarbon
+                uncheckedTrackColor = SurfaceElevated
             )
         )
     }
@@ -141,19 +130,20 @@ internal fun AudioSheetContent(
     accentColor: Color,
     onSelectTrack: (Int) -> Unit,
     onAudioDelayChange: (Double) -> Unit,
-    onMpvVolumeChange: (Int) -> Unit
+    onMpvVolumeChange: (Int) -> Unit,
+    onOpenEqualizer: () -> Unit,
+    onResetSync: () -> Unit
 ) {
-    SheetTitleRow(icon = Icons.Rounded.GraphicEq, title = "Audio & Sync", accentColor = accentColor)
-    Spacer(modifier = Modifier.height(8.dp))
+    OverlaySheetTitle(title = "Audio")
 
-    TrackOptionRow(
-        label = "Mute / Disable Audio",
+    OverlayRadioRow(
+        label = "Disable audio",
         selected = tracks.none { it.isSelected },
         accentColor = accentColor,
         onClick = { onSelectTrack(-1) }
     )
     tracks.forEach { track ->
-        TrackOptionRow(
+        OverlayRadioRow(
             label = track.title,
             selected = track.isSelected,
             accentColor = accentColor,
@@ -161,47 +151,168 @@ internal fun AudioSheetContent(
         )
     }
 
-    Spacer(modifier = Modifier.height(8.dp))
+    Spacer(modifier = Modifier.height(6.dp))
 
-    DelayStepperRow(
-        title = "Audio Delay",
-        delaySec = audioDelaySec,
-        accentColor = accentColor,
-        onStep = { delta -> onAudioDelayChange(audioDelaySec + delta) },
-        onReset = { onAudioDelayChange(0.0) }
+    OverlayStepperRow(
+        label = "Audio sync",
+        valueText = String.format(Locale.US, "%+.2fs", audioDelaySec),
+        onMinus = { onAudioDelayChange(audioDelaySec - 0.1) },
+        onReset = { onAudioDelayChange(0.0) },
+        onPlus = { onAudioDelayChange(audioDelaySec + 0.1) }
     )
 
-    Spacer(modifier = Modifier.height(8.dp))
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(SurfaceElevated)
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+    Spacer(modifier = Modifier.height(6.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Volume Boost", style = MaterialTheme.typography.labelLarge, color = InkPrimary, maxLines = 1)
-            Text(
-                text = "$mpvVolume%",
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = if (mpvVolume > 100) SignalCoral else accentColor,
-                maxLines = 1
+        Text(
+            text = "Volume boost",
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+            color = InkPrimary
+        )
+        Text(
+            text = "$mpvVolume%",
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.Bold
+            ),
+            color = if (mpvVolume > 100) SignalCoral else accentColor
+        )
+    }
+    KinoXThinSlider(
+        value = mpvVolume.toFloat(),
+        valueRange = 0f..(if (volumeBoostEnabled) 200f else 100f),
+        accentColor = accentColor,
+        onValueChange = { onMpvVolumeChange(it.roundToInt()) },
+        modifier = Modifier.fillMaxWidth()
+    )
+
+    OverlayFooterLinks(
+        leftLabel = "Equalizer",
+        rightLabel = "Reset sync",
+        accentColor = accentColor,
+        onLeftClick = onOpenEqualizer,
+        onRightClick = onResetSync
+    )
+}
+
+@Composable
+internal fun EqualizerSheetContent(
+    enabled: Boolean,
+    preampDb: Float,
+    bandsDb: List<Float>,
+    accentColor: Color,
+    onEnabledChange: (Boolean) -> Unit,
+    onPreampChange: (Float) -> Unit,
+    onBandChange: (Int, Float) -> Unit,
+    onPresetApply: (Float, List<Float>) -> Unit
+) {
+    val freqLabels = remember {
+        listOf("31 Hz", "62 Hz", "125 Hz", "250 Hz", "500 Hz", "1 kHz", "2 kHz", "4 kHz", "8 kHz", "16 kHz")
+    }
+    val presets = remember {
+        listOf(
+            "Bass Boost" to (2f to listOf(6f, 5f, 4f, 2f, 0f, 0f, 0f, 0f, 0f, 0f)),
+            "Vocal/Treble" to (0f to listOf(-2f, -1f, 0f, 2f, 4f, 4f, 3f, 2f, 2f, 1f)),
+            "Flat" to (0f to List(10) { 0f }),
+            "Cinema" to (1f to listOf(4f, 3f, 1f, 0f, 0f, 1f, 2f, 3f, 3f, 2f)),
+            "Reset" to (0f to List(10) { 0f })
+        )
+    }
+
+    CompactSheetTitle(
+        title = "10-Band Equalizer",
+        trailing = {
+            Switch(
+                checked = enabled,
+                onCheckedChange = onEnabledChange,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = InkOnAccent,
+                    checkedTrackColor = accentColor,
+                    uncheckedTrackColor = SurfaceElevated
+                )
             )
         }
-        KinoXThinSlider(
-            value = mpvVolume.toFloat(),
-            valueRange = 0f..(if (volumeBoostEnabled) 200f else 100f),
+    )
+
+    Spacer(modifier = Modifier.height(6.dp))
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        presets.forEach { (name, vals) ->
+            SheetChip(
+                label = name,
+                selected = false,
+                accentColor = accentColor,
+                height = 30.dp,
+                cornerRadius = 10.dp,
+                onClick = { onPresetApply(vals.first, vals.second) }
+            )
+        }
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
+
+    EqSliderRow(
+        label = "Preamp",
+        valueDb = preampDb,
+        accentColor = accentColor,
+        onValueChange = onPreampChange
+    )
+    freqLabels.forEachIndexed { idx, label ->
+        EqSliderRow(
+            label = label,
+            valueDb = bandsDb.getOrElse(idx) { 0f },
             accentColor = accentColor,
-            onValueChange = { onMpvVolumeChange(it.roundToInt()) },
-            modifier = Modifier.fillMaxWidth()
+            onValueChange = { onBandChange(idx, it) }
+        )
+    }
+}
+
+@Composable
+private fun EqSliderRow(
+    label: String,
+    valueDb: Float,
+    accentColor: Color,
+    onValueChange: (Float) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(36.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
+            color = InkPrimary,
+            maxLines = 1,
+            modifier = Modifier.width(60.dp)
+        )
+        KinoXThinSlider(
+            value = valueDb.coerceIn(-20f, 20f),
+            valueRange = -20f..20f,
+            accentColor = accentColor,
+            onValueChange = { onValueChange((it * 2f).roundToInt() / 2f) },
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = String.format(Locale.US, "%+.0fdB", valueDb),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = JetBrainsMonoFamily,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            color = if (abs(valueDb) >= 0.5f) accentColor else InkSecondary,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            modifier = Modifier.width(48.dp)
         )
     }
 }
@@ -210,61 +321,24 @@ internal fun AudioSheetContent(
 internal fun SubtitleSheetContent(
     tracks: List<TrackItem>,
     subDelaySec: Double,
-    subSize: Int,
-    subPos: Int,
-    subColorHex: String,
-    subBold: Boolean,
+    subSpeedPercent: Int,
     accentColor: Color,
     onSelectTrack: (Int) -> Unit,
     onAddExternalSubtitle: () -> Unit,
     onSubDelayChange: (Double) -> Unit,
-    onSubStyleChange: (Int, Int, String, Boolean) -> Unit
+    onSubSpeedChange: (Int) -> Unit,
+    onOpenStyleSheet: () -> Unit
 ) {
-    val colorSwatches = remember {
-        listOf(
-            "#FFFFFFFF" to Color.White,
-            "#FFF6E625" to Color(0xFFF6E625),
-            "#FFB8F846" to Color(0xFFB8F846),
-            "#FF29C7B8" to Color(0xFF29C7B8)
-        )
-    }
+    OverlaySheetTitle(title = "Subtitle")
 
-    SheetTitleRow(
-        icon = Icons.Rounded.Subtitles,
-        title = "Subtitles",
-        accentColor = accentColor,
-        trailingAction = {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(accentColor)
-                    .clickable(onClick = onAddExternalSubtitle)
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                    .testTag("add_external_sub_button"),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, tint = InkOnAccent, modifier = Modifier.size(14.dp))
-                Spacer(modifier = Modifier.width(3.dp))
-                Text(
-                    text = ".SRT/.ASS",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = InkOnAccent,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
-    )
-    Spacer(modifier = Modifier.height(8.dp))
-
-    TrackOptionRow(
-        label = "Disable Subtitles",
+    OverlayRadioRow(
+        label = "Disable subtitles",
         selected = tracks.none { it.isSelected },
         accentColor = accentColor,
         onClick = { onSelectTrack(-1) }
     )
     tracks.forEach { track ->
-        TrackOptionRow(
+        OverlayRadioRow(
             label = if (track.isExternal) "[EXT] ${track.title}" else track.title,
             selected = track.isSelected,
             accentColor = accentColor,
@@ -272,81 +346,29 @@ internal fun SubtitleSheetContent(
         )
     }
 
-    Spacer(modifier = Modifier.height(8.dp))
+    Spacer(modifier = Modifier.height(6.dp))
 
-    DelayStepperRow(
-        title = "Subtitle Delay",
-        delaySec = subDelaySec,
-        accentColor = accentColor,
-        onStep = { delta -> onSubDelayChange(subDelaySec + delta) },
-        onReset = { onSubDelayChange(0.0) }
+    OverlayStepperRow(
+        label = "Subtitle sync",
+        valueText = String.format(Locale.US, "%+.2fs", subDelaySec),
+        onMinus = { onSubDelayChange(subDelaySec - 0.1) },
+        onReset = { onSubDelayChange(0.0) },
+        onPlus = { onSubDelayChange(subDelaySec + 0.1) }
     )
 
-    Spacer(modifier = Modifier.height(8.dp))
+    OverlayStepperRow(
+        label = "Subtitle speed",
+        valueText = "$subSpeedPercent%",
+        onMinus = { onSubSpeedChange((subSpeedPercent - 1).coerceIn(50, 200)) },
+        onReset = { onSubSpeedChange(100) },
+        onPlus = { onSubSpeedChange((subSpeedPercent + 1).coerceIn(50, 200)) }
+    )
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(SurfaceElevated)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Text Size", style = MaterialTheme.typography.labelLarge, color = InkPrimary)
-            Text("$subSize", style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily), color = accentColor)
-        }
-        KinoXThinSlider(
-            value = subSize.toFloat(),
-            valueRange = 28f..76f,
-            accentColor = accentColor,
-            onValueChange = { onSubStyleChange(it.roundToInt(), subPos, subColorHex, subBold) },
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Position", style = MaterialTheme.typography.labelLarge, color = InkPrimary)
-            Text("$subPos%", style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily), color = accentColor)
-        }
-        KinoXThinSlider(
-            value = subPos.toFloat(),
-            valueRange = 10f..100f,
-            accentColor = accentColor,
-            onValueChange = { onSubStyleChange(subSize, it.roundToInt(), subColorHex, subBold) },
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Color", style = MaterialTheme.typography.labelLarge, color = InkPrimary)
-                colorSwatches.forEach { (hex, col) ->
-                    val selected = subColorHex.equals(hex, ignoreCase = true)
-                    Box(
-                        modifier = Modifier
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(col)
-                            .border(
-                                width = if (selected) 2.5.dp else 1.dp,
-                                color = if (selected) SignalCoral else SurfaceBorder,
-                                shape = CircleShape
-                            )
-                            .clickable { onSubStyleChange(subSize, subPos, hex, subBold) }
-                    )
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Bold", style = MaterialTheme.typography.labelLarge, color = InkPrimary)
-                Switch(
-                    checked = subBold,
-                    onCheckedChange = { onSubStyleChange(subSize, subPos, subColorHex, it) },
-                    colors = SwitchDefaults.colors(checkedThumbColor = InkOnAccent, checkedTrackColor = accentColor)
-                )
-            }
-        }
-    }
+    OverlayFooterLinks(
+        leftLabel = "Open subtitle",
+        rightLabel = "Style & Reset",
+        accentColor = accentColor,
+        onLeftClick = onAddExternalSubtitle,
+        onRightClick = onOpenStyleSheet
+    )
 }

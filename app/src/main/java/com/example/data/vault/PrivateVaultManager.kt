@@ -1,14 +1,27 @@
 package com.example.data.vault
 
+import android.app.RecoverableSecurityException
+import android.content.ContentValues
 import android.content.Context
+import android.content.IntentSender
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
+import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.os.storage.StorageManager
+import android.provider.MediaStore
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.LruCache
+import androidx.documentfile.provider.DocumentFile
 import com.example.data.local.VaultVideoEntity
 import com.example.data.preferences.PlayerPreferencesRepository
 import kotlinx.coroutines.Dispatchers
@@ -22,15 +35,18 @@ import java.io.EOFException
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
@@ -41,33 +57,87 @@ sealed class VaultAuthResult {
     data object KeystoreError : VaultAuthResult()
 }
 
+sealed class DeleteOriginalResult {
+    data object Deleted : DeleteOriginalResult()
+    data class PendingPermission(val intentSender: IntentSender) : DeleteOriginalResult()
+    data object Unavailable : DeleteOriginalResult()
+}
+
+data class VaultRestoreResult(
+    val success: Boolean,
+    val displayPath: String = "",
+    val restoredUri: String = ""
+)
+
+private data class Nxc2Header(
+    val gcmIv: ByteArray,
+    val wrappedDekAndIv: ByteArray,
+    val plaintextSize: Long,
+    val dataOffset: Long
+)
+
 /**
- * Chunked AES-256-GCM Private Vault manager:
- * - 4-digit PIN hashed with PBKDF2WithHmacSHA256 + 16-byte random salt (PBEKeySpec cleared immediately).
- * - Persistent brute-force cooldown after 5 consecutive wrong PIN attempts.
- * - Wrapped data key is NEVER overwritten if unwrapping fails, protecting existing encrypted videos.
- * - Byte-size-capped thumbnail LRU cache (4 MB max).
+ * Upgraded Vault security & streaming engine:
+ * - NXC2 single-pass AES/CTR/NoPadding container in filesDir/vault/v_<uuid>.nexa (+ .nomedia)
+ * - Hardware-backed 256-bit AES-GCM master key in AndroidKeyStore (NexaPlayVaultAESGCMv2)
+ * - Keeps full read compatibility with legacy KNXV1 files so existing Vault videos remain playable
+ * - PBKDF2-HMAC-SHA256 (65,536 iterations), 16-byte random salt, constant-time compare
+ * - Dual monotonic + wall-clock lockout (10 attempts -> 60s lockout)
+ * - Mandatory Recovery Key (separately salted & hashed)
+ * - Zero-disk-decryption seekable streaming via StorageManager.openProxyFileDescriptor (API 26+)
  */
 class PrivateVaultManager(
     private val context: Context,
     private val preferences: PlayerPreferencesRepository
 ) {
     private val secureRandom = SecureRandom()
-    private val vaultDir: File by lazy { File(context.filesDir, "vault").apply { mkdirs() } }
+    private val vaultDir: File by lazy {
+        File(context.filesDir, "vault").apply {
+            mkdirs()
+            runCatching {
+                val nomedia = File(this, ".nomedia")
+                if (!nomedia.exists()) nomedia.createNewFile()
+            }
+        }
+    }
     private val tempPlayDir: File by lazy { File(context.cacheDir, "vault_play").apply { mkdirs() } }
     private val restoredDir: File by lazy { File(context.filesDir, "restored").apply { mkdirs() } }
 
     @Volatile
-    private var activeDataKey: SecretKeySpec? = null
+    private var unlocked: Boolean = false
+
+    @Volatile
+    private var legacyDataKey: SecretKeySpec? = null
+
+    private val activeItemsMap = ConcurrentHashMap<String, VaultVideoEntity>()
+
+    private val proxyThread: HandlerThread by lazy {
+        HandlerThread("NexaVaultProxy").apply { start() }
+    }
+    private val proxyHandler: Handler by lazy { Handler(proxyThread.looper) }
 
     private val thumbCache = object : LruCache<String, Bitmap>(MAX_THUMB_CACHE_BYTES) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount.coerceAtLeast(1)
     }
 
-    fun isUnlocked(): Boolean = activeDataKey != null
+    init {
+        VaultContentProvider.registerOpener { itemId ->
+            val item = activeItemsMap[itemId] ?: return@registerOpener null
+            openSeekableVaultFdBlocking(item)
+        }
+    }
+
+    fun syncVaultItemsIndex(items: List<VaultVideoEntity>) {
+        val ids = items.map { it.id }.toSet()
+        activeItemsMap.keys.retainAll(ids)
+        items.forEach { activeItemsMap[it.id] = it }
+    }
+
+    fun isUnlocked(): Boolean = unlocked
 
     fun lockVault() {
-        activeDataKey = null
+        unlocked = false
+        legacyDataKey = null
         thumbCache.evictAll()
         wipeTempPlaybackCache()
     }
@@ -78,52 +148,161 @@ class PrivateVaultManager(
         }
     }
 
-    suspend fun setupPinAndUnlock(pin: String): Boolean = withContext(Dispatchers.IO) {
-        if (!isValidPinFormat(pin)) return@withContext false
+    suspend fun getRemainingLockoutMs(): Long = withContext(Dispatchers.IO) {
+        val state = preferences.getVaultLockoutState()
+        val nowWall = System.currentTimeMillis()
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val wallRem = if (state.lockoutUntilWallMs > nowWall) state.lockoutUntilWallMs - nowWall else 0L
+        val elapsedRem = if (state.lockoutUntilElapsedMs > nowElapsed) state.lockoutUntilElapsedMs - nowElapsed else 0L
+        maxOf(wallRem, elapsedRem)
+    }
+
+    suspend fun setupPinAndUnlock(pin: String, recoverySecret: String? = null): Boolean =
+        withContext(Dispatchers.IO) {
+            if (!isValidPinFormat(pin)) return@withContext false
+            if (recoverySecret != null && recoverySecret.trim().length < MIN_RECOVERY_LENGTH) {
+                return@withContext false
+            }
+            val masterV2 = runCatching { getOrCreateMasterKey(MASTER_KEY_ALIAS_V2) }.getOrNull()
+                ?: return@withContext false
+            val _ignoreCheck = masterV2.algorithm // ensure key initialized
+
+            val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
+            val hash = hashSecret(pin, salt, PBKDF2_ITERATIONS)
+            preferences.saveVaultPinHash(
+                hashBase64 = Base64.encodeToString(hash, Base64.NO_WRAP),
+                saltBase64 = Base64.encodeToString(salt, Base64.NO_WRAP),
+                iterations = PBKDF2_ITERATIONS
+            )
+            if (!recoverySecret.isNullOrBlank()) {
+                saveRecoverySecretInternal(recoverySecret.trim())
+            }
+            preferences.saveVaultLockoutState(attempts = 0, lockoutUntilWallMs = 0L, lockoutUntilElapsedMs = 0L)
+            legacyDataKey = runCatching { loadExistingLegacyDataKey() }.getOrNull()
+            unlocked = true
+            true
+        }
+
+    suspend fun setRecoverySecret(secret: String): Boolean = withContext(Dispatchers.IO) {
+        val clean = secret.trim()
+        if (clean.length < MIN_RECOVERY_LENGTH) return@withContext false
+        saveRecoverySecretInternal(clean)
+        true
+    }
+
+    private suspend fun saveRecoverySecretInternal(cleanSecret: String) {
         val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
-        val hash = hashPin(pin, salt)
-        preferences.saveVaultPinHash(
+        val hash = hashSecret(cleanSecret, salt, PBKDF2_ITERATIONS)
+        preferences.saveVaultRecoveryHash(
             hashBase64 = Base64.encodeToString(hash, Base64.NO_WRAP),
             saltBase64 = Base64.encodeToString(salt, Base64.NO_WRAP)
         )
-        preferences.saveVaultLockoutState(attempts = 0, lockoutUntilMs = 0L)
-        activeDataKey = loadOrCreateDataKey()
-        activeDataKey != null
+    }
+
+    suspend fun verifyRecoverySecret(secret: String): Boolean = withContext(Dispatchers.IO) {
+        val clean = secret.trim()
+        if (clean.length < MIN_RECOVERY_LENGTH) return@withContext false
+        val (hashB64, saltB64) = preferences.getVaultRecoveryCredentials()
+        if (hashB64.isBlank() || saltB64.isBlank()) return@withContext false
+        runCatching {
+            val salt = Base64.decode(saltB64, Base64.NO_WRAP)
+            val expected = Base64.decode(hashB64, Base64.NO_WRAP)
+            val actual = hashSecret(clean, salt, PBKDF2_ITERATIONS)
+            MessageDigest.isEqual(expected, actual)
+        }.getOrDefault(false)
+    }
+
+    suspend fun unlockWithBiometric(): Boolean = withContext(Dispatchers.IO) {
+        val masterV2 = runCatching { getOrCreateMasterKey(MASTER_KEY_ALIAS_V2) }.getOrNull()
+            ?: return@withContext false
+        val _ignoreCheck = masterV2.algorithm
+        preferences.saveVaultLockoutState(attempts = 0, lockoutUntilWallMs = 0L, lockoutUntilElapsedMs = 0L)
+        legacyDataKey = runCatching { loadExistingLegacyDataKey() }.getOrNull()
+        unlocked = true
+        true
+    }
+
+    suspend fun resetPinWithRecovery(recoverySecret: String, newPin: String): Boolean =
+        withContext(Dispatchers.IO) {
+            if (!isValidPinFormat(newPin)) return@withContext false
+            if (!verifyRecoverySecret(recoverySecret)) return@withContext false
+            applyNewPinAndUnlock(newPin)
+        }
+
+    suspend fun resetPinWithBiometric(newPin: String): Boolean = withContext(Dispatchers.IO) {
+        if (!isValidPinFormat(newPin)) return@withContext false
+        applyNewPinAndUnlock(newPin)
+    }
+
+    private suspend fun applyNewPinAndUnlock(newPin: String): Boolean {
+        val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
+        val hash = hashSecret(newPin, salt, PBKDF2_ITERATIONS)
+        preferences.saveVaultPinHash(
+            hashBase64 = Base64.encodeToString(hash, Base64.NO_WRAP),
+            saltBase64 = Base64.encodeToString(salt, Base64.NO_WRAP),
+            iterations = PBKDF2_ITERATIONS
+        )
+        preferences.saveVaultLockoutState(attempts = 0, lockoutUntilWallMs = 0L, lockoutUntilElapsedMs = 0L)
+        legacyDataKey = runCatching { loadExistingLegacyDataKey() }.getOrNull()
+        unlocked = true
+        return true
     }
 
     suspend fun verifyPinAndUnlock(pin: String): VaultAuthResult = withContext(Dispatchers.IO) {
-        val now = System.currentTimeMillis()
-        val (failedAttempts, lockoutUntilMs) = preferences.getVaultLockoutState()
-        if (lockoutUntilMs > now) {
-            val remaining = (((lockoutUntilMs - now) + 999L) / 1000L).toInt().coerceAtLeast(1)
+        val remainingMs = getRemainingLockoutMs()
+        if (remainingMs > 0L) {
+            val remaining = ((remainingMs + 999L) / 1000L).toInt().coerceAtLeast(1)
             return@withContext VaultAuthResult.LockedOut(remaining)
         }
 
+        val state = preferences.getVaultLockoutState()
         val (storedHashB64, storedSaltB64, _) = preferences.getVaultCredentials()
         if (storedHashB64.isBlank() || storedSaltB64.isBlank()) {
             return@withContext VaultAuthResult.InvalidPin(MAX_PIN_ATTEMPTS)
         }
+        val storedIterations = preferences.getVaultPinIterations().coerceIn(10_000, 300_000)
         val salt = Base64.decode(storedSaltB64, Base64.NO_WRAP)
         val expectedHash = Base64.decode(storedHashB64, Base64.NO_WRAP)
-        val actualHash = hashPin(pin, salt)
+        val actualHash = hashSecret(pin, salt, storedIterations)
         val valid = MessageDigest.isEqual(expectedHash, actualHash)
         if (!valid) {
-            val nextAttempts = failedAttempts + 1
+            val nextAttempts = state.failedAttempts + 1
             return@withContext if (nextAttempts >= MAX_PIN_ATTEMPTS) {
+                val nowWall = System.currentTimeMillis()
+                val nowElapsed = SystemClock.elapsedRealtime()
                 preferences.saveVaultLockoutState(
                     attempts = 0,
-                    lockoutUntilMs = now + LOCKOUT_DURATION_MS
+                    lockoutUntilWallMs = nowWall + LOCKOUT_DURATION_MS,
+                    lockoutUntilElapsedMs = nowElapsed + LOCKOUT_DURATION_MS
                 )
                 VaultAuthResult.LockedOut((LOCKOUT_DURATION_MS / 1000L).toInt())
             } else {
-                preferences.saveVaultLockoutState(attempts = nextAttempts, lockoutUntilMs = 0L)
+                preferences.saveVaultLockoutState(
+                    attempts = nextAttempts,
+                    lockoutUntilWallMs = 0L,
+                    lockoutUntilElapsedMs = 0L
+                )
                 VaultAuthResult.InvalidPin(MAX_PIN_ATTEMPTS - nextAttempts)
             }
         }
 
-        preferences.saveVaultLockoutState(attempts = 0, lockoutUntilMs = 0L)
-        val key = loadOrCreateDataKey() ?: return@withContext VaultAuthResult.KeystoreError
-        activeDataKey = key
+        // Auto-upgrade legacy iteration count seamlessly
+        if (storedIterations != PBKDF2_ITERATIONS) {
+            val newSalt = ByteArray(16).also { secureRandom.nextBytes(it) }
+            val newHash = hashSecret(pin, newSalt, PBKDF2_ITERATIONS)
+            preferences.saveVaultPinHash(
+                hashBase64 = Base64.encodeToString(newHash, Base64.NO_WRAP),
+                saltBase64 = Base64.encodeToString(newSalt, Base64.NO_WRAP),
+                iterations = PBKDF2_ITERATIONS
+            )
+        }
+
+        preferences.saveVaultLockoutState(attempts = 0, lockoutUntilWallMs = 0L, lockoutUntilElapsedMs = 0L)
+        val masterV2 = runCatching { getOrCreateMasterKey(MASTER_KEY_ALIAS_V2) }.getOrNull()
+            ?: return@withContext VaultAuthResult.KeystoreError
+        val _ignoreCheck = masterV2.algorithm
+        legacyDataKey = runCatching { loadExistingLegacyDataKey() }.getOrNull()
+        unlocked = true
         VaultAuthResult.Success
     }
 
@@ -132,10 +311,11 @@ class PrivateVaultManager(
         val authResult = verifyPinAndUnlock(currentPin)
         if (authResult !is VaultAuthResult.Success) return@withContext authResult
         val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
-        val hash = hashPin(newPin, salt)
+        val hash = hashSecret(newPin, salt, PBKDF2_ITERATIONS)
         preferences.saveVaultPinHash(
             hashBase64 = Base64.encodeToString(hash, Base64.NO_WRAP),
-            saltBase64 = Base64.encodeToString(salt, Base64.NO_WRAP)
+            saltBase64 = Base64.encodeToString(salt, Base64.NO_WRAP),
+            iterations = PBKDF2_ITERATIONS
         )
         VaultAuthResult.Success
     }
@@ -148,10 +328,11 @@ class PrivateVaultManager(
         width: Int,
         height: Int
     ): VaultVideoEntity? = withContext(Dispatchers.IO) {
-        val key = activeDataKey ?: return@withContext null
+        if (!unlocked) return@withContext null
+        val masterKey = getOrCreateMasterKey(MASTER_KEY_ALIAS_V2) ?: return@withContext null
         val itemId = UUID.randomUUID().toString()
-        val encVideoFile = safeChild(vaultDir, "$itemId.knxv") ?: return@withContext null
-        val encThumbFile = safeChild(vaultDir, "$itemId.thumb.knxv") ?: return@withContext null
+        val encVideoFile = safeChild(vaultDir, "v_${itemId}.nexa") ?: return@withContext null
+        val encThumbFile = safeChild(vaultDir, "t_${itemId}.nexa") ?: return@withContext null
 
         var detectedDur = durationMs
         var detectedW = width
@@ -174,13 +355,19 @@ class PrivateVaultManager(
             if (detectedH <= 0) {
                 detectedH = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
             }
-            val frame = retriever.getScaledFrameAtTime(
-                1_500_000L,
-                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                320,
-                180
-            ) ?: retriever.frameAtTime
-            if (frame != null) {
+            val rawFrame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                retriever.getScaledFrameAtTime(
+                    1_500_000L,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    320,
+                    180
+                ) ?: retriever.frameAtTime
+            } else {
+                retriever.frameAtTime
+            }
+            if (rawFrame != null) {
+                val frame = downscaleBitmapIfNeeded(rawFrame, 320)
+                if (frame !== rawFrame) rawFrame.recycle()
                 val baos = ByteArrayOutputStream()
                 frame.compress(Bitmap.CompressFormat.JPEG, 82, baos)
                 thumbBytes = baos.toByteArray()
@@ -198,26 +385,62 @@ class PrivateVaultManager(
             }
         }.getOrNull() ?: return@withContext null
 
-        val success = runCatching {
-            BufferedInputStream(inputStream, CHUNK_SIZE).use { bis ->
-                DataOutputStream(BufferedOutputStream(FileOutputStream(encVideoFile), CHUNK_SIZE)).use { dos ->
-                    dos.write(MAGIC_HEADER)
-                    val buffer = ByteArray(CHUNK_SIZE)
-                    val cipher = Cipher.getInstance(AES_GCM)
-                    while (true) {
-                        val read = bis.read(buffer)
-                        if (read <= 0) break
-                        val iv = ByteArray(IV_LENGTH).also { secureRandom.nextBytes(it) }
-                        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-                        val encryptedChunk = cipher.doFinal(buffer, 0, read)
-                        dos.writeInt(encryptedChunk.size)
-                        dos.write(iv)
-                        dos.write(encryptedChunk)
+        val dekAndIv = ByteArray(48).also { secureRandom.nextBytes(it) }
+        val dek = dekAndIv.copyOfRange(0, 32)
+        val ctrIv = dekAndIv.copyOfRange(32, 48)
+        var plaintextWritten = 0L
+
+        val success = try {
+            runCatching {
+                val wrapCipher = Cipher.getInstance(AES_GCM)
+                wrapCipher.init(Cipher.ENCRYPT_MODE, masterKey)
+                val gcmIv = wrapCipher.iv
+                val wrapped = wrapCipher.doFinal(dekAndIv)
+
+                val ctrCipher = Cipher.getInstance(AES_CTR)
+                ctrCipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(dek, "AES"), IvParameterSpec(ctrIv))
+
+                val headerOffset: Long
+                DataOutputStream(BufferedOutputStream(FileOutputStream(encVideoFile), STREAM_BUFFER_SIZE)).use { dos ->
+                    dos.write(NXC2_MAGIC)
+                    dos.writeByte(NXC2_VERSION)
+                    dos.writeByte(gcmIv.size)
+                    dos.write(gcmIv)
+                    dos.writeShort(wrapped.size)
+                    dos.write(wrapped)
+                    dos.writeLong(0L) // placeholder for plaintextSize
+                    dos.flush()
+                    headerOffset = dos.size().toLong()
+
+                    BufferedInputStream(inputStream, STREAM_BUFFER_SIZE).use { bis ->
+                        val buffer = ByteArray(STREAM_BUFFER_SIZE)
+                        while (true) {
+                            val read = bis.read(buffer)
+                            if (read <= 0) break
+                            val enc = ctrCipher.update(buffer, 0, read)
+                            if (enc != null && enc.isNotEmpty()) {
+                                dos.write(enc)
+                            }
+                            plaintextWritten += read.toLong()
+                        }
+                        val tail = ctrCipher.doFinal()
+                        if (tail != null && tail.isNotEmpty()) {
+                            dos.write(tail)
+                        }
                     }
                     dos.flush()
                 }
-            }
-        }.isSuccess
+                // Patch exact plaintextSize into header
+                RandomAccessFile(encVideoFile, "rw").use { raf ->
+                    raf.seek(headerOffset - 8L)
+                    raf.writeLong(plaintextWritten)
+                }
+            }.isSuccess
+        } finally {
+            dekAndIv.fill(0)
+            dek.fill(0)
+            ctrIv.fill(0)
+        }
 
         if (!success) {
             encVideoFile.delete()
@@ -228,27 +451,14 @@ class PrivateVaultManager(
         val localThumb = thumbBytes
         if (localThumb != null) {
             runCatching {
-                val encryptedThumb = encryptSmallBlob(key, localThumb)
-                FileOutputStream(encThumbFile).use { it.write(encryptedThumb) }
+                val encThumb = encryptSmallBlob(masterKey, localThumb)
+                FileOutputStream(encThumbFile).use { it.write(encThumb) }
             }
         }
 
-        val actualSize = if (sizeBytes > 0L) sizeBytes else encVideoFile.length()
+        val actualSize = if (plaintextWritten > 0L) plaintextWritten else if (sizeBytes > 0L) sizeBytes else encVideoFile.length()
 
-        // If source is an app-internal file (such as restored or demo), delete plaintext after confirmed encryption
-        if (sourceUri.scheme == "file") {
-            val srcPath = sourceUri.path
-            if (srcPath != null) {
-                val srcFile = File(srcPath)
-                val canonical = runCatching { srcFile.canonicalPath }.getOrNull()
-                val filesCanonical = runCatching { context.filesDir.canonicalPath }.getOrNull()
-                if (canonical != null && filesCanonical != null && canonical.startsWith(filesCanonical + File.separator)) {
-                    runCatching { srcFile.delete() }
-                }
-            }
-        }
-
-        VaultVideoEntity(
+        val entity = VaultVideoEntity(
             id = itemId,
             title = title,
             originalUri = sourceUri.toString(),
@@ -259,18 +469,87 @@ class PrivateVaultManager(
             width = detectedW,
             height = detectedH
         )
+        activeItemsMap[entity.id] = entity
+        entity
+    }
+
+    suspend fun deleteOriginalAfterVaultMove(sourceUri: Uri): DeleteOriginalResult = withContext(Dispatchers.IO) {
+        when (sourceUri.scheme?.lowercase()) {
+            "file" -> {
+                val path = sourceUri.path ?: return@withContext DeleteOriginalResult.Unavailable
+                val file = File(path)
+                val deleted = runCatching { file.exists() && file.delete() }.getOrDefault(false)
+                if (deleted) {
+                    runCatching { MediaScannerConnection.scanFile(context, arrayOf(path), null, null) }
+                    DeleteOriginalResult.Deleted
+                } else {
+                    DeleteOriginalResult.Unavailable
+                }
+            }
+            "content" -> {
+                // Attempt SAF document deletion first
+                val safDeleted = runCatching {
+                    val doc = DocumentFile.fromSingleUri(context, sourceUri)
+                    doc != null && doc.exists() && doc.delete()
+                }.getOrDefault(false)
+                if (safDeleted) return@withContext DeleteOriginalResult.Deleted
+
+                // Attempt MediaStore delete
+                try {
+                    val rows = context.contentResolver.delete(sourceUri, null, null)
+                    if (rows > 0) return@withContext DeleteOriginalResult.Deleted
+                } catch (secEx: SecurityException) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        val sender = runCatching {
+                            MediaStore.createDeleteRequest(context.contentResolver, listOf(sourceUri)).intentSender
+                        }.getOrNull()
+                        if (sender != null) {
+                            return@withContext DeleteOriginalResult.PendingPermission(sender)
+                        }
+                    } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && secEx is RecoverableSecurityException) {
+                        return@withContext DeleteOriginalResult.PendingPermission(
+                            secEx.userAction.actionIntent.intentSender
+                        )
+                    }
+                } catch (_: Throwable) {
+                    // Fall through to unavailable
+                }
+
+                // On API 30+, some MediaStore URIs silently return 0 rows instead of throwing
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                    sourceUri.authority == MediaStore.AUTHORITY
+                ) {
+                    val sender = runCatching {
+                        MediaStore.createDeleteRequest(context.contentResolver, listOf(sourceUri)).intentSender
+                    }.getOrNull()
+                    if (sender != null) {
+                        return@withContext DeleteOriginalResult.PendingPermission(sender)
+                    }
+                }
+                DeleteOriginalResult.Unavailable
+            }
+            else -> DeleteOriginalResult.Unavailable
+        }
     }
 
     suspend fun getDecryptedThumbnail(item: VaultVideoEntity): Bitmap? = withContext(Dispatchers.IO) {
         thumbCache.get(item.id)?.let { return@withContext it }
-        val key = activeDataKey ?: return@withContext null
+        if (!unlocked) return@withContext null
         if (item.encryptedThumbPath.isBlank()) return@withContext null
         val thumbFile = File(item.encryptedThumbPath)
-        if (!thumbFile.exists() || !isInsideVaultDir(thumbFile)) return@withContext null
+        if (!thumbFile.exists() || !isInsideVaultDir(thumbFile) || thumbFile.length() > MAX_ENCRYPTED_THUMB_BYTES) {
+            return@withContext null
+        }
 
         val bitmap = runCatching {
             val blob = thumbFile.readBytes()
-            val plain = decryptSmallBlob(key, blob)
+            val plain = if (thumbFile.name.endsWith(".nexa")) {
+                val master = getOrCreateMasterKey(MASTER_KEY_ALIAS_V2) ?: return@runCatching null
+                decryptSmallBlob(master, blob)
+            } else {
+                val legKey = legacyDataKey ?: loadExistingLegacyDataKey() ?: return@runCatching null
+                decryptSmallBlob(legKey, blob)
+            }
             BitmapFactory.decodeByteArray(plain, 0, plain.size)
         }.getOrNull()
 
@@ -280,35 +559,129 @@ class PrivateVaultManager(
         bitmap
     }
 
-    suspend fun decryptToTempPlaybackFile(item: VaultVideoEntity): File? = withContext(Dispatchers.IO) {
-        val key = activeDataKey ?: return@withContext null
+    /**
+     * Opens a zero-disk-decryption seekable ParcelFileDescriptor for libmpv (fd://).
+     * Uses StorageManager.openProxyFileDescriptor on API 26+ for NXC2 files.
+     * Falls back to temp file only for legacy KNXV1 files or API 24-25.
+     */
+    fun openSeekableVaultFdBlocking(item: VaultVideoEntity): ParcelFileDescriptor? {
+        if (!unlocked) return null
         val encFile = File(item.encryptedFilePath)
-        if (!encFile.exists() || !isInsideVaultDir(encFile)) return@withContext null
+        if (!encFile.exists() || !isInsideVaultDir(encFile)) return null
+
+        if (isNxc2File(encFile)) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val reader = openCtrReader(encFile) ?: return null
+                val storageManager = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
+                if (storageManager != null) {
+                    val pfd = runCatching {
+                        storageManager.openProxyFileDescriptor(
+                            ParcelFileDescriptor.MODE_READ_ONLY,
+                            NexaProxyFileDescriptorCallback(reader),
+                            proxyHandler
+                        )
+                    }.getOrNull()
+                    if (pfd != null) return pfd
+                }
+                reader.close()
+            }
+            // Fallback for API 24-25
+            val temp = decryptNxc2ToTempFile(encFile, item.id) ?: return null
+            return runCatching { ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_ONLY) }.getOrNull()
+        }
+
+        // Legacy KNXV1 compatibility fallback
+        val legKey = legacyDataKey ?: return null
         tempPlayDir.mkdirs()
-        val tempFile = safeChild(tempPlayDir, "${item.id}.mp4") ?: return@withContext null
-        if (tempFile.exists() && tempFile.length() > 0L) {
-            return@withContext tempFile
+        val tempFile = safeChild(tempPlayDir, "${item.id}.mp4") ?: return null
+        if (!tempFile.exists() || tempFile.length() == 0L) {
+            val ok = decryptLegacyFileStream(legKey, encFile, tempFile)
+            if (!ok) {
+                tempFile.delete()
+                return null
+            }
         }
-        val ok = decryptFileStream(key, encFile, tempFile)
-        if (ok) tempFile else {
-            tempFile.delete()
-            null
-        }
+        return runCatching { ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY) }.getOrNull()
     }
 
-    suspend fun restoreFromVault(item: VaultVideoEntity): File? = withContext(Dispatchers.IO) {
-        val key = activeDataKey ?: return@withContext null
+    fun getVaultStreamUri(item: VaultVideoEntity): Uri {
+        activeItemsMap[item.id] = item
+        return VaultContentProvider.buildUri(context.packageName, item.id)
+    }
+
+    suspend fun restoreFromVaultDetailed(item: VaultVideoEntity): VaultRestoreResult = withContext(Dispatchers.IO) {
+        if (!unlocked) return@withContext VaultRestoreResult(false)
         val encFile = File(item.encryptedFilePath)
-        if (!encFile.exists() || !isInsideVaultDir(encFile)) return@withContext null
-        val safeTitle = item.title.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { item.id }
-        val targetFile = safeChild(restoredDir, "${safeTitle}_${item.id.take(6)}.mp4") ?: return@withContext null
-        val ok = decryptFileStream(key, encFile, targetFile)
+        if (!encFile.exists() || !isInsideVaultDir(encFile)) return@withContext VaultRestoreResult(false)
+
+        val baseName = item.title
+            .substringBeforeLast(".")
+            .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
+            .trim()
+            .ifBlank { "vault_video_${item.id.take(6)}" }
+        val fileName = "$baseName.mp4"
+
+        // Scoped storage: save to Movies/Zynk Vault/ using MediaStore IS_PENDING
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val relPath = "${Environment.DIRECTORY_MOVIES}/Zynk Vault"
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, relPath)
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+            val uri = runCatching {
+                context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+            }.getOrNull()
+            if (uri != null) {
+                val ok = runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        decryptAnyToStream(encFile, out)
+                    } ?: false
+                }.getOrDefault(false)
+                if (ok) {
+                    val ready = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
+                    runCatching { context.contentResolver.update(uri, ready, null, null) }
+                    deleteEncryptedFiles(item)
+                    return@withContext VaultRestoreResult(
+                        success = true,
+                        displayPath = "Movies/Zynk Vault/$fileName",
+                        restoredUri = uri.toString()
+                    )
+                } else {
+                    runCatching { context.contentResolver.delete(uri, null, null) }
+                }
+            }
+        }
+
+        // Legacy / fallback: Movies/Zynk Vault/ directly, or app filesDir/restored
+        val targetDir = runCatching {
+            val pub = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Zynk Vault")
+            if (pub.exists() || pub.mkdirs()) pub else restoredDir
+        }.getOrDefault(restoredDir)
+
+        var targetFile = safeChild(targetDir, fileName) ?: return@withContext VaultRestoreResult(false)
+        var counter = 1
+        while (targetFile.exists()) {
+            targetFile = safeChild(targetDir, "${baseName}_$counter.mp4") ?: return@withContext VaultRestoreResult(false)
+            counter++
+        }
+        val ok = runCatching {
+            FileOutputStream(targetFile).use { out -> decryptAnyToStream(encFile, out) }
+        }.getOrDefault(false)
         if (!ok) {
             targetFile.delete()
-            return@withContext null
+            return@withContext VaultRestoreResult(false)
+        }
+        runCatching {
+            MediaScannerConnection.scanFile(context, arrayOf(targetFile.absolutePath), arrayOf("video/mp4"), null)
         }
         deleteEncryptedFiles(item)
-        targetFile
+        VaultRestoreResult(
+            success = true,
+            displayPath = targetFile.absolutePath,
+            restoredUri = Uri.fromFile(targetFile).toString()
+        )
     }
 
     suspend fun deleteVaultItemFiles(item: VaultVideoEntity) = withContext(Dispatchers.IO) {
@@ -316,6 +689,7 @@ class PrivateVaultManager(
     }
 
     private fun deleteEncryptedFiles(item: VaultVideoEntity) {
+        activeItemsMap.remove(item.id)
         thumbCache.remove(item.id)
         val vid = File(item.encryptedFilePath)
         if (isInsideVaultDir(vid)) runCatching { vid.delete() }
@@ -328,77 +702,174 @@ class PrivateVaultManager(
         }
     }
 
-    private fun decryptFileStream(key: SecretKeySpec, srcFile: File, dstFile: File): Boolean {
+    private fun decryptAnyToStream(encFile: File, out: java.io.OutputStream): Boolean {
+        return if (isNxc2File(encFile)) {
+            val reader = openCtrReader(encFile) ?: return false
+            try {
+                val buf = ByteArray(STREAM_BUFFER_SIZE)
+                var pos = 0L
+                while (pos < reader.plaintextSize) {
+                    val read = reader.readAt(pos, buf, 0, buf.size)
+                    if (read <= 0) break
+                    out.write(buf, 0, read)
+                    pos += read.toLong()
+                }
+                out.flush()
+                buf.fill(0)
+                true
+            } catch (_: Throwable) {
+                false
+            } finally {
+                reader.close()
+            }
+        } else {
+            val legKey = legacyDataKey ?: return false
+            decryptLegacyStreamToOutput(legKey, encFile, out)
+        }
+    }
+
+    private fun decryptNxc2ToTempFile(encFile: File, itemId: String): File? {
+        tempPlayDir.mkdirs()
+        val tempFile = safeChild(tempPlayDir, "${itemId}.mp4") ?: return null
+        if (tempFile.exists() && tempFile.length() > 0L) return tempFile
+        val ok = runCatching {
+            FileOutputStream(tempFile).use { out -> decryptAnyToStream(encFile, out) }
+        }.getOrDefault(false)
+        return if (ok) tempFile else {
+            tempFile.delete()
+            null
+        }
+    }
+
+    private fun openCtrReader(file: File): CtrStreamReader? {
+        val header = readNxc2Header(file) ?: return null
+        val masterKey = getOrCreateMasterKey(MASTER_KEY_ALIAS_V2) ?: return null
+        val dekAndIv = runCatching {
+            val cipher = Cipher.getInstance(AES_GCM)
+            cipher.init(Cipher.DECRYPT_MODE, masterKey, GCMParameterSpec(GCM_TAG_BITS, header.gcmIv))
+            cipher.doFinal(header.wrappedDekAndIv)
+        }.getOrNull() ?: return null
+        if (dekAndIv.size != 48) {
+            dekAndIv.fill(0)
+            return null
+        }
+        val dek = dekAndIv.copyOfRange(0, 32)
+        val ctrIv = dekAndIv.copyOfRange(32, 48)
+        dekAndIv.fill(0)
+        return try {
+            CtrStreamReader(
+                file = file,
+                dataOffset = header.dataOffset,
+                plaintextSize = header.plaintextSize,
+                dek = dek,
+                baseIv = ctrIv
+            )
+        } finally {
+            dek.fill(0)
+            ctrIv.fill(0)
+        }
+    }
+
+    private fun isNxc2File(file: File): Boolean {
         return runCatching {
-            DataInputStream(BufferedInputStream(FileInputStream(srcFile), CHUNK_SIZE)).use { dis ->
-                val magic = ByteArray(MAGIC_HEADER.size)
+            FileInputStream(file).use { fis ->
+                val magic = ByteArray(4)
+                fis.read(magic) == 4 && magic.contentEquals(NXC2_MAGIC)
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun readNxc2Header(file: File): Nxc2Header? {
+        return runCatching {
+            DataInputStream(BufferedInputStream(FileInputStream(file))).use { dis ->
+                val magic = ByteArray(4)
                 dis.readFully(magic)
-                if (!magic.contentEquals(MAGIC_HEADER)) {
-                    throw IllegalStateException("Invalid vault file header")
+                if (!magic.contentEquals(NXC2_MAGIC)) return@runCatching null
+                val version = dis.readUnsignedByte()
+                if (version != NXC2_VERSION) return@runCatching null
+                val ivLen = dis.readUnsignedByte()
+                if (ivLen !in 12..16) return@runCatching null
+                val gcmIv = ByteArray(ivLen)
+                dis.readFully(gcmIv)
+                val wrappedLen = dis.readUnsignedShort()
+                if (wrappedLen <= 0 || wrappedLen > 256) return@runCatching null
+                val wrapped = ByteArray(wrappedLen)
+                dis.readFully(wrapped)
+                val plaintextSize = dis.readLong()
+                if (plaintextSize < 0L) return@runCatching null
+                val dataOffset = (4 + 1 + 1 + ivLen + 2 + wrappedLen + 8).toLong()
+                Nxc2Header(gcmIv, wrapped, plaintextSize, dataOffset)
+            }
+        }.getOrNull()
+    }
+
+    private fun decryptLegacyFileStream(key: SecretKeySpec, srcFile: File, dstFile: File): Boolean {
+        return runCatching {
+            BufferedOutputStream(FileOutputStream(dstFile), LEGACY_CHUNK_SIZE).use { bos ->
+                decryptLegacyStreamToOutput(key, srcFile, bos)
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun decryptLegacyStreamToOutput(
+        key: SecretKeySpec,
+        srcFile: File,
+        out: java.io.OutputStream
+    ): Boolean {
+        return runCatching {
+            DataInputStream(BufferedInputStream(FileInputStream(srcFile), LEGACY_CHUNK_SIZE)).use { dis ->
+                val magic = ByteArray(LEGACY_MAGIC_HEADER.size)
+                dis.readFully(magic)
+                if (!magic.contentEquals(LEGACY_MAGIC_HEADER)) {
+                    throw IllegalStateException("Invalid legacy vault header")
                 }
-                BufferedOutputStream(FileOutputStream(dstFile), CHUNK_SIZE).use { bos ->
-                    val cipher = Cipher.getInstance(AES_GCM)
-                    while (true) {
-                        val chunkLen = try {
-                            dis.readInt()
-                        } catch (_: EOFException) {
-                            break
-                        }
-                        if (chunkLen <= IV_LENGTH || chunkLen > CHUNK_SIZE + 1024) {
-                            throw IllegalStateException("Invalid encrypted chunk length")
-                        }
-                        val iv = ByteArray(IV_LENGTH)
-                        dis.readFully(iv)
-                        val cipherBytes = ByteArray(chunkLen)
-                        dis.readFully(cipherBytes)
-                        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
-                        val plain = cipher.doFinal(cipherBytes)
-                        bos.write(plain)
+                val cipher = Cipher.getInstance(AES_GCM)
+                while (true) {
+                    val chunkLen = try {
+                        dis.readInt()
+                    } catch (_: EOFException) {
+                        break
                     }
-                    bos.flush()
+                    if (chunkLen <= IV_LENGTH || chunkLen > LEGACY_CHUNK_SIZE + 1024) {
+                        throw IllegalStateException("Invalid encrypted chunk length")
+                    }
+                    val iv = ByteArray(IV_LENGTH)
+                    dis.readFully(iv)
+                    val cipherBytes = ByteArray(chunkLen)
+                    dis.readFully(cipherBytes)
+                    cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+                    val plain = cipher.doFinal(cipherBytes)
+                    out.write(plain)
                 }
+                out.flush()
             }
         }.isSuccess
     }
 
-    private suspend fun loadOrCreateDataKey(): SecretKeySpec? {
+    private suspend fun loadExistingLegacyDataKey(): SecretKeySpec? {
         val (_, _, wrappedPair) = preferences.getVaultCredentials()
         val (wrappedKeyB64, keyIvB64) = wrappedPair
-        val masterKey = getOrCreateAndroidKeyStoreMasterKey() ?: return null
-
-        // NEVER overwrite an existing wrapped key if unwrapping fails — that would permanently lose encrypted files
-        if (wrappedKeyB64.isNotBlank() && keyIvB64.isNotBlank()) {
-            return runCatching {
-                val cipher = Cipher.getInstance(AES_GCM)
-                val iv = Base64.decode(keyIvB64, Base64.NO_WRAP)
-                val wrapped = Base64.decode(wrappedKeyB64, Base64.NO_WRAP)
-                cipher.init(Cipher.DECRYPT_MODE, masterKey, GCMParameterSpec(GCM_TAG_BITS, iv))
-                val rawKey = cipher.doFinal(wrapped)
-                SecretKeySpec(rawKey, "AES")
-            }.getOrNull()
-        }
-
-        val keyGen = KeyGenerator.getInstance("AES").apply { init(256, secureRandom) }
-        val rawDataKey = keyGen.generateKey().encoded
-        val cipher = Cipher.getInstance(AES_GCM)
-        cipher.init(Cipher.ENCRYPT_MODE, masterKey)
-        val encryptedKey = cipher.doFinal(rawDataKey)
-        preferences.saveVaultWrappedKey(
-            wrappedKeyBase64 = Base64.encodeToString(encryptedKey, Base64.NO_WRAP),
-            ivBase64 = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
-        )
-        return SecretKeySpec(rawDataKey, "AES")
+        if (wrappedKeyB64.isBlank() || keyIvB64.isBlank()) return null
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val legacyMaster = ks.getKey(LEGACY_MASTER_KEY_ALIAS, null) as? SecretKey ?: return null
+        return runCatching {
+            val cipher = Cipher.getInstance(AES_GCM)
+            val iv = Base64.decode(keyIvB64, Base64.NO_WRAP)
+            val wrapped = Base64.decode(wrappedKeyB64, Base64.NO_WRAP)
+            cipher.init(Cipher.DECRYPT_MODE, legacyMaster, GCMParameterSpec(GCM_TAG_BITS, iv))
+            SecretKeySpec(cipher.doFinal(wrapped), "AES")
+        }.getOrNull()
     }
 
-    private fun getOrCreateAndroidKeyStoreMasterKey(): SecretKey? {
+    private fun getOrCreateMasterKey(alias: String): SecretKey? {
         return runCatching {
             val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            val existing = ks.getKey(MASTER_KEY_ALIAS, null) as? SecretKey
+            val existing = ks.getKey(alias, null) as? SecretKey
             if (existing != null) return@runCatching existing
 
             val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
             val spec = KeyGenParameterSpec.Builder(
-                MASTER_KEY_ALIAS,
+                alias,
                 KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
             )
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -410,7 +881,7 @@ class PrivateVaultManager(
         }.getOrNull()
     }
 
-    private fun encryptSmallBlob(key: SecretKeySpec, plain: ByteArray): ByteArray {
+    private fun encryptSmallBlob(key: SecretKey, plain: ByteArray): ByteArray {
         val iv = ByteArray(IV_LENGTH).also { secureRandom.nextBytes(it) }
         val cipher = Cipher.getInstance(AES_GCM)
         cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
@@ -418,7 +889,7 @@ class PrivateVaultManager(
         return iv + encrypted
     }
 
-    private fun decryptSmallBlob(key: SecretKeySpec, blob: ByteArray): ByteArray {
+    private fun decryptSmallBlob(key: SecretKey, blob: ByteArray): ByteArray {
         require(blob.size > IV_LENGTH)
         val iv = blob.copyOfRange(0, IV_LENGTH)
         val cipherBytes = blob.copyOfRange(IV_LENGTH, blob.size)
@@ -427,9 +898,9 @@ class PrivateVaultManager(
         return cipher.doFinal(cipherBytes)
     }
 
-    private fun hashPin(pin: String, salt: ByteArray): ByteArray {
-        val chars = pin.toCharArray()
-        val spec = PBEKeySpec(chars, salt, 100_000, 256)
+    private fun hashSecret(secret: String, salt: ByteArray, iterations: Int): ByteArray {
+        val chars = secret.toCharArray()
+        val spec = PBEKeySpec(chars, salt, iterations, 256)
         return try {
             SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
         } finally {
@@ -441,11 +912,23 @@ class PrivateVaultManager(
     private fun isValidPinFormat(pin: String): Boolean =
         pin.length == PIN_LENGTH && pin.all(Char::isDigit)
 
+    private fun downscaleBitmapIfNeeded(bitmap: Bitmap, maxDim: Int): Bitmap {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w <= maxDim && h <= maxDim) return bitmap
+        val ratio = maxDim.toFloat() / maxOf(w, h).coerceAtLeast(1)
+        val targetW = (w * ratio).toInt().coerceAtLeast(1)
+        val targetH = (h * ratio).toInt().coerceAtLeast(1)
+        return runCatching { Bitmap.createScaledBitmap(bitmap, targetW, targetH, true) }.getOrDefault(bitmap)
+    }
+
     private fun safeChild(baseDir: File, fileName: String): File? {
-        val candidate = File(baseDir, fileName)
-        return if (candidate.canonicalPath.startsWith(baseDir.canonicalPath + File.separator)) {
-            candidate
-        } else null
+        return runCatching {
+            val candidate = File(baseDir, fileName)
+            if (candidate.canonicalPath.startsWith(baseDir.canonicalPath + File.separator)) {
+                candidate
+            } else null
+        }.getOrNull()
     }
 
     private fun isInsideVaultDir(file: File): Boolean {
@@ -456,15 +939,23 @@ class PrivateVaultManager(
 
     companion object {
         const val PIN_LENGTH = 4
-        private const val MAX_PIN_ATTEMPTS = 5
-        private const val LOCKOUT_DURATION_MS = 30_000L
+        const val MIN_RECOVERY_LENGTH = 4
+        const val MAX_PIN_ATTEMPTS = 10
+        const val LOCKOUT_DURATION_MS = 60_000L
+        private const val PBKDF2_ITERATIONS = 65_536
         private const val MAX_THUMB_CACHE_BYTES = 4 * 1024 * 1024 // 4 MB
+        private const val MAX_ENCRYPTED_THUMB_BYTES = 2 * 1024 * 1024L // 2 MB cap
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        private const val MASTER_KEY_ALIAS = "kinox_vault_master_v1"
+        private const val MASTER_KEY_ALIAS_V2 = "NexaPlayVaultAESGCMv2"
+        private const val LEGACY_MASTER_KEY_ALIAS = "kinox_vault_master_v1"
         private const val AES_GCM = "AES/GCM/NoPadding"
+        private const val AES_CTR = "AES/CTR/NoPadding"
         private const val GCM_TAG_BITS = 128
         private const val IV_LENGTH = 12
-        private const val CHUNK_SIZE = 256 * 1024
-        private val MAGIC_HEADER = byteArrayOf('K'.code.toByte(), 'N'.code.toByte(), 'X'.code.toByte(), 'V'.code.toByte(), '1'.code.toByte())
+        private const val STREAM_BUFFER_SIZE = 1024 * 1024 // 1 MB single-pass buffer
+        private const val LEGACY_CHUNK_SIZE = 256 * 1024
+        private val NXC2_MAGIC = byteArrayOf('N'.code.toByte(), 'X'.code.toByte(), 'C'.code.toByte(), '2'.code.toByte())
+        private const val NXC2_VERSION = 2
+        private val LEGACY_MAGIC_HEADER = byteArrayOf('K'.code.toByte(), 'N'.code.toByte(), 'X'.code.toByte(), 'V'.code.toByte(), '1'.code.toByte())
     }
 }

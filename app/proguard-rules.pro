@@ -27,6 +27,9 @@
 -keep class com.example.player.FolderViewSize { *; }
 -keep class com.example.player.HomeQuickFilter { *; }
 -keep class com.example.player.VideoOrientationMode { *; }
+-keep class com.example.player.SubtitleFont { *; }
+-keep class com.example.player.SleepTimerAction { *; }
+-keep class com.example.data.preferences.PlayerSettings { *; }
 
 # Keep Room database, DAOs, entities & generated implementations
 -keep class * extends androidx.room.RoomDatabase { *; }
@@ -39,6 +42,11 @@
 # Keep Coil image/video decoder components
 -keep class coil.decode.VideoFrameDecoder** { *; }
 -keepclassmembers class * implements coil.decode.Decoder$Factory { *; }
+
+# Keep AndroidX Biometric & Vault ContentProvider safe under R8
+-keep class androidx.biometric.** { *; }
+-keep class com.example.data.vault.VaultContentProvider { *; }
+-keep class com.example.data.vault.VaultCtrStreamKt { *; }
 
 # Keep AndroidX DataStore Preferences & Lifecycle ViewModels
 -keep class * extends androidx.lifecycle.ViewModel {

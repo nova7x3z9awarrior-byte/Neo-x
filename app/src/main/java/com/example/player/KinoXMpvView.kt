@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.AttributeSet
+import android.view.SurfaceHolder
 import `is`.xyz.mpv.BaseMPVView
 import `is`.xyz.mpv.MPV
 import `is`.xyz.mpv.MPVNode
@@ -29,7 +30,13 @@ class KinoXMpvView @JvmOverloads constructor(
     private val _positionSec = MutableStateFlow(0.0)
     val positionSec: StateFlow<Double> = _positionSec.asStateFlow()
 
+    // Dedicated subtitle text flow so cue updates NEVER recompose PlayerScreen or AndroidView
+    private val _subtitleText = MutableStateFlow("")
+    val subtitleText: StateFlow<String> = _subtitleText.asStateFlow()
+
+    private val mpvLock = Any()
     private var activeVideoPfd: ParcelFileDescriptor? = null
+    private var pendingClosePfd: ParcelFileDescriptor? = null
     private val externalSubPfds = mutableListOf<ParcelFileDescriptor>()
     private var pendingStartSec: Double = 0.0
     private var initialDecoder: DecoderMode = DecoderMode.HW
@@ -41,6 +48,10 @@ class KinoXMpvView @JvmOverloads constructor(
     private var initialSubBold: Boolean = false
     @Volatile
     private var isEngineInitialized: Boolean = false
+    @Volatile
+    private var isDestroyed: Boolean = false
+    private var isSurfaceAttached: Boolean = false
+    private var pendingFilePath: String? = null
 
     // Throttle timestamps to prevent JNI & Compose recomposition storms during playback
     private var lastStatsRefreshMs: Long = 0L
@@ -79,13 +90,30 @@ class KinoXMpvView @JvmOverloads constructor(
         val configDir = File(context.filesDir, "mpv_config").apply { mkdirs() }.absolutePath
         val cacheDir = File(context.cacheDir, "mpv_cache").apply { mkdirs() }.absolutePath
 
-        initialize(configDir = configDir, cacheDir = cacheDir)
-        mpv.addObserver(this)
-        isEngineInitialized = true
+        val initOk = synchronized(mpvLock) {
+            isDestroyed = false
+            runCatching {
+                initialize(configDir = configDir, cacheDir = cacheDir)
+                mpv.addObserver(this)
+                isEngineInitialized = true
+            }.isSuccess
+        }
+
+        if (!initOk) {
+            _playbackState.update {
+                it.copy(
+                    isInitialized = false,
+                    isBuffering = false,
+                    errorMessage = "Video engine failed to initialize on this device."
+                )
+            }
+            return
+        }
 
         _playbackState.update {
             it.copy(
                 isInitialized = true,
+                errorMessage = null,
                 decoderMode = decoder,
                 speed = speed,
                 audioPitchCorrection = pitchCorrection,
@@ -96,11 +124,17 @@ class KinoXMpvView @JvmOverloads constructor(
     }
 
     override fun initOptions() {
-        // Lightweight GPU rendering tuned for smooth playback & rapid seeks
-        mpv.setOptionString("vo", "gpu")
+        // Apply base performance profile first so explicit options below take precedence
+        mpv.setOptionString("profile", "fast")
+        // OpenGL ES GPU backend tuned for smooth playback & broad Android/emulator compatibility
+        setVo("gpu")
         mpv.setOptionString("gpu-context", "android")
+        mpv.setOptionString("gpu-api", "opengl")
         mpv.setOptionString("opengl-es", "yes")
+        mpv.setOptionString("gpu-sw", "yes")
+        mpv.setOptionString("gpu-debug", "no")
         mpv.setOptionString("gpu-dumb-mode", "yes")
+        mpv.setOptionString("opengl-pbo", "no")
         mpv.setOptionString("interpolation", "no")
         mpv.setOptionString("scale", "bilinear")
         mpv.setOptionString("cscale", "bilinear")
@@ -119,7 +153,6 @@ class KinoXMpvView @JvmOverloads constructor(
         mpv.setOptionString("vd-lavc-skiploopfilter", "nonref")
         mpv.setOptionString("hr-seek", "no")
         mpv.setOptionString("hr-seek-framedrop", "yes")
-        mpv.setOptionString("profile", "fast")
         // Audio low-latency output
         mpv.setOptionString("ao", "audiotrack,opensles")
         mpv.setOptionString("audio-buffer", "0.15")
@@ -143,24 +176,97 @@ class KinoXMpvView @JvmOverloads constructor(
         mpv.setOptionString("sub-border-size", "3")
         mpv.setOptionString("sub-shadow-offset", "1")
         mpv.setOptionString("tls-verify", "no")
-        mpv.setOptionString("force-window", "yes")
-        mpv.setOptionString("android-surface-size", "0x0")
+        mpv.setOptionString("load-scripts", "no")
+        mpv.setOptionString("force-window", "no")
     }
 
     override fun postInitOptions() {
         mpv.setPropertyDouble("speed", initialSpeed.toDouble())
+        // Keep mpv parsing embedded/external .srt/.ass/.vtt cues into sub-text while
+        // rendering cleanly through our custom Compose SubtitleOverlayView with zero double text
+        mpv.setPropertyString("sub-color", "#00000000")
+        mpv.setPropertyString("sub-border-color", "#00000000")
+        mpv.setPropertyString("sub-back-color", "#00000000")
+        mpv.setPropertyString("sub-border-size", "0")
+        mpv.setPropertyString("sub-shadow-offset", "0")
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        if (!isEngineInitialized || isDestroyed) return
+        val frame = holder.surfaceFrame
+        if (frame != null && frame.width() > 0 && frame.height() > 0 && holder.surface.isValid) {
+            attachSurfaceWithSize(holder, frame.width(), frame.height())
+        }
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        if (!isEngineInitialized || isDestroyed || width <= 0 || height <= 0 || !holder.surface.isValid) return
+        if (!isSurfaceAttached) {
+            attachSurfaceWithSize(holder, width, height)
+        } else {
+            withMpv { mpv.setPropertyString("android-surface-size", "${width}x${height}") }
+        }
+    }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        detachSurfaceSafely()
+    }
+
+    private fun attachSurfaceWithSize(holder: SurfaceHolder, width: Int, height: Int) {
+        synchronized(mpvLock) {
+            if (!isEngineInitialized || isDestroyed || isSurfaceAttached) return
+            val surface = holder.surface
+            if (!surface.isValid) return
+            runCatching {
+                mpv.attachSurface(surface)
+                // Provide real non-zero surface dimensions BEFORE enabling vo=gpu/EGL context creation
+                mpv.setPropertyString("android-surface-size", "${width}x${height}")
+                mpv.setOptionString("force-window", "yes")
+                mpv.setPropertyString("vo", "gpu")
+                isSurfaceAttached = true
+                val queuedPath = pendingFilePath
+                pendingFilePath = null
+                if (queuedPath != null) {
+                    mpv.command("loadfile", queuedPath)
+                    mpv.setPropertyBoolean("pause", false)
+                }
+            }
+        }
+    }
+
+    private fun detachSurfaceSafely() {
+        synchronized(mpvLock) {
+            if (!isSurfaceAttached) return
+            isSurfaceAttached = false
+            if (!isEngineInitialized || isDestroyed) return
+            runCatching {
+                mpv.setPropertyString("vo", "null")
+                mpv.setPropertyString("force-window", "no")
+                mpv.detachSurface()
+            }
+        }
+    }
+
+    private inline fun withMpv(block: () -> Unit) {
+        synchronized(mpvLock) {
+            if (!isEngineInitialized || isDestroyed) return
+            runCatching(block)
+        }
     }
 
     override fun observeProperties() {
         mpv.observeProperty("time-pos", MPV.mpvFormat.MPV_FORMAT_DOUBLE)
         mpv.observeProperty("duration", MPV.mpvFormat.MPV_FORMAT_DOUBLE)
         mpv.observeProperty("pause", MPV.mpvFormat.MPV_FORMAT_FLAG)
+        mpv.observeProperty("mute", MPV.mpvFormat.MPV_FORMAT_FLAG)
         mpv.observeProperty("paused-for-cache", MPV.mpvFormat.MPV_FORMAT_FLAG)
         mpv.observeProperty("eof-reached", MPV.mpvFormat.MPV_FORMAT_FLAG)
         mpv.observeProperty("speed", MPV.mpvFormat.MPV_FORMAT_DOUBLE)
         mpv.observeProperty("volume", MPV.mpvFormat.MPV_FORMAT_INT64)
         mpv.observeProperty("audio-delay", MPV.mpvFormat.MPV_FORMAT_DOUBLE)
         mpv.observeProperty("sub-delay", MPV.mpvFormat.MPV_FORMAT_DOUBLE)
+        mpv.observeProperty("sub-speed", MPV.mpvFormat.MPV_FORMAT_DOUBLE)
+        mpv.observeProperty("sub-text", MPV.mpvFormat.MPV_FORMAT_STRING)
         mpv.observeProperty("hwdec-current", MPV.mpvFormat.MPV_FORMAT_STRING)
         mpv.observeProperty("track-list", MPV.mpvFormat.MPV_FORMAT_NONE)
         mpv.observeProperty("video-codec", MPV.mpvFormat.MPV_FORMAT_STRING)
@@ -170,8 +276,17 @@ class KinoXMpvView @JvmOverloads constructor(
     }
 
     fun loadMedia(uriString: String, startPositionSec: Double = 0.0) {
-        if (!isEngineInitialized) return
-        closeActivePfd()
+        if (!isEngineInitialized || isDestroyed) return
+        if (uriString.isBlank()) {
+            _playbackState.update {
+                it.copy(isBuffering = false, errorMessage = "Invalid video path.")
+            }
+            return
+        }
+        // Keep previous video PFD alive until the new file starts loading to avoid mid-switch EOF errors
+        closePendingClosePfd()
+        pendingClosePfd = activeVideoPfd
+        activeVideoPfd = null
         closeExternalSubPfds()
         pendingStartSec = startPositionSec
         lastEmittedPosSec = -1.0
@@ -180,6 +295,7 @@ class KinoXMpvView @JvmOverloads constructor(
         seekLockUntilMs = 0L
         _positionSec.value = startPositionSec
 
+        val hadAbLoop = _playbackState.value.abRepeatA != null || _playbackState.value.abRepeatB != null
         _playbackState.update {
             it.copy(
                 isFileLoaded = false,
@@ -190,7 +306,7 @@ class KinoXMpvView @JvmOverloads constructor(
                 abRepeatB = null
             )
         }
-        clearABRepeat()
+        if (hadAbLoop) clearABRepeat()
 
         val targetPath = when {
             uriString.startsWith("content://") -> {
@@ -201,20 +317,31 @@ class KinoXMpvView @JvmOverloads constructor(
                     activeVideoPfd = pfd
                     "fd://${pfd.fd}"
                 } else {
+                    closePendingClosePfd()
                     _playbackState.update {
                         it.copy(isBuffering = false, errorMessage = "Unable to access file URI.")
                     }
                     return
                 }
             }
-            uriString.startsWith("file://") -> Uri.parse(uriString).path ?: uriString
+            uriString.startsWith("file://") -> runCatching { Uri.parse(uriString).path }.getOrNull() ?: uriString
             else -> uriString
         }
 
-        runCatching {
-            playFile(targetPath)
-            mpv.setPropertyBoolean("pause", false)
-        }.onFailure {
+        val loadOk = synchronized(mpvLock) {
+            if (!isEngineInitialized || isDestroyed) return@synchronized false
+            runCatching {
+                if (isSurfaceAttached) {
+                    mpv.command("loadfile", targetPath)
+                    mpv.setPropertyBoolean("pause", false)
+                } else {
+                    pendingFilePath = targetPath
+                }
+            }.isSuccess
+        }
+        if (!loadOk) {
+            closeActivePfd()
+            closePendingClosePfd()
             _playbackState.update { st ->
                 st.copy(isBuffering = false, errorMessage = "Playback failed to start.")
             }
@@ -222,27 +349,26 @@ class KinoXMpvView @JvmOverloads constructor(
     }
 
     fun togglePlayPause() {
-        if (!isEngineInitialized) return
+        if (!isEngineInitialized || isDestroyed) return
         val currentlyPaused = _playbackState.value.isPaused
         if (_playbackState.value.isCompleted && currentlyPaused) {
             seekTo(0.0)
-            mpv.setPropertyBoolean("pause", false)
+            withMpv { mpv.setPropertyBoolean("pause", false) }
             _playbackState.update { it.copy(isCompleted = false) }
         } else {
-            mpv.setPropertyBoolean("pause", !currentlyPaused)
+            withMpv { mpv.setPropertyBoolean("pause", !currentlyPaused) }
         }
     }
 
     fun setPaused(paused: Boolean) {
-        if (!isEngineInitialized) return
-        runCatching { mpv.setPropertyBoolean("pause", paused) }
+        withMpv { mpv.setPropertyBoolean("pause", paused) }
     }
 
     /**
      * Throttled keyframe preview during active seekbar/swipe scrubbing so frames update live with zero queue buildup.
      */
     fun seekPreview(seconds: Double) {
-        if (!isEngineInitialized) return
+        if (!isEngineInitialized || isDestroyed) return
         val now = SystemClock.elapsedRealtime()
         if ((now - lastPreviewSeekMs) < SEEK_PREVIEW_THROTTLE_MS) return
         lastPreviewSeekMs = now
@@ -250,25 +376,25 @@ class KinoXMpvView @JvmOverloads constructor(
         lastEmittedPosSec = clamped
         seekLockUntilMs = now + SEEK_LOCK_WINDOW_MS
         _positionSec.value = clamped
-        runCatching { mpv.command("seek", clamped.toString(), "absolute+keyframes") }
+        withMpv { mpv.command("seek", clamped.toString(), "absolute+keyframes") }
     }
 
     fun seekTo(seconds: Double) {
-        if (!isEngineInitialized) return
+        if (!isEngineInitialized || isDestroyed) return
         val now = SystemClock.elapsedRealtime()
         val clamped = seconds.coerceAtLeast(0.0)
         lastPreviewSeekMs = 0L
         lastEmittedPosSec = clamped
         seekLockUntilMs = now + SEEK_LOCK_WINDOW_MS
         _positionSec.value = clamped
-        runCatching { mpv.command("seek", clamped.toString(), "absolute+keyframes") }
+        withMpv { mpv.command("seek", clamped.toString(), "absolute+keyframes") }
         if (_playbackState.value.isCompleted) {
             _playbackState.update { it.copy(isCompleted = false) }
         }
     }
 
     fun seekBy(deltaSeconds: Double) {
-        if (!isEngineInitialized) return
+        if (!isEngineInitialized || isDestroyed) return
         val now = SystemClock.elapsedRealtime()
         val duration = _playbackState.value.durationSec
         val target = (_positionSec.value + deltaSeconds).let {
@@ -277,29 +403,29 @@ class KinoXMpvView @JvmOverloads constructor(
         lastEmittedPosSec = target
         seekLockUntilMs = now + SEEK_LOCK_WINDOW_MS
         _positionSec.value = target
-        runCatching { mpv.command("seek", deltaSeconds.toString(), "relative+keyframes") }
+        withMpv { mpv.command("seek", deltaSeconds.toString(), "relative+keyframes") }
         if (_playbackState.value.isCompleted) {
             _playbackState.update { it.copy(isCompleted = false) }
         }
     }
 
     fun setSpeed(speed: Float) {
-        if (!isEngineInitialized) return
+        if (!isEngineInitialized || isDestroyed) return
         val clamped = speed.coerceIn(0.25f, 4.0f)
         if (abs(_playbackState.value.speed - clamped) < 0.005f) return
-        runCatching { mpv.setPropertyDouble("speed", clamped.toDouble()) }
+        withMpv { mpv.setPropertyDouble("speed", clamped.toDouble()) }
         _playbackState.update { it.copy(speed = clamped) }
     }
 
     fun setPitchCorrection(enabled: Boolean) {
-        if (!isEngineInitialized || _playbackState.value.audioPitchCorrection == enabled) return
-        runCatching { mpv.setPropertyString("audio-pitch-correction", if (enabled) "yes" else "no") }
+        if (!isEngineInitialized || isDestroyed || _playbackState.value.audioPitchCorrection == enabled) return
+        withMpv { mpv.setPropertyString("audio-pitch-correction", if (enabled) "yes" else "no") }
         _playbackState.update { it.copy(audioPitchCorrection = enabled) }
     }
 
     fun setDecoderMode(mode: DecoderMode) {
-        if (!isEngineInitialized || _playbackState.value.decoderMode == mode) return
-        runCatching { mpv.setPropertyString("hwdec", mode.mpvValue) }
+        if (!isEngineInitialized || isDestroyed || _playbackState.value.decoderMode == mode) return
+        withMpv { mpv.setPropertyString("hwdec", mode.mpvValue) }
         _playbackState.update { it.copy(decoderMode = mode) }
     }
 
@@ -311,8 +437,8 @@ class KinoXMpvView @JvmOverloads constructor(
     }
 
     fun setAspectMode(mode: AspectMode) {
-        if (!isEngineInitialized) return
-        runCatching {
+        if (!isEngineInitialized || isDestroyed) return
+        withMpv {
             when (mode) {
                 AspectMode.FIT -> {
                     mpv.setPropertyString("video-unscaled", "no")
@@ -363,16 +489,16 @@ class KinoXMpvView @JvmOverloads constructor(
     }
 
     fun setMpvVolume(percent: Int) {
-        if (!isEngineInitialized) return
+        if (!isEngineInitialized || isDestroyed) return
         val clamped = percent.coerceIn(0, 200)
         if (_playbackState.value.mpvVolume == clamped) return
-        runCatching { mpv.setPropertyInt("volume", clamped) }
+        withMpv { mpv.setPropertyInt("volume", clamped) }
         _playbackState.update { it.copy(mpvVolume = clamped) }
     }
 
     fun selectAudioTrack(trackId: Int) {
-        if (!isEngineInitialized) return
-        runCatching {
+        if (!isEngineInitialized || isDestroyed) return
+        withMpv {
             if (trackId <= 0) mpv.setPropertyString("aid", "no")
             else mpv.setPropertyInt("aid", trackId)
         }
@@ -380,8 +506,8 @@ class KinoXMpvView @JvmOverloads constructor(
     }
 
     fun selectSubtitleTrack(trackId: Int) {
-        if (!isEngineInitialized) return
-        runCatching {
+        if (!isEngineInitialized || isDestroyed) return
+        withMpv {
             if (trackId <= 0) mpv.setPropertyString("sid", "no")
             else mpv.setPropertyInt("sid", trackId)
         }
@@ -389,70 +515,170 @@ class KinoXMpvView @JvmOverloads constructor(
     }
 
     fun addExternalSubtitle(uri: Uri): Boolean {
-        if (!isEngineInitialized) return false
+        if (!isEngineInitialized || isDestroyed) return false
         val pfd = runCatching {
             context.contentResolver.openFileDescriptor(uri, "r")
         }.getOrNull() ?: return false
         externalSubPfds.add(pfd)
-        runCatching { mpv.command("sub-add", "fd://${pfd.fd}", "select") }
-        refreshTracks()
-        return true
+        val ok = synchronized(mpvLock) {
+            if (!isEngineInitialized || isDestroyed) return@synchronized false
+            runCatching { mpv.command("sub-add", "fd://${pfd.fd}", "select") }.isSuccess
+        }
+        if (ok) refreshTracks()
+        return ok
     }
 
     fun setAudioDelay(seconds: Double) {
-        if (!isEngineInitialized) return
+        if (!isEngineInitialized || isDestroyed) return
         val clamped = seconds.coerceIn(-10.0, 10.0)
         if (abs(_playbackState.value.audioDelaySec - clamped) < 0.005) return
-        runCatching { mpv.setPropertyDouble("audio-delay", clamped) }
+        withMpv { mpv.setPropertyDouble("audio-delay", clamped) }
         _playbackState.update { it.copy(audioDelaySec = clamped) }
     }
 
     fun setSubtitleDelay(seconds: Double) {
-        if (!isEngineInitialized) return
+        if (!isEngineInitialized || isDestroyed) return
         val clamped = seconds.coerceIn(-30.0, 30.0)
         if (abs(_playbackState.value.subDelaySec - clamped) < 0.005) return
-        runCatching { mpv.setPropertyDouble("sub-delay", clamped) }
+        withMpv { mpv.setPropertyDouble("sub-delay", clamped) }
         _playbackState.update { it.copy(subDelaySec = clamped) }
     }
 
+    fun setMuted(muted: Boolean) {
+        if (!isEngineInitialized || isDestroyed) return
+        withMpv { mpv.setPropertyBoolean("mute", muted) }
+        _playbackState.update { it.copy(isMuted = muted) }
+    }
+
+    fun toggleMute(): Boolean {
+        val next = !_playbackState.value.isMuted
+        setMuted(next)
+        return next
+    }
+
+    fun setSubtitleSpeedPercent(percent: Int) {
+        if (!isEngineInitialized || isDestroyed) return
+        val clamped = percent.coerceIn(50, 200)
+        withMpv { mpv.setPropertyDouble("sub-speed", clamped / 100.0) }
+        _playbackState.update { it.copy(subSpeedPercent = clamped) }
+    }
+
     fun setSubtitleStyling(fontSize: Int, position: Int, colorHex: String, bold: Boolean) {
-        if (!isEngineInitialized) return
-        runCatching {
-            mpv.setPropertyInt("sub-font-size", fontSize.coerceIn(24, 80))
-            mpv.setPropertyInt("sub-pos", position.coerceIn(0, 100))
-            mpv.setPropertyString("sub-color", colorHex)
-            mpv.setPropertyString("sub-bold", if (bold) "yes" else "no")
-        }
+        if (!isEngineInitialized || isDestroyed) return
         _playbackState.update { it.copy(subFontSize = fontSize, subPosition = position) }
     }
 
+    fun setSoftwareFallback(enabled: Boolean) {
+        withMpv { mpv.setPropertyString("hwdec-software-fallback", if (enabled) "yes" else "no") }
+    }
+
+    fun setFastLavcDecode(enabled: Boolean) {
+        withMpv { mpv.setPropertyString("vd-lavc-fast", if (enabled) "yes" else "no") }
+    }
+
+    fun setPictureFilters(
+        brightness: Int,
+        contrast: Int,
+        saturation: Int,
+        gamma: Int,
+        sharpness: Int
+    ) {
+        withMpv {
+            mpv.setPropertyInt("brightness", brightness.coerceIn(-100, 100))
+            mpv.setPropertyInt("contrast", contrast.coerceIn(-100, 100))
+            mpv.setPropertyInt("saturation", saturation.coerceIn(-100, 100))
+            mpv.setPropertyInt("gamma", gamma.coerceIn(-100, 100))
+            mpv.setPropertyDouble("sharpen", (sharpness.coerceIn(0, 100) / 25.0))
+        }
+    }
+
+    fun setDeinterlace(mode: String) {
+        val safe = if (mode in setOf("no", "yes", "auto")) mode else "no"
+        withMpv { mpv.setPropertyString("deinterlace", safe) }
+    }
+
+    fun setEqualizer(enabled: Boolean, preampDb: Float, bandsDb: List<Float>) {
+        withMpv {
+            if (!enabled || (preampDb == 0f && bandsDb.all { abs(it) < 0.1f })) {
+                mpv.setPropertyString("af", "")
+                return@withMpv
+            }
+            val freqs = listOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
+            val filters = buildList {
+                if (abs(preampDb) >= 0.1f) {
+                    add(String.format(java.util.Locale.US, "volume=%.1fdB", preampDb.coerceIn(-20f, 20f)))
+                }
+                bandsDb.take(10).forEachIndexed { idx, gain ->
+                    if (abs(gain) >= 0.1f) {
+                        add(
+                            String.format(
+                                java.util.Locale.US,
+                                "equalizer=f=%d:width_type=o:width=1:g=%.1f",
+                                freqs[idx],
+                                gain.coerceIn(-20f, 20f)
+                            )
+                        )
+                    }
+                }
+            }
+            val chain = if (filters.isEmpty()) "" else "lavfi=[${filters.joinToString(",")}]"
+            mpv.setPropertyString("af", chain)
+        }
+    }
+
     fun setLoopMode(mode: LoopMode) {
-        if (!isEngineInitialized || _playbackState.value.loopMode == mode) return
-        runCatching { mpv.setPropertyString("loop-file", if (mode == LoopMode.ONE) "inf" else "no") }
+        if (!isEngineInitialized || isDestroyed || _playbackState.value.loopMode == mode) return
+        withMpv { mpv.setPropertyString("loop-file", if (mode == LoopMode.ONE) "inf" else "no") }
         _playbackState.update { it.copy(loopMode = mode) }
     }
 
     fun toggleABRepeatPoint() {
-        if (!isEngineInitialized) return
+        if (!isEngineInitialized || isDestroyed) return
         val state = _playbackState.value
         val pos = _positionSec.value
         when {
             state.abRepeatA == null -> {
-                runCatching { mpv.setPropertyDouble("ab-loop-a", pos) }
+                withMpv { mpv.setPropertyDouble("ab-loop-a", pos) }
                 _playbackState.update { it.copy(abRepeatA = pos, abRepeatB = null) }
             }
             state.abRepeatB == null -> {
                 val b = maxOf(pos, state.abRepeatA + 0.5)
-                runCatching { mpv.setPropertyDouble("ab-loop-b", b) }
+                withMpv { mpv.setPropertyDouble("ab-loop-b", b) }
                 _playbackState.update { it.copy(abRepeatB = b) }
             }
             else -> clearABRepeat()
         }
     }
 
+    fun setABRepeatA() {
+        if (!isEngineInitialized || isDestroyed) return
+        val pos = _positionSec.value
+        withMpv { mpv.setPropertyDouble("ab-loop-a", pos) }
+        _playbackState.update { state ->
+            val keepB = state.abRepeatB?.takeIf { it > pos + 0.5 }
+            if (keepB == null && state.abRepeatB != null) {
+                withMpv { mpv.setPropertyString("ab-loop-b", "no") }
+            }
+            state.copy(abRepeatA = pos, abRepeatB = keepB)
+        }
+    }
+
+    fun setABRepeatB() {
+        if (!isEngineInitialized || isDestroyed) return
+        val pos = _positionSec.value
+        val state = _playbackState.value
+        val a = state.abRepeatA ?: 0.0
+        val b = maxOf(pos, a + 0.5)
+        if (state.abRepeatA == null) {
+            withMpv { mpv.setPropertyDouble("ab-loop-a", a) }
+        }
+        withMpv { mpv.setPropertyDouble("ab-loop-b", b) }
+        _playbackState.update { it.copy(abRepeatA = a, abRepeatB = b) }
+    }
+
     fun clearABRepeat() {
-        if (!isEngineInitialized) return
-        runCatching {
+        if (!isEngineInitialized || isDestroyed) return
+        withMpv {
             mpv.setPropertyString("ab-loop-a", "no")
             mpv.setPropertyString("ab-loop-b", "no")
         }
@@ -460,17 +686,21 @@ class KinoXMpvView @JvmOverloads constructor(
     }
 
     fun captureFrame(maxDimension: Int = 1080): Bitmap? {
-        if (!isEngineInitialized) return null
-        return runCatching { mpv.grabThumbnail(maxDimension) }.getOrNull()
+        synchronized(mpvLock) {
+            if (!isEngineInitialized || isDestroyed) return null
+            return runCatching { mpv.grabThumbnail(maxDimension) }.getOrNull()
+        }
     }
 
     /**
      * Heavy JNI call — invoked ONLY when tracks actually change or a file finishes loading.
      */
     private fun refreshTracks() {
-        if (!isEngineInitialized) return
-        val tracks = runCatching { parseMpvTrackList(mpv.getPropertyNode("track-list")) }
-            .getOrDefault(emptyList())
+        val tracks = synchronized(mpvLock) {
+            if (!isEngineInitialized || isDestroyed) return
+            runCatching { parseMpvTrackList(mpv.getPropertyNode("track-list")) }
+                .getOrDefault(emptyList())
+        }
         _playbackState.update { it.copy(tracks = tracks) }
     }
 
@@ -480,38 +710,37 @@ class KinoXMpvView @JvmOverloads constructor(
      * Lightweight scalar telemetry refresh — throttled so stats queries never stutter UI.
      */
     private fun refreshStats(force: Boolean = false) {
-        if (!isEngineInitialized) return
         val now = SystemClock.elapsedRealtime()
         if (!force && (now - lastStatsRefreshMs) < STATS_THROTTLE_MS) return
         lastStatsRefreshMs = now
 
-        runCatching {
-            val videoCodec = mpv.getPropertyString("video-codec").orEmpty().ifBlank { "—" }
-            val audioCodec = mpv.getPropertyString("audio-codec-name").orEmpty().ifBlank { "—" }
-            val w = mpv.getPropertyInt("video-params/w") ?: 0
-            val h = mpv.getPropertyInt("video-params/h") ?: 0
-            val fps = mpv.getPropertyDouble("estimated-vf-fps") ?: 0.0
-            val hwdec = mpv.getPropertyString("hwdec-current").orEmpty().ifBlank { "sw" }
-            val channels = mpv.getPropertyString("audio-params/channel-count").orEmpty().ifBlank { "—" }
-            val cache = mpv.getPropertyDouble("demuxer-cache-duration") ?: 0.0
-            val bitrate = ((mpv.getPropertyDouble("video-bitrate") ?: 0.0) / 1000.0).toLong()
+        val stats = synchronized(mpvLock) {
+            if (!isEngineInitialized || isDestroyed) return
+            runCatching {
+                val videoCodec = mpv.getPropertyString("video-codec").orEmpty().ifBlank { "—" }
+                val audioCodec = mpv.getPropertyString("audio-codec-name").orEmpty().ifBlank { "—" }
+                val w = mpv.getPropertyInt("video-params/w") ?: 0
+                val h = mpv.getPropertyInt("video-params/h") ?: 0
+                val fps = mpv.getPropertyDouble("estimated-vf-fps") ?: 0.0
+                val hwdec = mpv.getPropertyString("hwdec-current").orEmpty().ifBlank { "sw" }
+                val channels = mpv.getPropertyString("audio-params/channel-count").orEmpty().ifBlank { "—" }
+                val cache = mpv.getPropertyDouble("demuxer-cache-duration") ?: 0.0
+                val bitrate = ((mpv.getPropertyDouble("video-bitrate") ?: 0.0) / 1000.0).toLong()
 
-            _playbackState.update {
-                it.copy(
-                    stats = MediaStats(
-                        videoCodec = videoCodec,
-                        width = w,
-                        height = h,
-                        fps = fps,
-                        audioCodec = audioCodec,
-                        audioChannels = if (channels == "—") "—" else "${channels}ch",
-                        hwdecCurrent = hwdec,
-                        cacheSeconds = cache,
-                        videoBitrateKbps = bitrate
-                    )
+                MediaStats(
+                    videoCodec = videoCodec,
+                    width = w,
+                    height = h,
+                    fps = fps,
+                    audioCodec = audioCodec,
+                    audioChannels = if (channels == "—") "—" else "${channels}ch",
+                    hwdecCurrent = hwdec,
+                    cacheSeconds = cache,
+                    videoBitrateKbps = bitrate
                 )
-            }
-        }
+            }.getOrNull()
+        } ?: return
+        _playbackState.update { it.copy(stats = stats) }
     }
 
     override fun eventProperty(property: String) {
@@ -526,7 +755,7 @@ class KinoXMpvView @JvmOverloads constructor(
                     _playbackState.update { it.copy(mpvVolume = vol) }
                 }
             }
-            "video-params/w", "video-params/h" -> refreshStats(force = true)
+            "video-params/w", "video-params/h" -> refreshStats(force = false)
         }
     }
 
@@ -534,6 +763,9 @@ class KinoXMpvView @JvmOverloads constructor(
         when (property) {
             "pause" -> if (_playbackState.value.isPaused != value) {
                 _playbackState.update { it.copy(isPaused = value) }
+            }
+            "mute" -> if (_playbackState.value.isMuted != value) {
+                _playbackState.update { it.copy(isMuted = value) }
             }
             "paused-for-cache" -> if (_playbackState.value.isBuffering != value) {
                 _playbackState.update { it.copy(isBuffering = value) }
@@ -545,8 +777,13 @@ class KinoXMpvView @JvmOverloads constructor(
     }
 
     override fun eventProperty(property: String, value: String) {
-        if (property == "hwdec-current" || property == "video-codec" || property == "audio-codec-name") {
-            refreshStats(force = true)
+        when (property) {
+            "sub-text" -> {
+                if (_subtitleText.value != value) {
+                    _subtitleText.value = value
+                }
+            }
+            "hwdec-current", "video-codec", "audio-codec-name" -> refreshStats(force = false)
         }
     }
 
@@ -575,6 +812,12 @@ class KinoXMpvView @JvmOverloads constructor(
             "sub-delay" -> if (abs(_playbackState.value.subDelaySec - value) >= 0.005) {
                 _playbackState.update { it.copy(subDelaySec = value) }
             }
+            "sub-speed" -> {
+                val pct = (value * 100.0).toInt().coerceIn(50, 200)
+                if (_playbackState.value.subSpeedPercent != pct) {
+                    _playbackState.update { it.copy(subSpeedPercent = pct) }
+                }
+            }
         }
     }
 
@@ -583,8 +826,11 @@ class KinoXMpvView @JvmOverloads constructor(
     }
 
     override fun event(eventId: Int, data: MPVNode) {
+        if (isDestroyed || !isEngineInitialized) return
         when (eventId) {
             MPV.mpvEvent.MPV_EVENT_START_FILE -> {
+                closePendingClosePfd()
+                _subtitleText.value = ""
                 _playbackState.update { it.copy(isBuffering = true, isCompleted = false, errorMessage = null) }
             }
             MPV.mpvEvent.MPV_EVENT_FILE_LOADED -> {
@@ -601,23 +847,45 @@ class KinoXMpvView @JvmOverloads constructor(
                 _playbackState.update { it.copy(isBuffering = false) }
             }
             MPV.mpvEvent.MPV_EVENT_END_FILE -> {
+                _subtitleText.value = ""
                 _playbackState.update { it.copy(isBuffering = false) }
             }
         }
     }
 
     fun releaseEngine() {
-        if (!isEngineInitialized) return
-        isEngineInitialized = false
-        runCatching { mpv.removeObserver(this) }
+        val shouldDestroy = synchronized(mpvLock) {
+            if (!isEngineInitialized || isDestroyed) return
+            isDestroyed = true
+            pendingFilePath = null
+            if (isSurfaceAttached) {
+                isSurfaceAttached = false
+                runCatching {
+                    mpv.setPropertyString("vo", "null")
+                    mpv.setPropertyString("force-window", "no")
+                    mpv.detachSurface()
+                }
+            }
+            isEngineInitialized = false
+            runCatching { mpv.removeObserver(this) }
+            true
+        }
+        if (!shouldDestroy) return
         closeActivePfd()
+        closePendingClosePfd()
         closeExternalSubPfds()
+        // Destroy outside mpvLock so the native event thread cannot deadlock waiting on mpvLock
         runCatching { destroy() }
     }
 
     private fun closeActivePfd() {
         runCatching { activeVideoPfd?.close() }
         activeVideoPfd = null
+    }
+
+    private fun closePendingClosePfd() {
+        runCatching { pendingClosePfd?.close() }
+        pendingClosePfd = null
     }
 
     private fun closeExternalSubPfds() {

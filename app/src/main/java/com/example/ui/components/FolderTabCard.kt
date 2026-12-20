@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,17 +13,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,25 +44,18 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.FolderEntity
-import com.example.ui.theme.FolderPalette
-import com.example.ui.theme.InkOnAccent
-import com.example.ui.theme.InkPrimary
-import com.example.ui.theme.InkSecondary
-import com.example.ui.theme.JetBrainsMonoFamily
-import com.example.ui.theme.ObsidianBg
-import com.example.ui.theme.SignalCoral
-import com.example.ui.theme.SurfaceElevated
+import com.example.ui.theme.InterFamily
+import com.example.ui.theme.NexaFolderIcon
+import com.example.ui.theme.NexaTheme
 import com.example.utils.formatDurationMs
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-/**
- * Signature Folder-Tab silhouette for optional grid modes:
- * Raised tab on top-left, smooth S-curve down to the right shoulder
- * where the `•••` action sits cleanly in the open notch cutout.
- */
 class FolderTabShape(
-    private val cornerRadius: Dp = 24.dp,
-    private val tabWidthFraction: Float = 0.54f,
-    private val tabDrop: Dp = 20.dp
+    private val cornerRadius: Dp = 18.dp,
+    private val tabWidthFraction: Float = 0.50f,
+    private val tabDrop: Dp = 14.dp
 ) : Shape {
     override fun createOutline(
         size: Size,
@@ -97,250 +88,254 @@ class FolderTabShape(
     }
 }
 
+private fun isRecentFolder(addedAt: Long): Boolean {
+    if (addedAt <= 0L) return false
+    val ageMs = System.currentTimeMillis() - addedAt
+    return ageMs in 0L..(3L * 24L * 60L * 60L * 1000L)
+}
+
+private fun formatFolderMeta(folder: FolderEntity): String {
+    val countPart = if (folder.videoCount == 1) "1 video" else "${folder.videoCount} videos"
+    val durPart = if (folder.totalDurationMs > 0L) " • ${formatDurationMs(folder.totalDurationMs)}" else ""
+    val datePart = if (folder.addedAt > 0L) {
+        val fmt = SimpleDateFormat("MMM d", Locale.getDefault())
+        " • ${fmt.format(Date(folder.addedAt))}"
+    } else ""
+    return "$countPart$durPart$datePart"
+}
+
 /**
- * Directly placed on the plain Obsidian background — NO wrapper card beneath it.
+ * NexaTheme Folder Grid Tile matching FolderAdapter styling.
  */
 @Composable
 fun FolderTabTile(
     folder: FolderEntity,
     isLarge: Boolean = false,
+    isSelected: Boolean = false,
     onClick: () -> Unit,
     onRescan: () -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = FolderPalette[folder.colorIndex.mod(FolderPalette.size)]
-    val shape = remember(isLarge) {
-        if (isLarge) {
-            FolderTabShape(cornerRadius = 26.dp, tabWidthFraction = 0.42f, tabDrop = 24.dp)
-        } else {
-            FolderTabShape()
-        }
-    }
-    val durationLabel = remember(folder.totalDurationMs) {
-        if (folder.totalDurationMs > 0L) formatDurationMs(folder.totalDurationMs) else ""
-    }
-    val videoLabel = remember(folder.videoCount) {
-        if (folder.videoCount == 1) "1 VIDEO" else "${folder.videoCount} VIDEOS"
-    }
+    val palette = NexaTheme.colors
+    val accent = palette.accent
+    val highlighted = isRecentFolder(folder.addedAt) || isSelected
+    val isHidden = folder.name.startsWith(".")
     var menuExpanded by remember { mutableStateOf(false) }
 
-    Box(modifier = modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(accent)
-                .clickable(onClick = onClick)
-                .padding(
-                    horizontal = if (isLarge) 20.dp else 16.dp,
-                    vertical = if (isLarge) 18.dp else 14.dp
-                )
-                .testTag("folder_tab_tile_${folder.name}"),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(if (isLarge) 50.dp else 40.dp)
-                    .clip(CircleShape)
-                    .background(ObsidianBg),
-                contentAlignment = Alignment.Center
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (isSelected) palette.surfaceHover else palette.surfaceElevated)
+            .border(1.dp, palette.lineSubtle, RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(if (isLarge) 16.dp else 14.dp)
+            .testTag("folder_tab_tile_${folder.name}")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Folder,
-                    contentDescription = folder.name,
-                    tint = accent,
-                    modifier = Modifier.size(if (isLarge) 25.dp else 20.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(if (isLarge) 24.dp else 18.dp))
-
-            if (isLarge) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "${folder.videoCount}",
-                            style = MaterialTheme.typography.headlineLarge.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 38.sp
-                            ),
-                            color = InkOnAccent
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = folder.name,
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = InkOnAccent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = videoLabel,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontFamily = JetBrainsMonoFamily,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = InkOnAccent.copy(alpha = 0.78f),
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        if (durationLabel.isNotEmpty()) {
+                Box {
+                    NexaFolderIcon(
+                        darkMode = palette.isDark,
+                        highlighted = highlighted,
+                        accentColor = accent,
+                        modifier = Modifier.size(if (isLarge) 64.dp else 52.dp)
+                    )
+                    if (highlighted && folder.videoCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(accent)
+                                .border(1.5.dp, palette.bgPlain, RoundedCornerShape(9.dp))
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        ) {
                             Text(
-                                text = durationLabel,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontFamily = JetBrainsMonoFamily
-                                ),
-                                color = InkOnAccent.copy(alpha = 0.75f),
-                                maxLines = 1,
-                                softWrap = false
+                                text = "NEW",
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 8.5.sp,
+                                color = Color.White,
+                                maxLines = 1
                             )
                         }
                     }
                 }
-            } else {
-                Text(
-                    text = "${folder.videoCount}",
-                    style = MaterialTheme.typography.headlineLarge.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 30.sp
-                    ),
-                    color = InkOnAccent,
-                    maxLines = 1
-                )
-                Spacer(modifier = Modifier.height(2.dp))
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.testTag("folder_menu_${folder.name}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreHoriz,
+                            contentDescription = "Folder options",
+                            tint = palette.inkSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    FolderOptionsMenu(
+                        expanded = menuExpanded,
+                        onDismiss = { menuExpanded = false },
+                        onRescan = onRescan,
+                        onRemove = onRemove
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(if (isLarge) 14.dp else 10.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text(
                     text = folder.name,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = InkOnAccent,
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = if (isLarge) 16.sp else 14.5.sp,
+                    color = palette.inkPrimary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = videoLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFamily,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = InkOnAccent.copy(alpha = 0.72f),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    if (durationLabel.isNotEmpty()) {
+                if (isHidden) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(palette.pillBg)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
                         Text(
-                            text = "· $durationLabel",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFamily
-                            ),
-                            color = InkOnAccent.copy(alpha = 0.72f),
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
+                            text = "HIDDEN",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            color = palette.inkSecondary
                         )
                     }
                 }
             }
-        }
 
-        // Unsized IconButton preserves 48.dp touch target
-        Box(modifier = Modifier.align(Alignment.TopEnd)) {
-            IconButton(
-                onClick = { menuExpanded = true },
-                modifier = Modifier.testTag("folder_menu_${folder.name}")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.MoreHoriz,
-                    contentDescription = "Folder options",
-                    tint = InkSecondary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            FolderOptionsMenu(
-                expanded = menuExpanded,
-                onDismiss = { menuExpanded = false },
-                onRescan = onRescan,
-                onRemove = onRemove
+            Spacer(modifier = Modifier.height(3.dp))
+
+            Text(
+                text = formatFolderMeta(folder),
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.Normal,
+                fontSize = 12.sp,
+                color = palette.inkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
 }
 
 /**
- * Default crisp flat Folder Row for List view — directly on plain Obsidian background,
- * ZERO wrapper cards underneath, balanced MX-style proportions & 48.dp menu target.
+ * NexaTheme Folder List Row matching FolderAdapter.onBindViewHolder:
+ * Custom FolderIcon Canvas, Inter 600 name, Inter 400 metadata, NEW/HIDDEN badges.
  */
 @Composable
 fun FolderFlatRow(
     folder: FolderEntity,
+    isSelected: Boolean = false,
     onClick: () -> Unit,
     onRescan: () -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = FolderPalette[folder.colorIndex.mod(FolderPalette.size)]
-    val iconShape = remember { RoundedCornerShape(14.dp) }
-    val subtitleText = remember(folder.videoCount, folder.totalDurationMs) {
-        buildString {
-            append(if (folder.videoCount == 1) "1 video" else "${folder.videoCount} videos")
-            if (folder.totalDurationMs > 0L) {
-                append("  ·  ${formatDurationMs(folder.totalDurationMs)}")
-            }
-        }
+    val palette = NexaTheme.colors
+    val accent = palette.accent
+    val highlighted = isRecentFolder(folder.addedAt) || isSelected
+    val isHidden = folder.name.startsWith(".")
+    val subtitleText = remember(folder.videoCount, folder.totalDurationMs, folder.addedAt) {
+        formatFolderMeta(folder)
     }
     var menuExpanded by remember { mutableStateOf(false) }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .background(if (isSelected) palette.surfaceHover else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(vertical = 12.dp)
+            .padding(vertical = 11.dp)
             .testTag("folder_list_row_${folder.name}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(54.dp)
-                .clip(iconShape)
-                .background(accent),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Folder,
-                contentDescription = folder.name,
-                tint = InkOnAccent,
-                modifier = Modifier.size(28.dp)
+        Box(modifier = Modifier.size(54.dp), contentAlignment = Alignment.Center) {
+            NexaFolderIcon(
+                darkMode = palette.isDark,
+                highlighted = highlighted,
+                accentColor = accent,
+                modifier = Modifier.size(48.dp)
             )
+            if (highlighted && folder.videoCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(accent)
+                        .border(1.5.dp, palette.bgPlain, RoundedCornerShape(9.dp))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        text = "${folder.videoCount}",
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp,
+                        color = Color.White,
+                        maxLines = 1
+                    )
+                }
+            }
         }
 
-        Spacer(modifier = Modifier.width(16.dp))
+        Spacer(modifier = Modifier.width(14.dp))
 
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = folder.name,
-                style = MaterialTheme.typography.titleMedium.copy(
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = folder.name,
+                    fontFamily = InterFamily,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 16.sp
-                ),
-                color = InkPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+                    fontSize = 15.sp,
+                    color = palette.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (isHidden) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(palette.pillBg)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "HIDDEN",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            color = palette.inkSecondary
+                        )
+                    }
+                }
+            }
             Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = subtitleText,
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
-                color = InkSecondary,
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.Normal,
+                fontSize = 12.sp,
+                color = palette.inkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -354,7 +349,7 @@ fun FolderFlatRow(
                 Icon(
                     imageVector = Icons.Filled.MoreVert,
                     contentDescription = "Folder options",
-                    tint = InkSecondary,
+                    tint = palette.inkSecondary,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -375,20 +370,35 @@ private fun FolderOptionsMenu(
     onRescan: () -> Unit,
     onRemove: () -> Unit
 ) {
+    val palette = NexaTheme.colors
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
-        containerColor = SurfaceElevated
+        containerColor = palette.surfaceElevated
     ) {
         DropdownMenuItem(
-            text = { Text("Rescan folder", color = InkPrimary) },
+            text = {
+                Text(
+                    "Rescan folder",
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.inkPrimary
+                )
+            },
             onClick = {
                 onDismiss()
                 onRescan()
             }
         )
         DropdownMenuItem(
-            text = { Text("Unlink folder", color = SignalCoral) },
+            text = {
+                Text(
+                    "Unlink folder",
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.danger
+                )
+            },
             onClick = {
                 onDismiss()
                 onRemove()

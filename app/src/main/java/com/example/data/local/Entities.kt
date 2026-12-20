@@ -75,6 +75,19 @@ data class VaultVideoEntity(
 )
 
 @Immutable
+@Entity(
+    tableName = "bookmarks",
+    indices = [Index(value = ["videoUri"])]
+)
+data class BookmarkEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val videoUri: String,
+    val positionMs: Long,
+    val label: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Immutable
 data class PlaylistWithCount(
     val id: Long,
     val name: String,

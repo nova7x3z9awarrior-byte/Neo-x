@@ -1,6 +1,7 @@
 package com.example.player
 
 enum class DecoderMode(val label: String, val mpvValue: String, val description: String) {
+    AUTO("Auto", "auto", "Automatic best decoder"),
     HW("HW", "mediacodec", "Hardware decoding (lowest battery)"),
     HW_PLUS("HW+", "mediacodec-copy", "Hardware copy (filters & stability)"),
     SW("SW", "no", "Software FFmpeg (all codecs/10-bit)")
@@ -28,10 +29,12 @@ enum class ResumeMode(val label: String) {
 }
 
 enum class SortOrder(val label: String) {
-    NAME_ASC("Name A–Z"),
-    DATE_DESC("Newest First"),
-    DURATION_DESC("Longest First"),
-    SIZE_DESC("Largest First")
+    NAME_ASC("Name (A to Z)"),
+    NAME_DESC("Name (Z to A)"),
+    DATE_DESC("Date (New to Old)"),
+    DATE_ASC("Date (Old to New)"),
+    DURATION_DESC("Duration (Longest First)"),
+    SIZE_DESC("Size (Largest First)")
 }
 
 enum class FolderViewSize(val label: String) {
@@ -54,6 +57,18 @@ enum class VideoOrientationMode(val label: String) {
     LANDSCAPE("Landscape"),
     PORTRAIT("Portrait"),
     SENSOR("Device Sensor")
+}
+
+enum class SubtitleFont(val label: String) {
+    ROBOTO("Roboto"),
+    OUTFIT("Outfit"),
+    PLUS_JAKARTA("Plus Jakarta"),
+    SYSTEM("System")
+}
+
+enum class SleepTimerAction(val label: String) {
+    PAUSE("Pause & Keep Open"),
+    PAUSE_AND_CLOSE("Pause & Close Player")
 }
 
 data class TrackItem(
@@ -82,6 +97,7 @@ data class PlaybackUiState(
     val isInitialized: Boolean = false,
     val isFileLoaded: Boolean = false,
     val isPaused: Boolean = false,
+    val isMuted: Boolean = false,
     val isBuffering: Boolean = false,
     val isCompleted: Boolean = false,
     val durationSec: Double = 0.0,
@@ -92,7 +108,8 @@ data class PlaybackUiState(
     val loopMode: LoopMode = LoopMode.OFF,
     val audioDelaySec: Double = 0.0,
     val subDelaySec: Double = 0.0,
-    val subFontSize: Int = 48,
+    val subSpeedPercent: Int = 100,
+    val subFontSize: Int = 20,
     val subPosition: Int = 95,
     val audioPitchCorrection: Boolean = true,
     val abRepeatA: Double? = null,

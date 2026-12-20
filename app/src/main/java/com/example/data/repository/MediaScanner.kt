@@ -73,48 +73,51 @@ internal class MediaScanner(private val context: Context) {
                 val bucketNameCol = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
 
                 while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idCol)
-                    val contentUri = ContentUris.withAppendedId(
-                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                        id
-                    ).toString()
-                    if (contentUri in hiddenUris) continue
-                    val rawName = if (nameCol >= 0) cursor.getString(nameCol) else null
-                    val cleanTitle = (rawName ?: "Video $id")
-                        .substringBeforeLast('.')
-                        .ifBlank { rawName ?: "Video $id" }
-                    val durationMs = if (durCol >= 0) cursor.getLong(durCol).coerceAtLeast(0L) else 0L
-                    val sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
-                    val width = if (wCol >= 0) cursor.getInt(wCol).coerceAtLeast(0) else 0
-                    val height = if (hCol >= 0) cursor.getInt(hCol).coerceAtLeast(0) else 0
-                    val mime = if (mimeCol >= 0) cursor.getString(mimeCol) ?: "video/*" else "video/*"
-                    val addedAt = if (addedCol >= 0) cursor.getLong(addedCol) * 1000L else System.currentTimeMillis()
-                    val bucketId = if (bucketIdCol >= 0) cursor.getString(bucketIdCol) ?: "internal" else "internal"
-                    val bucketName = if (bucketNameCol >= 0) {
-                        cursor.getString(bucketNameCol)?.takeIf { it.isNotBlank() } ?: "Device Videos"
-                    } else {
-                        "Device Videos"
-                    }
+                    runCatching {
+                        if (cursor.isNull(idCol)) return@runCatching
+                        val id = cursor.getLong(idCol)
+                        val contentUri = ContentUris.withAppendedId(
+                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                            id
+                        ).toString()
+                        if (contentUri in hiddenUris) return@runCatching
+                        val rawName = if (nameCol >= 0 && !cursor.isNull(nameCol)) cursor.getString(nameCol) else null
+                        val cleanTitle = (rawName ?: "Video $id")
+                            .substringBeforeLast('.')
+                            .ifBlank { rawName ?: "Video $id" }
+                        val durationMs = if (durCol >= 0 && !cursor.isNull(durCol)) cursor.getLong(durCol).coerceAtLeast(0L) else 0L
+                        val sizeBytes = if (sizeCol >= 0 && !cursor.isNull(sizeCol)) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
+                        val width = if (wCol >= 0 && !cursor.isNull(wCol)) cursor.getInt(wCol).coerceAtLeast(0) else 0
+                        val height = if (hCol >= 0 && !cursor.isNull(hCol)) cursor.getInt(hCol).coerceAtLeast(0) else 0
+                        val mime = if (mimeCol >= 0 && !cursor.isNull(mimeCol)) cursor.getString(mimeCol) ?: "video/*" else "video/*"
+                        val addedAt = if (addedCol >= 0 && !cursor.isNull(addedCol)) cursor.getLong(addedCol) * 1000L else System.currentTimeMillis()
+                        val bucketId = if (bucketIdCol >= 0 && !cursor.isNull(bucketIdCol)) cursor.getString(bucketIdCol) ?: "internal" else "internal"
+                        val bucketName = if (bucketNameCol >= 0 && !cursor.isNull(bucketNameCol)) {
+                            cursor.getString(bucketNameCol)?.takeIf { it.isNotBlank() } ?: "Device Videos"
+                        } else {
+                            "Device Videos"
+                        }
 
-                    val folderKey = "mediastore://$bucketId"
-                    val previous = existingVideosByUri[contentUri]
-                    val video = VideoEntity(
-                        uri = contentUri,
-                        folderUri = folderKey,
-                        title = cleanTitle,
-                        mimeType = mime,
-                        durationMs = durationMs,
-                        sizeBytes = sizeBytes,
-                        width = width,
-                        height = height,
-                        lastPositionMs = previous?.lastPositionMs ?: 0L,
-                        lastPlayedAt = previous?.lastPlayedAt ?: 0L,
-                        addedAt = if (addedAt > 0L) addedAt else (previous?.addedAt ?: System.currentTimeMillis()),
-                        isFavorite = previous?.isFavorite ?: false
-                    )
-                    scannedVideos.add(video)
-                    folderNames[folderKey] = bucketName
-                    folderBuckets.getOrPut(folderKey) { mutableListOf() }.add(video)
+                        val folderKey = "mediastore://$bucketId"
+                        val previous = existingVideosByUri[contentUri]
+                        val video = VideoEntity(
+                            uri = contentUri,
+                            folderUri = folderKey,
+                            title = cleanTitle,
+                            mimeType = mime,
+                            durationMs = durationMs,
+                            sizeBytes = sizeBytes,
+                            width = width,
+                            height = height,
+                            lastPositionMs = previous?.lastPositionMs ?: 0L,
+                            lastPlayedAt = previous?.lastPlayedAt ?: 0L,
+                            addedAt = if (addedAt > 0L) addedAt else (previous?.addedAt ?: System.currentTimeMillis()),
+                            isFavorite = previous?.isFavorite ?: false
+                        )
+                        scannedVideos.add(video)
+                        folderNames[folderKey] = bucketName
+                        folderBuckets.getOrPut(folderKey) { mutableListOf() }.add(video)
+                    }
                 }
             }
         }
@@ -261,11 +264,11 @@ internal class MediaScanner(private val context: Context) {
                     if (cursor.moveToFirst()) {
                         val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                         val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                        if (displayName.isNullOrBlank() && nameIdx >= 0) {
+                        if (displayName.isNullOrBlank() && nameIdx >= 0 && !cursor.isNull(nameIdx)) {
                             displayName = cursor.getString(nameIdx)
                         }
-                        if (sizeBytes <= 0L && sizeIdx >= 0) {
-                            sizeBytes = cursor.getLong(sizeIdx)
+                        if (sizeBytes <= 0L && sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                            sizeBytes = cursor.getLong(sizeIdx).coerceAtLeast(0L)
                         }
                     }
                 }
@@ -297,11 +300,15 @@ internal class MediaScanner(private val context: Context) {
             .substringBeforeLast('.')
             .ifBlank { displayName ?: "Video" }
 
+        val resolvedMime = mimeOverride
+            ?: runCatching { context.contentResolver.getType(uri) }.getOrNull()
+            ?: "video/*"
+
         return VideoEntity(
             uri = uri.toString(),
             folderUri = folderUri,
             title = cleanTitle,
-            mimeType = mimeOverride ?: context.contentResolver.getType(uri) ?: "video/*",
+            mimeType = resolvedMime,
             durationMs = durationMs,
             sizeBytes = sizeBytes,
             width = width,

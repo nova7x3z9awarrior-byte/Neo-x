@@ -1,14 +1,11 @@
 package com.example.ui.screens.player
 
-import android.graphics.Bitmap
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,31 +13,41 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Flip
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.player.AspectMode
-import com.example.player.DecoderMode
-import com.example.player.LoopMode
+import androidx.compose.ui.unit.sp
 import com.example.player.PlaybackUiState
 import com.example.ui.theme.InkOnAccent
 import com.example.ui.theme.InkPrimary
@@ -48,175 +55,161 @@ import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.SignalCoral
 import com.example.ui.theme.SurfaceBorder
 import com.example.ui.theme.SurfaceElevated
-import com.example.utils.formatDurationSeconds
 import java.util.Locale
 
-@OptIn(ExperimentalLayoutApi::class)
+private data class ToolGridItem(
+    val icon: ImageVector,
+    val label: String,
+    val active: Boolean = false,
+    val tintOverride: Color? = null,
+    val onClick: () -> Unit
+)
+
+/**
+ * 4-column Playback Tools grid matching exact spec:
+ * 4dp H / 8dp V cell padding, 48dp circular icon badge (1dp stroke, 13dp inner icon pad),
+ * 6dp gap above 11sp centered label (max 2 lines).
+ */
 @Composable
-internal fun DecoderAndToolsSheetContent(
+internal fun ToolsGridSheetContent(
     playbackState: PlaybackUiState,
     accentColor: Color,
+    isVaultItem: Boolean,
+    nightMode: Boolean,
+    mirrorFlip: Boolean,
+    audioOnly: Boolean,
+    eqEnabled: Boolean,
+    isFavorite: Boolean,
     sleepTimerMinutesRemaining: Int?,
-    lastScreenshot: Bitmap?,
-    onDecoderChange: (DecoderMode) -> Unit,
-    onAspectChange: (AspectMode) -> Unit,
-    onLoopModeChange: (LoopMode) -> Unit,
-    onToggleABRepeat: () -> Unit,
-    onClearABRepeat: () -> Unit,
-    onSelectSleepTimer: (Int?) -> Unit,
-    onEnterPip: () -> Unit,
-    onCaptureFrame: () -> Unit,
-    onOpenMediaInfo: () -> Unit
+    sleepAtEndOfVideo: Boolean,
+    onOpenSheet: (ActivePlayerSheet) -> Unit,
+    onToggleNightMode: () -> Unit,
+    onToggleMirrorFlip: () -> Unit,
+    onToggleAudioOnly: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onShareVideo: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
-    val sleepOptions = remember {
-        listOf(null to "Off", 15 to "15m", 30 to "30m", 45 to "45m", 60 to "60m")
-    }
-    val abLabel = remember(playbackState.abRepeatA, playbackState.abRepeatB) {
-        when {
-            playbackState.abRepeatA == null -> "Set A"
-            playbackState.abRepeatB == null -> "A:${formatDurationSeconds(playbackState.abRepeatA)} · Set B"
-            else -> "A-B ${formatDurationSeconds(playbackState.abRepeatA)}–${formatDurationSeconds(playbackState.abRepeatB)}"
-        }
-    }
+    val sleepActive = sleepAtEndOfVideo || sleepTimerMinutesRemaining != null
+    val abActive = playbackState.abRepeatA != null
 
-    SheetTitleRow(icon = Icons.Rounded.Repeat, title = "Decoder & Tools", accentColor = accentColor)
-    Spacer(modifier = Modifier.height(10.dp))
+    val items = listOf(
+        ToolGridItem(Icons.Rounded.Memory, "Decoder\n${playbackState.decoderMode.label}") {
+            onOpenSheet(ActivePlayerSheet.DECODER)
+        },
+        ToolGridItem(Icons.Rounded.GraphicEq, "Audio &\nBoost", active = playbackState.mpvVolume > 100) {
+            onOpenSheet(ActivePlayerSheet.AUDIO)
+        },
+        ToolGridItem(Icons.Rounded.Equalizer, "10-Band\nEqualizer", active = eqEnabled) {
+            onOpenSheet(ActivePlayerSheet.EQUALIZER)
+        },
+        ToolGridItem(Icons.Rounded.AspectRatio, "Aspect &\nZoom") {
+            onOpenSheet(ActivePlayerSheet.ASPECT_ZOOM)
+        },
+        ToolGridItem(Icons.Rounded.ScreenRotation, "Picture &\nRotate") {
+            onOpenSheet(ActivePlayerSheet.PICTURE_ROTATE)
+        },
+        ToolGridItem(Icons.Rounded.Palette, "Subtitle\nStyle") {
+            onOpenSheet(ActivePlayerSheet.SUBTITLE_STYLE)
+        },
+        ToolGridItem(
+            Icons.Rounded.Timer,
+            if (sleepAtEndOfVideo) "Sleep\nEnd" else if (sleepTimerMinutesRemaining != null) "Sleep\n${sleepTimerMinutesRemaining}m" else "Sleep\nTimer",
+            active = sleepActive
+        ) {
+            onOpenSheet(ActivePlayerSheet.SLEEP_TIMER)
+        },
+        ToolGridItem(Icons.Rounded.Bedtime, "Night\nMode", active = nightMode, onClick = onToggleNightMode),
+        ToolGridItem(Icons.Rounded.Flip, "Mirror\nFlip", active = mirrorFlip, onClick = onToggleMirrorFlip),
+        ToolGridItem(Icons.Rounded.Repeat, "A–B\nRepeat", active = abActive) {
+            onOpenSheet(ActivePlayerSheet.AB_REPEAT)
+        },
+        ToolGridItem(Icons.Rounded.BookmarkAdd, "Bookmarks") {
+            onOpenSheet(ActivePlayerSheet.BOOKMARKS)
+        },
+        ToolGridItem(
+            Icons.Rounded.Headphones,
+            if (audioOnly) "Show\nVideo" else "Audio\nOnly",
+            active = audioOnly,
+            onClick = onToggleAudioOnly
+        ),
+        ToolGridItem(
+            if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+            if (isFavorite) "Favorited" else "Favorite",
+            active = isFavorite,
+            tintOverride = if (isFavorite) SignalCoral else null,
+            onClick = onToggleFavorite
+        ),
+        ToolGridItem(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to\nPlaylist") {
+            onOpenSheet(ActivePlayerSheet.PLAYLIST_PICKER)
+        },
+        ToolGridItem(
+            Icons.Rounded.Share,
+            if (isVaultItem) "Vault\nLocked" else "Share\nVideo",
+            onClick = onShareVideo
+        ),
+        ToolGridItem(Icons.Rounded.Info, "Media\nInfo") {
+            onOpenSheet(ActivePlayerSheet.MEDIA_INFO)
+        },
+        ToolGridItem(Icons.Rounded.Settings, "Settings", onClick = onOpenSettings)
+    )
 
-    Text("DECODER", style = MaterialTheme.typography.labelSmall, color = InkSecondary)
-    Spacer(modifier = Modifier.height(5.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-        DecoderMode.entries.forEach { mode ->
-            val selected = playbackState.decoderMode == mode
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (selected) accentColor else SurfaceElevated)
-                    .clickable { onDecoderChange(mode) }
-                    .padding(vertical = 8.dp, horizontal = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = mode.label,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = if (selected) InkOnAccent else InkPrimary,
-                    maxLines = 1,
-                    softWrap = false
-                )
-                Text(
-                    text = when (mode) {
-                        DecoderMode.HW -> "MediaCodec"
-                        DecoderMode.HW_PLUS -> "HW Copy"
-                        DecoderMode.SW -> "FFmpeg"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (selected) InkOnAccent.copy(alpha = 0.78f) else InkSecondary,
-                    maxLines = 1,
-                    softWrap = false
-                )
+    OverlaySheetTitle(title = "Playback tools", bottomSpacing = 12.dp)
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        items.chunked(4).forEach { rowItems ->
+            Row(modifier = Modifier.fillMaxWidth()) {
+                rowItems.forEach { item ->
+                    val badgeBg = if (item.active) accentColor else SurfaceElevated
+                    val strokeCol = if (item.active) accentColor else SurfaceBorder
+                    val iconTint = when {
+                        item.tintOverride != null && !item.active -> item.tintOverride
+                        item.active -> InkOnAccent
+                        else -> InkPrimary
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(onClick = item.onClick)
+                            .padding(horizontal = 4.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(badgeBg)
+                                .border(1.dp, strokeCol, CircleShape)
+                                .padding(13.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = item.icon,
+                                contentDescription = item.label.replace('\n', ' '),
+                                tint = iconTint,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                fontWeight = if (item.active) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (item.active) accentColor else InkPrimary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            lineHeight = 13.sp,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                repeat(4 - rowItems.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
             }
         }
-    }
-
-    Spacer(modifier = Modifier.height(10.dp))
-    Text("ASPECT RATIO", style = MaterialTheme.typography.labelSmall, color = InkSecondary)
-    Spacer(modifier = Modifier.height(5.dp))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        AspectMode.entries.forEach { mode ->
-            SheetChip(
-                label = mode.label,
-                selected = playbackState.aspectMode == mode,
-                accentColor = accentColor,
-                onClick = { onAspectChange(mode) }
-            )
-        }
-    }
-
-    Spacer(modifier = Modifier.height(10.dp))
-    Text("LOOP & A-B", style = MaterialTheme.typography.labelSmall, color = InkSecondary)
-    Spacer(modifier = Modifier.height(5.dp))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        LoopMode.entries.forEach { mode ->
-            SheetChip(
-                label = mode.label,
-                selected = playbackState.loopMode == mode,
-                accentColor = accentColor,
-                onClick = { onLoopModeChange(mode) }
-            )
-        }
-        SheetChip(
-            label = abLabel,
-            selected = playbackState.abRepeatA != null,
-            accentColor = SignalCoral,
-            onClick = onToggleABRepeat
-        )
-        if (playbackState.abRepeatA != null) {
-            SheetChip(
-                label = "Clear",
-                selected = false,
-                accentColor = accentColor,
-                onClick = onClearABRepeat
-            )
-        }
-    }
-
-    Spacer(modifier = Modifier.height(10.dp))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Rounded.Timer, contentDescription = null, tint = accentColor, modifier = Modifier.size(14.dp))
-        Spacer(modifier = Modifier.width(4.dp))
-        Text(
-            text = if (sleepTimerMinutesRemaining != null) "SLEEP (${sleepTimerMinutesRemaining}m)" else "SLEEP TIMER",
-            style = MaterialTheme.typography.labelSmall,
-            color = InkSecondary,
-            maxLines = 1
-        )
-    }
-    Spacer(modifier = Modifier.height(5.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-        sleepOptions.forEach { (mins, label) ->
-            SheetChip(
-                label = label,
-                selected = sleepTimerMinutesRemaining == mins,
-                accentColor = accentColor,
-                onClick = { onSelectSleepTimer(mins) }
-            )
-        }
-    }
-
-    Spacer(modifier = Modifier.height(10.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        ToolActionPill(
-            icon = Icons.Rounded.PictureInPictureAlt,
-            label = "PiP",
-            modifier = Modifier.weight(1f),
-            onClick = onEnterPip
-        )
-        ToolActionPill(
-            icon = Icons.Rounded.CameraAlt,
-            label = "Frame",
-            modifier = Modifier.weight(1f),
-            onClick = onCaptureFrame
-        )
-        ToolActionPill(
-            icon = Icons.Rounded.Info,
-            label = "Info",
-            modifier = Modifier.weight(1f),
-            onClick = onOpenMediaInfo
-        )
-    }
-
-    if (lastScreenshot != null) {
-        Spacer(modifier = Modifier.height(10.dp))
-        Image(
-            bitmap = lastScreenshot.asImageBitmap(),
-            contentDescription = "Captured video frame",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(110.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .border(1.dp, SurfaceBorder, RoundedCornerShape(10.dp))
-        )
     }
 }
 
@@ -226,16 +219,15 @@ internal fun MediaInfoSheetContent(
     accentColor: Color
 ) {
     val stats = playbackState.stats
-    SheetTitleRow(icon = Icons.Rounded.Info, title = "Stream Info", accentColor = accentColor)
-    Spacer(modifier = Modifier.height(10.dp))
+    OverlaySheetTitle(title = "Media info", bottomSpacing = 12.dp)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(SurfaceElevated)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         StatRow("Video Codec", stats.videoCodec)
         StatRow("Resolution", if (stats.width > 0) "${stats.width} × ${stats.height}" else "—")
@@ -259,35 +251,6 @@ internal fun StatRow(label: String, value: String) {
             color = InkPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-internal fun ToolActionPill(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(SurfaceElevated)
-            .border(1.dp, SurfaceBorder, RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 9.dp, horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        Icon(icon, contentDescription = label, tint = InkPrimary, modifier = Modifier.size(16.dp))
-        Spacer(modifier = Modifier.width(5.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = InkPrimary,
-            maxLines = 1,
-            softWrap = false
         )
     }
 }
