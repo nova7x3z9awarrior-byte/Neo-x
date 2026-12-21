@@ -420,7 +420,7 @@ class MediaRepository(
                     addedAt = System.currentTimeMillis()
                 )
                 dao.upsertVideo(video)
-                refreshFolderCount(restoredFolderUri, fallbackName = "Zynk Vault")
+                refreshFolderCount(restoredFolderUri, fallbackName = "KinoX Vault")
             }
             result
         }

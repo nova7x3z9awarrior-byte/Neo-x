@@ -82,7 +82,18 @@ internal fun SubtitleOverlay(
     val liveCue by subtitleTextFlow.collectAsStateWithLifecycle()
     val rawText = if (!previewText.isNullOrBlank()) previewText else liveCue
     val cleanText = remember(rawText) { stripAssFormatting(rawText) }
-    if (cleanText.isBlank()) return
+
+    var isDragging by remember { mutableStateOf(false) }
+    var isPinching by remember { mutableStateOf(false) }
+    var lastNonBlankText by remember { mutableStateOf("") }
+    if (cleanText.isNotBlank()) {
+        lastNonBlankText = cleanText
+    }
+    val renderText = when {
+        cleanText.isNotBlank() -> cleanText
+        isDragging || isPinching -> lastNonBlankText.ifBlank { "Subtitle" }
+        else -> return
+    }
 
     val density = LocalDensity.current
     val fontFamily = remember(settings.subtitleFont) { settings.subtitleFont.toFontFamily() }
@@ -111,11 +122,9 @@ internal fun SubtitleOverlay(
     var captionWidthPx by remember { mutableIntStateOf(0) }
     var captionHeightPx by remember { mutableIntStateOf(0) }
 
-    var isDragging by remember { mutableStateOf(false) }
     var liveXFrac by remember { mutableFloatStateOf(settings.subtitleOffsetXFrac) }
     var liveYFrac by remember { mutableFloatStateOf(settings.subtitleOffsetYFrac) }
     var liveFontSizeSp by remember { mutableFloatStateOf(settings.subtitleFontSize.toFloat()) }
-    var isPinching by remember { mutableStateOf(false) }
 
     val latestLocked by rememberUpdatedState(isLocked)
     val latestOnSaveOffset by rememberUpdatedState(onSaveOffset)
@@ -253,13 +262,13 @@ internal fun SubtitleOverlay(
         ) {
             if (settings.subtitleOutlineDp > 0.1f) {
                 Text(
-                    text = cleanText,
+                    text = renderText,
                     style = strokeStyle,
                     color = Color.Black
                 )
             }
             Text(
-                text = cleanText,
+                text = renderText,
                 style = textStyle,
                 color = fillColor
             )

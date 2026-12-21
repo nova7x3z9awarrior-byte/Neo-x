@@ -1,5 +1,6 @@
 package com.example.ui.screens.player
 
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -82,7 +83,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -382,7 +382,12 @@ internal fun PlayerOsdOverlay(
                         onClick = onRotate,
                         modifier = Modifier.testTag("rotate_screen_button")
                     ) {
-                        ModernRotateIcon(tint = InkPrimary)
+                        Icon(
+                            imageVector = Icons.Rounded.ScreenRotationAlt,
+                            contentDescription = "Rotate screen",
+                            tint = InkPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
                 }
             }
@@ -480,16 +485,18 @@ internal fun PlayerOsdOverlay(
                             modifier = Modifier.size(22.dp)
                         )
                     }
-                    IconButton(
-                        onClick = onEnterPip,
-                        modifier = Modifier.testTag("pip_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PictureInPictureAlt,
-                            contentDescription = "Picture-in-Picture",
-                            tint = InkPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        IconButton(
+                            onClick = onEnterPip,
+                            modifier = Modifier.testTag("pip_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PictureInPictureAlt,
+                                contentDescription = "Picture-in-Picture",
+                                tint = InkPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
                     // Playback Speed with compact accent pill chip when != 1.0x
                     Box(contentAlignment = Alignment.Center) {
@@ -572,72 +579,6 @@ internal fun PlayerOsdOverlay(
                 onOpenAspectSheet = { onOpenSheet(ActivePlayerSheet.ASPECT_ZOOM) }
             )
         }
-    }
-}
-
-@Composable
-private fun ModernRotateIcon(tint: Color) {
-    Canvas(
-        modifier = Modifier
-            .size(21.dp)
-            .semantics { contentDescription = "Rotate screen" }
-    ) {
-        val sx = size.width / 24f
-        val sy = size.height / 24f
-        val strokePx = 1.85f * sx
-        val strokeStyle = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-
-        // Crisp tilted smartphone outline centered cleanly
-        rotate(degrees = -42f, pivot = Offset(12f * sx, 12f * sy)) {
-            drawRoundRect(
-                color = tint,
-                topLeft = Offset(8.6f * sx, 6.2f * sy),
-                size = Size(6.8f * sx, 11.6f * sy),
-                cornerRadius = CornerRadius(1.6f * sx, 1.6f * sy),
-                style = strokeStyle
-            )
-            drawLine(
-                color = tint,
-                start = Offset(10.8f * sx, 15.6f * sy),
-                end = Offset(13.2f * sx, 15.6f * sy),
-                strokeWidth = 1.3f * sx,
-                cap = StrokeCap.Round
-            )
-        }
-
-        // Sleek top-right curved arrow
-        drawArc(
-            color = tint,
-            startAngle = -88f,
-            sweepAngle = 78f,
-            useCenter = false,
-            topLeft = Offset(2.6f * sx, 2.6f * sy),
-            size = Size(18.8f * sx, 18.8f * sy),
-            style = strokeStyle
-        )
-        val topArrow = Path().apply {
-            moveTo(18.9f * sx, 8.3f * sy)
-            lineTo(21.2f * sx, 10.6f * sy)
-            lineTo(22.9f * sx, 8.0f * sy)
-        }
-        drawPath(topArrow, color = tint, style = strokeStyle)
-
-        // Sleek bottom-left curved arrow
-        drawArc(
-            color = tint,
-            startAngle = 92f,
-            sweepAngle = 78f,
-            useCenter = false,
-            topLeft = Offset(2.6f * sx, 2.6f * sy),
-            size = Size(18.8f * sx, 18.8f * sy),
-            style = strokeStyle
-        )
-        val bottomArrow = Path().apply {
-            moveTo(1.1f * sx, 16.0f * sy)
-            lineTo(2.8f * sx, 13.4f * sy)
-            lineTo(5.1f * sx, 15.7f * sy)
-        }
-        drawPath(bottomArrow, color = tint, style = strokeStyle)
     }
 }
 

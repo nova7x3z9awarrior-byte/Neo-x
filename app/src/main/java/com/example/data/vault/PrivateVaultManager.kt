@@ -306,6 +306,48 @@ class PrivateVaultManager(
         VaultAuthResult.Success
     }
 
+    suspend fun verifyPinOnly(pin: String): VaultAuthResult = withContext(Dispatchers.IO) {
+        val remainingMs = getRemainingLockoutMs()
+        if (remainingMs > 0L) {
+            val remaining = ((remainingMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+            return@withContext VaultAuthResult.LockedOut(remaining)
+        }
+
+        val state = preferences.getVaultLockoutState()
+        val (storedHashB64, storedSaltB64, _) = preferences.getVaultCredentials()
+        if (storedHashB64.isBlank() || storedSaltB64.isBlank()) {
+            return@withContext VaultAuthResult.InvalidPin(MAX_PIN_ATTEMPTS)
+        }
+        val storedIterations = preferences.getVaultPinIterations().coerceIn(10_000, 300_000)
+        val salt = Base64.decode(storedSaltB64, Base64.NO_WRAP)
+        val expectedHash = Base64.decode(storedHashB64, Base64.NO_WRAP)
+        val actualHash = hashSecret(pin, salt, storedIterations)
+        val valid = MessageDigest.isEqual(expectedHash, actualHash)
+        if (!valid) {
+            val nextAttempts = state.failedAttempts + 1
+            return@withContext if (nextAttempts >= MAX_PIN_ATTEMPTS) {
+                val nowWall = System.currentTimeMillis()
+                val nowElapsed = SystemClock.elapsedRealtime()
+                preferences.saveVaultLockoutState(
+                    attempts = 0,
+                    lockoutUntilWallMs = nowWall + LOCKOUT_DURATION_MS,
+                    lockoutUntilElapsedMs = nowElapsed + LOCKOUT_DURATION_MS
+                )
+                VaultAuthResult.LockedOut((LOCKOUT_DURATION_MS / 1000L).toInt())
+            } else {
+                preferences.saveVaultLockoutState(
+                    attempts = nextAttempts,
+                    lockoutUntilWallMs = 0L,
+                    lockoutUntilElapsedMs = 0L
+                )
+                VaultAuthResult.InvalidPin(MAX_PIN_ATTEMPTS - nextAttempts)
+            }
+        }
+
+        preferences.saveVaultLockoutState(attempts = 0, lockoutUntilWallMs = 0L, lockoutUntilElapsedMs = 0L)
+        VaultAuthResult.Success
+    }
+
     suspend fun changePin(currentPin: String, newPin: String): VaultAuthResult = withContext(Dispatchers.IO) {
         if (!isValidPinFormat(newPin)) return@withContext VaultAuthResult.InvalidPin(MAX_PIN_ATTEMPTS)
         val authResult = verifyPinAndUnlock(currentPin)
@@ -538,14 +580,20 @@ class PrivateVaultManager(
     suspend fun deleteOriginalsBatch(sourceUris: List<Uri>): DeleteOriginalResult = withContext(Dispatchers.IO) {
         if (sourceUris.isEmpty()) return@withContext DeleteOriginalResult.Deleted
         val mediaStoreUris = mutableListOf<Uri>()
+        var anyFileFailed = false
         for (uri in sourceUris) {
             when (uri.scheme?.lowercase()) {
                 "file" -> {
                     val path = uri.path
                     if (!path.isNullOrBlank()) {
                         val file = File(path)
-                        if (runCatching { file.exists() && file.delete() }.getOrDefault(false)) {
-                            runCatching { MediaScannerConnection.scanFile(context, arrayOf(path), null, null) }
+                        if (file.exists()) {
+                            val deleted = runCatching { file.delete() }.getOrDefault(false)
+                            if (deleted) {
+                                runCatching { MediaScannerConnection.scanFile(context, arrayOf(path), null, null) }
+                            } else {
+                                anyFileFailed = true
+                            }
                         }
                     }
                 }
@@ -560,7 +608,9 @@ class PrivateVaultManager(
                 }
             }
         }
-        if (mediaStoreUris.isEmpty()) return@withContext DeleteOriginalResult.Deleted
+        if (mediaStoreUris.isEmpty()) {
+            return@withContext if (anyFileFailed) DeleteOriginalResult.Unavailable else DeleteOriginalResult.Deleted
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val contentUris = mediaStoreUris.filter { it.authority == MediaStore.AUTHORITY }
@@ -574,10 +624,10 @@ class PrivateVaultManager(
             }
         }
         // Fallback for API < 30 or non-MediaStore URIs
-        var anyDeleted = false
+        var deletedCount = 0
         for (uri in mediaStoreUris) {
             try {
-                if (context.contentResolver.delete(uri, null, null) > 0) anyDeleted = true
+                if (context.contentResolver.delete(uri, null, null) > 0) deletedCount++
             } catch (secEx: SecurityException) {
                 if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && secEx is RecoverableSecurityException) {
                     return@withContext DeleteOriginalResult.PendingPermission(
@@ -587,7 +637,7 @@ class PrivateVaultManager(
             } catch (_: Throwable) {
             }
         }
-        if (anyDeleted) DeleteOriginalResult.Deleted else DeleteOriginalResult.Unavailable
+        if (deletedCount == mediaStoreUris.size && !anyFileFailed) DeleteOriginalResult.Deleted else DeleteOriginalResult.Unavailable
     }
 
     suspend fun getDecryptedThumbnail(item: VaultVideoEntity): Bitmap? = withContext(Dispatchers.IO) {
@@ -679,9 +729,9 @@ class PrivateVaultManager(
             .ifBlank { "vault_video_${item.id.take(6)}" }
         val fileName = "$baseName.mp4"
 
-        // Scoped storage: save to Movies/Zynk Vault/ using MediaStore IS_PENDING
+        // Scoped storage: save to Movies/KinoX Vault/ using MediaStore IS_PENDING
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val relPath = "${Environment.DIRECTORY_MOVIES}/Zynk Vault"
+            val relPath = "${Environment.DIRECTORY_MOVIES}/KinoX Vault"
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
                 put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
@@ -703,7 +753,7 @@ class PrivateVaultManager(
                     deleteEncryptedFiles(item)
                     return@withContext VaultRestoreResult(
                         success = true,
-                        displayPath = "Movies/Zynk Vault/$fileName",
+                        displayPath = "Movies/KinoX Vault/$fileName",
                         restoredUri = uri.toString()
                     )
                 } else {
@@ -712,9 +762,9 @@ class PrivateVaultManager(
             }
         }
 
-        // Legacy / fallback: Movies/Zynk Vault/ directly, or app filesDir/restored
+        // Legacy / fallback: Movies/KinoX Vault/ directly, or app filesDir/restored
         val targetDir = runCatching {
-            val pub = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Zynk Vault")
+            val pub = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "KinoX Vault")
             if (pub.exists() || pub.mkdirs()) pub else restoredDir
         }.getOrDefault(restoredDir)
 

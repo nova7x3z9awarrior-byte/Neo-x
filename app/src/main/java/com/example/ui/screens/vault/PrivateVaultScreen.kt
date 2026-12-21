@@ -113,7 +113,7 @@ fun PrivateVaultScreen(
     vaultError: String?,
     accentColor: Color,
     loadThumbnail: suspend (VaultVideoEntity) -> Bitmap?,
-    onSetupPin: (String, String) -> Unit,
+    onSetupPin: (String, String?) -> Unit,
     onUnlockPin: (String) -> Unit,
     onUnlockWithBiometric: () -> Unit,
     onChangePin: (String, String, (Boolean) -> Unit) -> Unit,
@@ -223,7 +223,9 @@ fun PrivateVaultScreen(
             .background(palette.bgPlain)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top header bar matching Zynk functionality with KinoX theme
+            // Top header bar matching Zynk activity_vault.xml (Back-only on PIN screen; Title + Search + Info when unlocked)
+            val selActive = isSelectionMode && !isVaultLocked && hasVaultPin
+            val unlockedVisible = !isVaultLocked && hasVaultPin
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -232,7 +234,6 @@ fun PrivateVaultScreen(
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val selActive = isSelectionMode && !isVaultLocked && hasVaultPin
                 IconButton(
                     onClick = {
                         if (selActive) selectedIds = emptySet() else onBack()
@@ -245,71 +246,50 @@ fun PrivateVaultScreen(
                         tint = palette.inkPrimary
                     )
                 }
-                Column(modifier = Modifier.weight(1f).padding(start = 2.dp)) {
+                if (unlockedVisible) {
                     Text(
                         text = if (selActive) "${selectedIds.size} selected" else "Private Vault",
                         fontFamily = InterFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
+                        fontSize = 21.sp,
                         color = palette.inkPrimary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 4.dp)
                     )
                     if (!selActive) {
-                        Text(
-                            text = if (!hasVaultPin || isVaultLocked) {
-                                "AES-256-CTR • Hardware KeyStore"
-                            } else {
-                                "${vaultVideos.size} encrypted video${if (vaultVideos.size == 1) "" else "s"}"
+                        IconButton(
+                            onClick = {
+                                if (searchExpanded) {
+                                    searchExpanded = false
+                                    onSearchQueryChange("")
+                                } else {
+                                    searchExpanded = true
+                                }
                             },
-                            fontFamily = InterFamily,
-                            fontSize = 11.5.sp,
-                            color = palette.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                if (!isVaultLocked && hasVaultPin && !selActive) {
-                    IconButton(
-                        onClick = {
-                            if (searchExpanded) {
-                                searchExpanded = false
-                                onSearchQueryChange("")
-                            } else {
-                                searchExpanded = true
-                            }
-                        },
-                        modifier = Modifier.testTag("vault_search_toggle_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = "Search vault",
-                            tint = if (searchExpanded) accentColor else palette.inkPrimary
-                        )
-                    }
-                    IconButton(
-                        onClick = { showSortSheet = true },
-                        modifier = Modifier.testTag("vault_sort_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "Sort vault", tint = palette.inkPrimary)
-                    }
-                    IconButton(
-                        onClick = { showInfoDialog = true },
-                        modifier = Modifier.testTag("vault_info_button")
-                    ) {
-                        Icon(Icons.Rounded.Info, contentDescription = "Vault settings", tint = palette.inkPrimary)
-                    }
-                    IconButton(
-                        onClick = onLockVault,
-                        modifier = Modifier.testTag("vault_lock_now_button")
-                    ) {
-                        Icon(Icons.Rounded.Lock, contentDescription = "Lock Vault", tint = accentColor)
+                            modifier = Modifier.testTag("vault_search_toggle_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Search vault",
+                                tint = if (searchExpanded) accentColor else palette.inkPrimary
+                            )
+                        }
+                        IconButton(
+                            onClick = { showInfoDialog = true },
+                            modifier = Modifier.testTag("vault_info_button")
+                        ) {
+                            Icon(Icons.Rounded.Info, contentDescription = "Vault settings", tint = palette.inkPrimary)
+                        }
                     }
                 }
             }
 
-            HorizontalDivider(color = palette.lineSubtle, thickness = 0.8.dp)
+            if (unlockedVisible) {
+                HorizontalDivider(color = palette.lineSubtle, thickness = 0.8.dp)
+            }
 
             if (isBusy) {
                 Row(
@@ -366,6 +346,7 @@ fun PrivateVaultScreen(
                     lockoutRemainingMs = lockoutRemainingMs,
                     biometricEnabled = vaultBiometricEnabled,
                     biometricAvailable = biometricAvailable,
+                    hasRecoverySecret = hasRecoverySecret,
                     accentColor = accentColor,
                     onSetupComplete = { pin, recovery ->
                         onClearError()
@@ -462,36 +443,66 @@ fun PrivateVaultScreen(
                     }
                 }
 
-                if (vaultVideos.isEmpty()) {
-                    Column(
+                // Zynk vaultSubBarBlock: count summary + Sort button + indented divider
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 24.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .padding(horizontal = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(68.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(palette.accentSoft),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.Shield, contentDescription = null, tint = accentColor, modifier = Modifier.size(34.dp))
-                        }
-                        Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            text = if (vaultSearchQuery.isNotBlank()) "No Matching Videos" else "Vault Is Empty",
-                            fontFamily = InterFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 19.sp,
-                            color = palette.inkPrimary
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "Tap + to encrypt videos with hardware-backed AES-256-CTR. Playback streams directly in memory with zero disk decryption.",
+                            text = "${vaultVideos.size} ${if (vaultVideos.size == 1) "video" else "videos"}",
                             fontFamily = InterFamily,
                             fontSize = 13.sp,
+                            color = palette.inkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { showSortSheet = true }
+                                .padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 8.dp)
+                                .testTag("vault_sort_button"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                contentDescription = "Sort",
+                                tint = palette.inkSecondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Sort: ${vaultSortOrder.shortLabel}",
+                                fontFamily = InterFamily,
+                                fontSize = 13.5.sp,
+                                color = palette.inkSecondary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    HorizontalDivider(
+                        color = palette.lineSubtle,
+                        thickness = 0.8.dp,
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
+                }
+
+                if (vaultVideos.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = 96.dp),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        Text(
+                            text = if (vaultSearchQuery.isNotBlank()) "No matching videos" else "No private videos yet",
+                            fontFamily = InterFamily,
+                            fontSize = 14.5.sp,
                             color = palette.inkSecondary,
                             textAlign = TextAlign.Center
                         )
@@ -628,7 +639,7 @@ fun PrivateVaultScreen(
             }
         }
 
-        // + FAB when unlocked
+        // + FAB matching Zynk 52dp size/position with KinoX accent theme
         if (!isVaultLocked && hasVaultPin && !isSelectionMode && !showSortSheet && !showAddOptionsSheet && !showLibraryPickerSheet && actionItem == null) {
             Box(
                 modifier = Modifier
@@ -636,7 +647,7 @@ fun PrivateVaultScreen(
                     .windowInsetsPadding(WindowInsets.navigationBars)
                     .padding(end = 20.dp, bottom = 20.dp)
                     .shadow(6.dp, RoundedCornerShape(16.dp))
-                    .size(56.dp)
+                    .size(52.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(accentColor)
                     .clickable { showAddOptionsSheet = true }
@@ -645,9 +656,9 @@ fun PrivateVaultScreen(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
-                    contentDescription = "Import videos to vault",
+                    contentDescription = "Lock videos",
                     tint = onAccentColor(accentColor),
-                    modifier = Modifier.size(26.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
         }
@@ -735,17 +746,30 @@ fun PrivateVaultScreen(
                             enabled = biometricAvailable || vaultBiometricEnabled,
                             accentColor = accentColor,
                             onCheckedChange = { wantOn ->
-                                if (!wantOn && fragActivity != null && biometricAvailable) {
-                                    BiometricHelper.promptBiometric(
-                                        activity = fragActivity,
-                                        title = "Disable Vault Biometric",
-                                        subtitle = "Confirm biometric to turn off",
-                                        negativeButtonText = "Cancel",
-                                        onSuccess = { onToggleVaultBiometric(false) },
-                                        onCancelOrError = {}
-                                    )
+                                if (wantOn) {
+                                    if (fragActivity != null && biometricAvailable) {
+                                        BiometricHelper.promptBiometric(
+                                            activity = fragActivity,
+                                            title = "Enable Vault Biometric",
+                                            subtitle = "Confirm biometric to turn on fingerprint/face unlock",
+                                            negativeButtonText = "Cancel",
+                                            onSuccess = { onToggleVaultBiometric(true) },
+                                            onCancelOrError = {}
+                                        )
+                                    }
                                 } else {
-                                    onToggleVaultBiometric(wantOn)
+                                    if (fragActivity != null && biometricAvailable) {
+                                        BiometricHelper.promptBiometric(
+                                            activity = fragActivity,
+                                            title = "Disable Vault Biometric",
+                                            subtitle = "Confirm biometric to turn off",
+                                            negativeButtonText = "Cancel",
+                                            onSuccess = { onToggleVaultBiometric(false) },
+                                            onCancelOrError = {}
+                                        )
+                                    } else {
+                                        onToggleVaultBiometric(false)
+                                    }
                                 }
                             }
                         )
@@ -802,7 +826,7 @@ fun PrivateVaultScreen(
                         Text("4 digits", fontFamily = InterFamily, fontSize = 12.sp, color = palette.inkSecondary)
                     }
                     Text(
-                        "NXC2 AES-256-CTR • Hardware KeyStore • Zero-disk streaming into libmpv • Restores to Movies/Zynk Vault.",
+                        "NXC2 AES-256-CTR • Hardware KeyStore • Zero-disk streaming into libmpv • Restores to Movies/KinoX Vault.",
                         fontFamily = InterFamily,
                         fontSize = 11.5.sp,
                         color = palette.inkSecondary
@@ -1412,7 +1436,7 @@ private fun VaultAddOptionsSheet(
                         color = palette.inkPrimary
                     )
                     Text(
-                        text = "Import via system Android photo picker",
+                        text = "Copies encrypted video into Vault (original stays in Gallery)",
                         fontFamily = InterFamily,
                         fontSize = 12.sp,
                         color = palette.inkSecondary

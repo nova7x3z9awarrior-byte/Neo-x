@@ -6,7 +6,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,10 +42,8 @@ import com.example.data.local.VaultVideoEntity
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaSelectionCheckbox
 import com.example.ui.theme.NexaTheme
-import com.example.ui.theme.onAccentColor
 import com.example.utils.formatDurationMs
 import com.example.utils.formatFileSize
-import com.example.utils.formatResolutionTag
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -68,14 +64,11 @@ internal fun VaultVideoRow(
         value = loadThumbnail(item)
     }
 
-    val durationText = remember(item.durationMs) {
-        if (item.durationMs > 0L) formatDurationMs(item.durationMs) else ""
-    }
-    val resTag = remember(item.width, item.height) {
-        formatResolutionTag(item.width, item.height)
-    }
-    val sizeText = remember(item.sizeBytes) {
-        if (item.sizeBytes > 0L) formatFileSize(item.sizeBytes) else ""
+    val metaText = remember(item.durationMs, item.sizeBytes) {
+        buildList {
+            if (item.durationMs > 0L) add(formatDurationMs(item.durationMs))
+            if (item.sizeBytes > 0L) add(formatFileSize(item.sizeBytes))
+        }.joinToString(" • ").ifEmpty { "Encrypted" }
     }
 
     Row(
@@ -90,11 +83,12 @@ internal fun VaultVideoRow(
             .testTag("vault_row_${item.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        // Clean Zynk-style thumbnail: 96x56dp, NO play icon overlay, NO quality badge
         Box(
             modifier = Modifier
-                .width(108.dp)
-                .height(62.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .width(96.dp)
+                .height(56.dp)
+                .clip(RoundedCornerShape(8.dp))
                 .background(palette.thumbBg),
             contentAlignment = Alignment.Center
         ) {
@@ -110,84 +104,34 @@ internal fun VaultVideoRow(
                     imageVector = Icons.Rounded.Lock,
                     contentDescription = null,
                     tint = palette.inkSecondary,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
-            }
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.62f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-            if (durationText.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(4.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(Color.Black.copy(alpha = 0.78f))
-                        .padding(horizontal = 5.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = durationText,
-                        fontFamily = InterFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp,
-                        color = Color.White,
-                        maxLines = 1
-                    )
-                }
             }
         }
 
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(14.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = item.title,
                 fontFamily = InterFamily,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Normal,
                 fontSize = 14.5.sp,
+                lineHeight = 19.sp,
                 color = palette.inkPrimary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(4.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (resTag.isNotBlank()) {
-                    Text(
-                        text = resTag,
-                        fontFamily = InterFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 9.5.sp,
-                        color = onAccentColor(accentColor),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(accentColor)
-                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
-                    )
-                }
-                Text(
-                    text = if (sizeText.isNotEmpty()) "$sizeText • Encrypted" else "Encrypted",
-                    fontFamily = InterFamily,
-                    fontWeight = FontWeight.Normal,
-                    fontSize = 12.sp,
-                    color = palette.inkSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                text = metaText,
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.Normal,
+                fontSize = 12.sp,
+                color = palette.inkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
 
         Spacer(modifier = Modifier.width(6.dp))

@@ -77,6 +77,7 @@ import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -109,6 +110,7 @@ fun PlayerScreen(
     settings: PlayerSettings,
     accentColor: Color,
     isInPipMode: Boolean,
+    pausedByAppLock: Boolean = false,
     bookmarks: List<BookmarkEntity>,
     playlists: List<PlaylistWithCount>,
     onNextVideo: () -> Unit,
@@ -151,7 +153,7 @@ fun PlayerScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
     val currentVideo = queue.currentVideo ?: return
-    val isVaultItem = remember(currentVideo.uri) { currentVideo.uri.contains("/vault_play/") }
+    val isVaultItem = remember(currentVideo.uri) { isVaultPlaybackUri(currentVideo.uri) }
 
     val latestOnSaveProgress by rememberUpdatedState(onSaveProgress)
     val latestOnSaveBrightness by rememberUpdatedState(onSaveBrightness)
@@ -354,7 +356,17 @@ fun PlayerScreen(
         }
     }
 
+    fun closeFromSleepTimer() {
+        saveCurrentProgress(force = true)
+        if (settings.rememberBrightness) onSaveBrightness(currentBrightness)
+        onExitPlayer()
+    }
+
     fun enterPipMode() {
+        if (isVaultItem) {
+            hudState.showBadge("PiP blocked for Vault videos")
+            return
+        }
         activeSheet = ActivePlayerSheet.NONE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
             val rawW = playbackState.stats.width.takeIf { it > 0 } ?: 16
@@ -446,12 +458,30 @@ fun PlayerScreen(
             }
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             if (latestRememberBrightness) latestOnSaveBrightness(latestBrightness)
-            if (activeWatchSeconds >= 30) {
+            if (!isVaultItem && activeWatchSeconds >= 30) {
                 latestOnLogWatchMinutes(1)
                 activeWatchSeconds = 0
             }
             saveCurrentProgress(force = true)
             mpvView.releaseEngine()
+        }
+    }
+
+    DisposableEffect(isVaultItem, activity) {
+        val win = activity?.window
+        if (isVaultItem) {
+            win?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            win?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            win?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    LaunchedEffect(pausedByAppLock) {
+        if (pausedByAppLock) {
+            mpvView.setPaused(true)
         }
     }
 
@@ -546,14 +576,14 @@ fun PlayerScreen(
 
     LaunchedEffect(currentVideo.uri) {
         val startAtSec = when (settings.resumeMode) {
-            ResumeMode.ALWAYS, ResumeMode.ASK -> {
+            ResumeMode.ALWAYS -> {
                 if (shouldResumeFromPosition(currentVideo.lastPositionMs, currentVideo.durationMs)) {
                     currentVideo.lastPositionMs / 1000.0
                 } else {
                     0.0
                 }
             }
-            ResumeMode.NEVER -> 0.0
+            ResumeMode.ASK, ResumeMode.NEVER -> 0.0
         }
         // Apply known orientation before heavy media loading so rotation animates smoothly on first launch
         if (!isMinimized && !hasManualOrientationOverride && activity != null) {
@@ -671,6 +701,80 @@ fun PlayerScreen(
         }
     }
 
+    var autoLoadedSubForUri by remember(currentVideo.uri) { mutableStateOf(false) }
+    LaunchedEffect(currentVideo.uri, playbackState.isFileLoaded, settings.autoLoadSubtitles) {
+        if (isVaultItem || !settings.autoLoadSubtitles || !playbackState.isFileLoaded || autoLoadedSubForUri) {
+            return@LaunchedEffect
+        }
+        autoLoadedSubForUri = true
+        if (mpvView.playbackState.value.tracks.any { it.type == "sub" && it.isExternal }) {
+            return@LaunchedEffect
+        }
+        val videoUri = runCatching { Uri.parse(currentVideo.uri) }.getOrNull() ?: return@LaunchedEffect
+        val subExtensions = setOf("srt", "ass", "ssa", "vtt", "sub")
+        val candidateSubUris = withContext(Dispatchers.IO) {
+            val found = mutableListOf<Uri>()
+            when {
+                videoUri.scheme.equals("file", ignoreCase = true) -> {
+                    val videoFile = videoUri.path?.let(::File)
+                    val parent = videoFile?.parentFile
+                    if (videoFile != null && parent != null && parent.isDirectory) {
+                        val baseName = videoFile.nameWithoutExtension
+                        parent.listFiles()
+                            ?.filter { file ->
+                                file.isFile &&
+                                    file.extension.lowercase() in subExtensions &&
+                                    (file.nameWithoutExtension.equals(baseName, ignoreCase = true) ||
+                                        file.nameWithoutExtension.startsWith("$baseName.", ignoreCase = true))
+                            }
+                            ?.sortedBy { it.name.length }
+                            ?.forEach { found.add(Uri.fromFile(it)) }
+                    }
+                }
+                currentVideo.folderUri?.startsWith("content://") == true -> {
+                    val folderDoc = runCatching {
+                        DocumentFile.fromTreeUri(context, Uri.parse(currentVideo.folderUri))
+                    }.getOrNull()
+                    if (folderDoc != null && folderDoc.isDirectory) {
+                        val docName = runCatching {
+                            DocumentFile.fromSingleUri(context, videoUri)?.name
+                        }.getOrNull()
+                        val baseName = (docName ?: currentVideo.title).substringBeforeLast('.')
+                        folderDoc.listFiles()
+                            .filter { doc ->
+                                val name = doc.name.orEmpty()
+                                val ext = name.substringAfterLast('.', "").lowercase()
+                                val stem = name.substringBeforeLast('.')
+                                doc.isFile &&
+                                    ext in subExtensions &&
+                                    (stem.equals(baseName, ignoreCase = true) ||
+                                        stem.startsWith("$baseName.", ignoreCase = true))
+                            }
+                            .sortedBy { it.name?.length ?: Int.MAX_VALUE }
+                            .forEach { found.add(it.uri) }
+                    }
+                }
+            }
+            found
+        }
+        candidateSubUris.forEach { subUri ->
+            mpvView.addExternalSubtitle(subUri)
+        }
+    }
+
+    LaunchedEffect(currentVideo.uri) {
+        if (mpvView.playbackState.value.mpvVolume > 100) {
+            mpvView.setMpvVolume(100)
+        }
+    }
+
+    LaunchedEffect(settings.volumeBoostEnabled, settings.maxVolumeLimit, playbackState.mpvVolume) {
+        val allowedMax = if (settings.volumeBoostEnabled) settings.maxVolumeLimit.coerceIn(100, 200) else 100
+        if (playbackState.mpvVolume > allowedMax) {
+            mpvView.setMpvVolume(allowedMax)
+        }
+    }
+
     LaunchedEffect(
         currentVideo.uri,
         playbackState.isPaused,
@@ -688,7 +792,7 @@ fun PlayerScreen(
                 if (activeWatchSeconds >= 60) {
                     val mins = activeWatchSeconds / 60
                     activeWatchSeconds %= 60
-                    latestOnLogWatchMinutes(mins)
+                    if (!isVaultItem) latestOnLogWatchMinutes(mins)
                 }
             }
         }
@@ -699,7 +803,7 @@ fun PlayerScreen(
         if (sleepAtEndOfVideo) {
             sleepAtEndOfVideo = false
             mpvView.setPaused(true)
-            if (sleepAction == SleepTimerAction.PAUSE_AND_CLOSE) exitSafely()
+            if (sleepAction == SleepTimerAction.PAUSE_AND_CLOSE) closeFromSleepTimer()
             return@LaunchedEffect
         }
         if ((playbackState.loopMode == LoopMode.ALL || settings.autoPlayNextEnabled) && queue.hasNext) {
@@ -727,7 +831,7 @@ fun PlayerScreen(
         if (mins <= 0) {
             sleepTimerMinutes = null
             mpvView.setPaused(true)
-            if (sleepAction == SleepTimerAction.PAUSE_AND_CLOSE) exitSafely()
+            if (sleepAction == SleepTimerAction.PAUSE_AND_CLOSE) closeFromSleepTimer()
         } else {
             delay(60_000L)
             sleepTimerMinutes = mins - 1
@@ -876,10 +980,16 @@ fun PlayerScreen(
                     .padding(top = 92.dp)
             )
 
+            val activeTransportOffsetX = if (isCustomizingHud) {
+                draftHudLayout.transport.offsetXDp
+            } else {
+                settings.hudLayout.transport.offsetXDp
+            }
             GestureOverlayHost(
                 hudState = hudState,
                 durationSec = playbackState.durationSec,
-                accentColor = accentColor
+                accentColor = accentColor,
+                transportOffsetXDp = activeTransportOffsetX
             )
         }
 
@@ -984,9 +1094,11 @@ fun PlayerScreen(
             }
         )
 
-        // Floating 3-part Start Over pill (lifts automatically above bottom controls & supports live HUD customization)
+        // Floating 3-part Start Over / Resume pill (lifts automatically above bottom controls & supports live HUD customization)
         val activeHudLayout = if (isCustomizingHud) draftHudLayout else settings.hudLayout
         val startOverT = activeHudLayout.startOver
+        val isResumePrompt = settings.resumeMode == ResumeMode.ASK
+        val effectiveStartOverTranslationYDp = if (isOsdShowing) startOverT.offsetYDp else minOf(startOverT.offsetYDp, 6f)
         val showStartOverNow = !isLocked && !isInPipMode && (
             (showStartOverPill && activeSheet == ActivePlayerSheet.NONE) || isCustomizingHud
         )
@@ -996,9 +1108,14 @@ fun PlayerScreen(
                 if (currentVideo.lastPositionMs >= 2_000L) currentVideo.lastPositionMs else 83_000L
             ),
             accentColor = accentColor,
+            isResumePrompt = isResumePrompt,
             onStartOver = {
                 if (isCustomizingHud) return@StartOverFloatingPill
-                mpvView.seekTo(0.0)
+                if (isResumePrompt) {
+                    mpvView.seekTo((currentVideo.lastPositionMs / 1000.0).coerceAtLeast(0.0))
+                } else {
+                    mpvView.seekTo(0.0)
+                }
                 showStartOverPill = false
                 bumpInteraction()
             },
@@ -1025,7 +1142,7 @@ fun PlayerScreen(
                     scaleX = startOverT.scale
                     scaleY = startOverT.scale
                     translationX = with(density) { startOverT.offsetXDp.dp.toPx() }
-                    translationY = with(density) { startOverT.offsetYDp.dp.toPx() }
+                    translationY = with(density) { effectiveStartOverTranslationYDp.dp.toPx() }
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 1f)
                 }
         )
@@ -1202,7 +1319,12 @@ fun PlayerScreen(
             },
             onSelectSleepEndOfVideo = {
                 sleepTimerMinutes = null
-                sleepAtEndOfVideo = !sleepAtEndOfVideo
+                val next = !sleepAtEndOfVideo
+                sleepAtEndOfVideo = next
+                if (next && playbackState.loopMode == LoopMode.ONE) {
+                    mpvView.setLoopMode(LoopMode.OFF)
+                    hudState.showBadge("Loop disabled for Sleep Timer")
+                }
             },
             onSetAbA = { mpvView.setABRepeatA() },
             onSetAbB = { mpvView.setABRepeatB() },
@@ -1259,10 +1381,12 @@ fun PlayerScreen(
 private fun BoxScope.GestureOverlayHost(
     hudState: GestureHudState,
     durationSec: Double,
-    accentColor: Color
+    accentColor: Color,
+    transportOffsetXDp: Float = 0f
 ) {
     val type = hudState.type
     val tick = hudState.eventTick
+    val density = LocalDensity.current
 
     LaunchedEffect(tick, type) {
         if (type == GestureHudType.DOUBLE_TAP_REW ||
@@ -1275,6 +1399,21 @@ private fun BoxScope.GestureOverlayHost(
         }
     }
 
+    val topPillModifier = Modifier
+        .align(Alignment.TopCenter)
+        .windowInsetsPadding(
+            WindowInsets.navigationBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+                .only(WindowInsetsSides.Horizontal)
+        )
+        .windowInsetsPadding(
+            WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+                .only(WindowInsetsSides.Top)
+        )
+        .padding(top = 42.dp)
+        .graphicsLayer {
+            translationX = with(density) { transportOffsetXDp.dp.toPx() }
+        }
+
     when (type) {
         GestureHudType.NONE -> Unit
         GestureHudType.BRIGHTNESS -> {
@@ -1282,10 +1421,7 @@ private fun BoxScope.GestureOverlayHost(
                 isBrightness = true,
                 percentValue = hudState.intValue,
                 accentColor = accentColor,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout))
-                    .padding(top = 48.dp)
+                modifier = topPillModifier
             )
         }
         GestureHudType.VOLUME -> {
@@ -1293,10 +1429,7 @@ private fun BoxScope.GestureOverlayHost(
                 isBrightness = false,
                 percentValue = hudState.intValue,
                 accentColor = accentColor,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout))
-                    .padding(top = 48.dp)
+                modifier = topPillModifier
             )
         }
         GestureHudType.DOUBLE_TAP_REW -> {
@@ -1375,8 +1508,11 @@ private fun saveBitmapToMediaStore(context: Context, bitmap: Bitmap, title: Stri
     }.getOrDefault(false)
 }
 
+private fun isVaultPlaybackUri(uriString: String): Boolean =
+    uriString.contains("/vault_play/") || uriString.contains(".vault/")
+
 private fun resolveSafeShareUri(context: Context, uriString: String): Uri? {
-    if (uriString.contains("/vault_play/")) return null
+    if (isVaultPlaybackUri(uriString)) return null
     val parsed = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
     if (parsed.scheme.equals("content", ignoreCase = true)) return parsed
     if (parsed.scheme.equals("file", ignoreCase = true)) {

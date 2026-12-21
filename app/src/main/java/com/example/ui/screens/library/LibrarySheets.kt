@@ -194,6 +194,7 @@ internal fun ItemActionBottomSheet(
     onMoveToVault: () -> Unit,
     onHide: () -> Unit,
     onDelete: () -> Unit,
+    deleteLabel: String = "Delete",
     onDismiss: () -> Unit
 ) {
     val palette = NexaTheme.colors
@@ -333,7 +334,7 @@ internal fun ItemActionBottomSheet(
             )
             SheetActionRow(
                 icon = Icons.Rounded.DeleteOutline,
-                label = "Delete",
+                label = deleteLabel,
                 labelColor = palette.danger,
                 iconTint = palette.danger,
                 onClick = { onDismiss(); onDelete() }

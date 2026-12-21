@@ -209,7 +209,7 @@ class KinoXMpvView @JvmOverloads constructor(
         mpv.setOptionString("sub-bold", if (initialSubBold) "yes" else "no")
         mpv.setOptionString("sub-border-size", "3")
         mpv.setOptionString("sub-shadow-offset", "1")
-        mpv.setOptionString("tls-verify", "no")
+        mpv.setOptionString("tls-verify", "yes")
         mpv.setOptionString("load-scripts", "no")
         mpv.setOptionString("force-window", "no")
     }
@@ -595,11 +595,23 @@ class KinoXMpvView @JvmOverloads constructor(
         refreshTracks()
     }
 
+    private fun openReadFd(uri: Uri): ParcelFileDescriptor? {
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            val path = uri.path
+            if (!path.isNullOrBlank()) {
+                runCatching {
+                    ParcelFileDescriptor.open(File(path), ParcelFileDescriptor.MODE_READ_ONLY)
+                }.getOrNull()?.let { return it }
+            }
+        }
+        return runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")
+        }.getOrNull()
+    }
+
     fun addExternalSubtitle(uri: Uri): Boolean {
         if (!isEngineInitialized || isDestroyed) return false
-        val pfd = runCatching {
-            context.contentResolver.openFileDescriptor(uri, "r")
-        }.getOrNull() ?: return false
+        val pfd = openReadFd(uri) ?: return false
         externalSubPfds.add(pfd)
         val ok = synchronized(mpvLock) {
             if (!isEngineInitialized || isDestroyed) return@synchronized false
@@ -611,9 +623,7 @@ class KinoXMpvView @JvmOverloads constructor(
 
     fun addExternalAudio(uri: Uri): Boolean {
         if (!isEngineInitialized || isDestroyed) return false
-        val pfd = runCatching {
-            context.contentResolver.openFileDescriptor(uri, "r")
-        }.getOrNull() ?: return false
+        val pfd = openReadFd(uri) ?: return false
         externalAudioPfds.add(pfd)
         val ok = synchronized(mpvLock) {
             if (!isEngineInitialized || isDestroyed) return@synchronized false

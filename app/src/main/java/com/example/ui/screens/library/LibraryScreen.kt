@@ -314,14 +314,21 @@ fun LibraryScreen(
                             if (isFolderSelectionMode) {
                                 val targets = folders.filter { it.treeUri in selectedFolderUris }
                                 val totalFiles = targets.sumOf { it.videoCount }
-                                deleteConfirmAction = "$totalFiles files will be permanently deleted from your library." to {
+                                deleteConfirmAction = "$totalFiles video(s) will be removed from your KinoX library (device files stay untouched)." to {
                                     onDeleteFoldersBatch(targets)
                                     selectedFolderUris = emptySet()
                                 }
+                            } else if (selectedPlaylist != null) {
+                                val targets = currentVisibleVideos.filter { it.uri in selectedVideoUris }
+                                val msg = "Remove ${targets.size} video(s) from \"${selectedPlaylist.name}\"?"
+                                deleteConfirmAction = msg to {
+                                    targets.forEach { onRemoveVideoFromPlaylist(selectedPlaylist.id, it.uri) }
+                                    selectedVideoUris = emptySet()
+                                }
                             } else {
                                 val targets = currentVisibleVideos.filter { it.uri in selectedVideoUris }
-                                val msg = if (targets.size == 1) "1 file will be permanently deleted from your library."
-                                else "${targets.size} files will be permanently deleted from your library."
+                                val msg = if (targets.size == 1) "1 video will be removed from your KinoX library (device file stays untouched)."
+                                else "${targets.size} videos will be removed from your KinoX library (device files stay untouched)."
                                 deleteConfirmAction = msg to {
                                     onDeleteVideosBatch(targets)
                                     selectedVideoUris = emptySet()
@@ -468,8 +475,16 @@ fun LibraryScreen(
                                     )
                                     val totalBytes = folderSizesBytes[selectedFolder.treeUri] ?: 0L
                                     val sizeLabel = if (totalBytes > 0L) " · ${formatFileSize(totalBytes)}" else ""
+                                    val totalInFolder = remember(rawVideos, selectedFolder.treeUri) {
+                                        rawVideos.count { it.folderUri == selectedFolder.treeUri }
+                                    }
+                                    val countText = if (searchQuery.isNotBlank()) {
+                                        "${folderVideos.size} of $totalInFolder videos$sizeLabel"
+                                    } else {
+                                        "${folderVideos.size} videos$sizeLabel"
+                                    }
                                     Text(
-                                        text = "${folderVideos.size} videos$sizeLabel",
+                                        text = countText,
                                         fontFamily = InterFamily,
                                         fontWeight = FontWeight.Normal,
                                         fontSize = 12.sp,
@@ -1206,17 +1221,27 @@ fun LibraryScreen(
                         }
                     }
                 },
+                deleteLabel = if (selectedPlaylist != null && target is ActionSheetTarget.VideoTarget) {
+                    "Remove from playlist"
+                } else {
+                    "Remove from library"
+                },
                 onDelete = {
                     when (target) {
                         is ActionSheetTarget.FolderTarget -> {
-                            deleteConfirmAction = "${target.folder.videoCount} file(s) from ${target.folder.name} will be removed from your library." to {
+                            deleteConfirmAction = "${target.folder.videoCount} video(s) from ${target.folder.name} will be removed from your KinoX library (device files stay untouched)." to {
                                 onRemoveFolder(target.folder)
                             }
                         }
                         is ActionSheetTarget.VideoTarget -> {
-                            deleteConfirmAction = "\"${target.video.title}\" will be removed from your library." to {
-                                if (selectedPlaylist != null) onRemoveVideoFromPlaylist(selectedPlaylist.id, target.video.uri)
-                                else onRemoveVideo(target.video)
+                            if (selectedPlaylist != null) {
+                                deleteConfirmAction = "Remove \"${target.video.title}\" from \"${selectedPlaylist.name}\"?" to {
+                                    onRemoveVideoFromPlaylist(selectedPlaylist.id, target.video.uri)
+                                }
+                            } else {
+                                deleteConfirmAction = "\"${target.video.title}\" will be removed from your KinoX library (device file stays untouched)." to {
+                                    onRemoveVideo(target.video)
+                                }
                             }
                         }
                     }

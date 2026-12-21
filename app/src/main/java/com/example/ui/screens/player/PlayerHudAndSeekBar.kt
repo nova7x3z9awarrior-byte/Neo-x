@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
@@ -218,21 +219,21 @@ internal fun TopVolumeBrightnessPill(
         modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(Color(0xFF1F1F23).copy(alpha = 0.56f))
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
             .testTag(if (isBrightness) "top_brightness_pill" else "top_volume_pill"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = if (isBrightness) "Brightness" else "Volume",
             tint = Color.White,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(14.dp)
         )
         Text(
             text = "$percentValue%",
             style = MaterialTheme.typography.labelLarge.copy(
-                fontSize = 13.5.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 0.1.sp
             ),
@@ -313,6 +314,7 @@ internal fun StartOverFloatingPill(
     visible: Boolean,
     savedTimeLabel: String,
     accentColor: Color,
+    isResumePrompt: Boolean = false,
     onStartOver: () -> Unit,
     onOpenResumeSettings: () -> Unit,
     onDismiss: () -> Unit,
@@ -336,13 +338,13 @@ internal fun StartOverFloatingPill(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(
-                imageVector = Icons.Rounded.Refresh,
+                imageVector = if (isResumePrompt) Icons.Rounded.PlayArrow else Icons.Rounded.Refresh,
                 contentDescription = null,
                 tint = accentColor,
                 modifier = Modifier.size(16.dp)
             )
             Text(
-                text = "Start over",
+                text = if (isResumePrompt) "Resume" else "Start over",
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                 color = InkPrimary,
                 maxLines = 1,

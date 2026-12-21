@@ -452,6 +452,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     fun unhideAllHiddenItems() {
         viewModelScope.launch {
             runCatching { preferences.clearAllHidden() }
+            scanDeviceFolders()
         }
     }
 
@@ -630,8 +631,8 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
             when (val outcome = runCatching { repository.moveVideosToVaultBatch(videos) }
                 .getOrDefault(MediaRepository.VaultBatchMoveOutcome.Failed)) {
                 is MediaRepository.VaultBatchMoveOutcome.Success -> {
-                    _vaultError.value = if (!outcome.originalDeleted && videos.any { it.uri.startsWith("content://") }) {
-                        "Encrypted ${outcome.movedCount} video(s) into Vault; originals remain in Gallery."
+                    _vaultError.value = if (!outcome.originalDeleted) {
+                        "Encrypted ${outcome.movedCount} video(s) into Vault; original file(s) could not be deleted from device."
                     } else null
                 }
                 is MediaRepository.VaultBatchMoveOutcome.PendingDelete -> {
@@ -656,13 +657,14 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setupVaultPin(pin: String, recoverySecret: String) {
+    fun setupVaultPin(pin: String, recoverySecret: String?) {
         viewModelScope.launch {
             _isVaultBusy.value = true
             try {
-                val ok = runCatching { vaultManager.setupPinAndUnlock(pin, recoverySecret) }.getOrDefault(false)
+                val cleanRecovery = recoverySecret?.trim()?.takeIf { it.isNotEmpty() }
+                val ok = runCatching { vaultManager.setupPinAndUnlock(pin, cleanRecovery) }.getOrDefault(false)
                 _isVaultLocked.value = !ok
-                _vaultError.value = if (ok) null else "Enter a 4-digit PIN and a recovery key (4+ characters)."
+                _vaultError.value = if (ok) null else "Enter a 4-digit PIN (recovery key must be 4+ characters if set)."
                 if (ok) runCatching { processPendingVaultVideoIfAny() }
             } finally {
                 _isVaultBusy.value = false
@@ -701,6 +703,18 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 _isVaultBusy.value = false
             }
+        }
+    }
+
+    fun verifyVaultPin(pin: String, onResult: (VaultAuthResult) -> Unit) {
+        viewModelScope.launch {
+            val result = runCatching { vaultManager.verifyPinOnly(pin) }
+                .getOrDefault(VaultAuthResult.KeystoreError)
+            if (result is VaultAuthResult.LockedOut) {
+                _vaultLockoutRemainingMs.value = vaultManager.getRemainingLockoutMs()
+                    .coerceAtLeast(result.remainingSeconds * 1000L)
+            }
+            onResult(result)
         }
     }
 
@@ -898,7 +912,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
                 _vaultError.value = if (restored == 0) {
                     "Failed to restore selected videos."
                 } else {
-                    "Restored $restored video(s) to Movies/Zynk Vault."
+                    "Restored $restored video(s) to Movies/KinoX Vault."
                 }
             } finally {
                 _isVaultBusy.value = false
@@ -932,7 +946,12 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     fun startPlayback(video: VideoEntity, queueList: List<VideoEntity>, audioOnly: Boolean = false) {
         val list = if (queueList.isEmpty()) listOf(video) else queueList
         val idx = list.indexOfFirst { it.uri == video.uri }.coerceAtLeast(0)
-        _playbackQueue.value = ActivePlaybackQueue(items = list, currentIndex = idx, startAudioOnly = audioOnly)
+        _playbackQueue.value = ActivePlaybackQueue(
+            items = list,
+            currentIndex = idx,
+            startAudioOnly = audioOnly,
+            isBackgroundMinimized = audioOnly
+        )
     }
 
     fun playNextInQueue(): VideoEntity? {

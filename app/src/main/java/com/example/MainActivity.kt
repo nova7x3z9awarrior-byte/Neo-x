@@ -23,6 +23,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -138,13 +139,18 @@ class MainActivity : FragmentActivity() {
             val activeBookmarks by viewModel.activeVideoBookmarks.collectAsStateWithLifecycle()
             val playlists by viewModel.playlists.collectAsStateWithLifecycle()
             var pendingOpenSettings by remember { mutableStateOf(false) }
+            var isBottomBarVisible by remember { mutableStateOf(true) }
 
             var appUnlocked by remember { mutableStateOf(false) }
             var appLockError by remember { mutableStateOf<String?>(null) }
             var startedCount by remember { mutableIntStateOf(0) }
             var suppressNextAutoLock by remember { mutableStateOf(false) }
 
-            val latestIsPlaying by rememberUpdatedState(playbackQueue != null)
+            val latestIsVaultPlaying by rememberUpdatedState(
+                playbackQueue?.currentVideo?.uri?.let {
+                    it.contains("/vault_play/") || it.contains(".vault/")
+                } == true
+            )
             val latestIsInPip by rememberUpdatedState(isInPipMode)
             val latestAppLockEnabled by rememberUpdatedState(settings.appLockEnabled)
 
@@ -193,8 +199,11 @@ class MainActivity : FragmentActivity() {
                             startedCount = (startedCount - 1).coerceAtLeast(0)
                             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
                             val screenOff = pm?.isInteractive == false
-                            if (!suppressNextAutoLock && !latestIsPlaying && !latestIsInPip && (startedCount == 0 || screenOff)) {
+                            if (!suppressNextAutoLock && !latestIsInPip && (startedCount == 0 || screenOff)) {
                                 viewModel.lockVault()
+                                if (latestIsVaultPlaying) {
+                                    viewModel.closePlayer()
+                                }
                                 if (latestAppLockEnabled) {
                                     appUnlocked = false
                                 }
@@ -273,29 +282,9 @@ class MainActivity : FragmentActivity() {
                         sharedVideoImageLoader = sharedVideoImageLoader,
                         openSettingsTrigger = pendingOpenSettings,
                         onSettingsTriggerConsumed = { pendingOpenSettings = false },
-                        onSuppressNextAutoLock = { suppressNextAutoLock = true }
+                        onSuppressNextAutoLock = { suppressNextAutoLock = true },
+                        onBottomBarVisibilityChange = { isBottomBarVisible = it }
                     )
-
-                    if (needsAppGate && playbackQueue == null) {
-                        AppLockGateOverlay(
-                            accentColor = accentColor,
-                            errorMessage = appLockError,
-                            onUnlockClick = {
-                                appLockError = null
-                                BiometricHelper.promptBiometric(
-                                    activity = this@MainActivity,
-                                    title = "Unlock KinoX",
-                                    subtitle = "Confirm biometric to continue",
-                                    negativeButtonText = "Cancel",
-                                    onSuccess = {
-                                        appUnlocked = true
-                                        appLockError = null
-                                    },
-                                    onCancelOrError = { err -> appLockError = err }
-                                )
-                            }
-                        )
-                    }
 
                     // Fullscreen libmpv PlayerScreen synced to active theme accentColor
                     val activeQueue = playbackQueue
@@ -305,6 +294,7 @@ class MainActivity : FragmentActivity() {
                             settings = settings,
                             accentColor = accentColor,
                             isInPipMode = isInPipMode,
+                            pausedByAppLock = needsAppGate,
                             bookmarks = activeBookmarks,
                             playlists = playlists,
                             onNextVideo = { viewModel.playNextInQueue() },
@@ -362,7 +352,12 @@ class MainActivity : FragmentActivity() {
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
                                     .windowInsetsPadding(WindowInsets.navigationBars)
-                                    .padding(horizontal = 12.dp, vertical = 68.dp)
+                                    .padding(
+                                        start = 12.dp,
+                                        end = 12.dp,
+                                        top = 8.dp,
+                                        bottom = if (isBottomBarVisible) 68.dp else 12.dp
+                                    )
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(palette.surfaceElevated)
                                     .border(1.dp, palette.borderPopover, RoundedCornerShape(16.dp))
@@ -406,6 +401,27 @@ class MainActivity : FragmentActivity() {
                                 }
                             }
                         }
+                    }
+
+                    if (needsAppGate) {
+                        AppLockGateOverlay(
+                            accentColor = accentColor,
+                            errorMessage = appLockError,
+                            onUnlockClick = {
+                                appLockError = null
+                                BiometricHelper.promptBiometric(
+                                    activity = this@MainActivity,
+                                    title = "Unlock KinoX",
+                                    subtitle = "Confirm biometric to continue",
+                                    negativeButtonText = "Cancel",
+                                    onSuccess = {
+                                        appUnlocked = true
+                                        appLockError = null
+                                    },
+                                    onCancelOrError = { err -> appLockError = err }
+                                )
+                            }
+                        )
                     }
                 }
             }
@@ -455,6 +471,10 @@ private fun AppLockGateOverlay(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.bgPlain)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {}
             .padding(horizontal = 28.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
@@ -519,7 +539,8 @@ private fun MainShell(
     sharedVideoImageLoader: ImageLoader,
     openSettingsTrigger: Boolean,
     onSettingsTriggerConsumed: () -> Unit,
-    onSuppressNextAutoLock: () -> Unit
+    onSuppressNextAutoLock: () -> Unit,
+    onBottomBarVisibilityChange: (Boolean) -> Unit = {}
 ) {
     val palette = NexaTheme.colors
     val context = LocalContext.current
@@ -605,6 +626,10 @@ private fun MainShell(
 
     val showBottomBar = (currentRoute == KinoXRoutes.HOME && selectedFolder == null && selectedPlaylist == null) ||
         currentRoute == KinoXRoutes.ME
+
+    LaunchedEffect(showBottomBar) {
+        onBottomBarVisibilityChange(showBottomBar)
+    }
 
     Scaffold(
         containerColor = palette.bgPlain,
@@ -754,6 +779,14 @@ private fun MainShell(
             }
 
             composable(KinoXRoutes.VAULT) {
+                val hostActivity = LocalContext.current as? Activity
+                DisposableEffect(hostActivity) {
+                    onDispose {
+                        if (hostActivity?.isChangingConfigurations != true) {
+                            viewModel.lockVault()
+                        }
+                    }
+                }
                 PrivateVaultScreen(
                     hasVaultPin = settings.hasVaultPin,
                     isVaultLocked = isVaultLocked,
@@ -791,7 +824,10 @@ private fun MainShell(
                     onClearError = viewModel::clearVaultError,
                     onPickerError = viewModel::reportVaultError,
                     onSuppressNextAutoLock = onSuppressNextAutoLock,
-                    onBack = { navController.popBackStack() }
+                    onBack = {
+                        viewModel.lockVault()
+                        navController.popBackStack()
+                    }
                 )
             }
 

@@ -38,9 +38,13 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -59,11 +63,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import com.example.data.preferences.PlayerSettings
 import com.example.data.vault.BiometricHelper
+import com.example.data.vault.VaultAuthResult
 import com.example.player.ResumeMode
 import com.example.player.SleepTimerAction
 import com.example.player.SubtitleFont
@@ -106,9 +113,10 @@ private enum class SettingsInfoSheet {
 
 private val SubtitleColorHtmlPresets = listOf(
     "White" to "#FFFFFFFF",
-    "Yellow" to "#FFFFE066",
-    "Cyan" to "#FF67E8F9",
-    "Green" to "#FF86EFAC"
+    "Coral" to "#FFFF6B4A",
+    "Yellow" to "#FFFFD166",
+    "Cyan" to "#FF90E0EF",
+    "Silver" to "#FFC7C7CC"
 )
 
 private val SubtitleBgBoxPresets = listOf(
@@ -147,6 +155,9 @@ fun SettingsScreen(
     var activePicker by remember { mutableStateOf<SettingsPickerKey?>(null) }
     var activeInfoSheet by remember { mutableStateOf(SettingsInfoSheet.NONE) }
     var showResetDialog by remember { mutableStateOf(false) }
+    var pendingVaultBioToggle by remember { mutableStateOf<Boolean?>(null) }
+    var vaultBioPinInput by remember { mutableStateOf("") }
+    var vaultBioPinError by remember { mutableStateOf<String?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isStatusError by remember { mutableStateOf(false) }
 
@@ -183,32 +194,32 @@ fun SettingsScreen(
         statusMessage = null
         isStatusError = false
         if (!biometricAvailable) {
-            statusMessage = "No biometric enrolled on this device."
+            if (currentlyEnabled) {
+                onCommit(false)
+            } else {
+                statusMessage = "No biometric enrolled on this device."
+                isStatusError = true
+            }
+            return
+        }
+        if (activity == null) {
+            statusMessage = "Unable to open biometric prompt."
             isStatusError = true
             return
         }
-        if (currentlyEnabled) {
-            if (activity == null) {
-                statusMessage = "Unable to open biometric prompt."
-                isStatusError = true
-                return
-            }
-            BiometricHelper.promptBiometric(
-                activity = activity,
-                title = title,
-                subtitle = subtitle,
-                negativeButtonText = "Cancel",
-                onSuccess = { onCommit(false) },
-                onCancelOrError = { err ->
-                    if (err != null) {
-                        statusMessage = err
-                        isStatusError = true
-                    }
+        BiometricHelper.promptBiometric(
+            activity = activity,
+            title = title,
+            subtitle = subtitle,
+            negativeButtonText = "Cancel",
+            onSuccess = { onCommit(!currentlyEnabled) },
+            onCancelOrError = { err ->
+                if (err != null) {
+                    statusMessage = err
+                    isStatusError = true
                 }
-            )
-        } else {
-            onCommit(true)
-        }
+            }
+        )
     }
 
     Column(
@@ -587,7 +598,7 @@ fun SettingsScreen(
                 if (showSubColor) {
                     val colorLabel = SubtitleColorHtmlPresets.firstOrNull {
                         it.second.equals(settings.subtitleColorHex, true)
-                    }?.first ?: "White"
+                    }?.first ?: "Custom"
                     item {
                         SettingsItemDivider()
                         SettingsPickerRow(
@@ -890,7 +901,11 @@ fun SettingsScreen(
                             enabled = biometricAvailable || settings.appLockEnabled,
                             onCheckedChange = { wantOn ->
                                 if (wantOn) {
-                                    toggleProtectedBiometric(false, "", "") { viewModel.updateAppLockEnabled(true) }
+                                    toggleProtectedBiometric(
+                                        currentlyEnabled = false,
+                                        title = "Enable App Lock",
+                                        subtitle = "Confirm biometric to lock KinoX on launch"
+                                    ) { viewModel.updateAppLockEnabled(true) }
                                 } else {
                                     toggleProtectedBiometric(
                                         currentlyEnabled = true,
@@ -909,20 +924,18 @@ fun SettingsScreen(
                         SettingsToggleRow(
                             icon = Icons.Rounded.Lock,
                             title = "Vault biometric unlock",
-                            subtitle = "Use biometrics to open Private Vault",
+                            subtitle = if (!settings.hasVaultPin) {
+                                "Set up a Private Vault PIN first"
+                            } else {
+                                "Use biometrics to open Private Vault"
+                            },
                             checked = settings.vaultBiometricEnabled,
                             accentColor = accentColor,
-                            enabled = biometricAvailable || settings.vaultBiometricEnabled,
+                            enabled = settings.hasVaultPin && (biometricAvailable || settings.vaultBiometricEnabled),
                             onCheckedChange = { wantOn ->
-                                if (wantOn) {
-                                    toggleProtectedBiometric(false, "", "") { viewModel.updateVaultBiometricEnabled(true) }
-                                } else {
-                                    toggleProtectedBiometric(
-                                        currentlyEnabled = true,
-                                        title = "Disable Vault Biometric",
-                                        subtitle = "Confirm biometric to turn off Vault biometric unlock"
-                                    ) { viewModel.updateVaultBiometricEnabled(false) }
-                                }
+                                vaultBioPinInput = ""
+                                vaultBioPinError = null
+                                pendingVaultBioToggle = wantOn
                             },
                             testTag = "setting_vault_bio_toggle"
                         )
@@ -968,14 +981,14 @@ fun SettingsScreen(
                         SettingsItemDivider()
                         SettingsActionRow(
                             icon = Icons.Rounded.Folder,
-                            title = "Unhide all hidden folders",
-                            subtitle = "Bring back excluded directories",
+                            title = "Unhide all hidden folders & videos",
+                            subtitle = "Restore excluded folders and videos",
                             actionLabel = if (hiddenTotal == 0) "Restore" else "Restore ($hiddenTotal)",
                             accentColor = accentColor,
                             onClick = {
                                 viewModel.unhideAllHiddenItems()
                                 isStatusError = false
-                                statusMessage = if (hiddenTotal == 0) "All hidden folders restored" else "Restored $hiddenTotal hidden item(s)"
+                                statusMessage = if (hiddenTotal == 0) "All hidden folders & videos restored" else "Restored $hiddenTotal hidden item(s)"
                             },
                             testTag = "setting_unhide_all"
                         )
@@ -1167,6 +1180,104 @@ fun SettingsScreen(
                 statusMessage = "All settings reset to default"
             },
             onDismiss = { showResetDialog = false }
+        )
+    }
+
+    pendingVaultBioToggle?.let { wantOn ->
+        AlertDialog(
+            onDismissRequest = { pendingVaultBioToggle = null },
+            containerColor = palette.surfaceElevated,
+            title = {
+                Text(
+                    text = if (wantOn) "Enable Vault Biometric" else "Disable Vault Biometric",
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.inkPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Enter your 4-digit Private Vault PIN to continue.",
+                        fontFamily = InterFamily,
+                        fontSize = 13.sp,
+                        color = palette.inkSecondary
+                    )
+                    OutlinedTextField(
+                        value = vaultBioPinInput,
+                        onValueChange = {
+                            if (it.length <= 4 && it.all(Char::isDigit)) {
+                                vaultBioPinInput = it
+                                vaultBioPinError = null
+                            }
+                        },
+                        label = { Text("Vault PIN", fontFamily = InterFamily) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = accentColor,
+                            unfocusedBorderColor = palette.borderPopover,
+                            focusedTextColor = palette.inkPrimary,
+                            unfocusedTextColor = palette.inkPrimary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (!vaultBioPinError.isNullOrBlank()) {
+                        Text(
+                            text = vaultBioPinError!!,
+                            fontFamily = InterFamily,
+                            fontSize = 12.sp,
+                            color = palette.danger
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (vaultBioPinInput.length != 4) {
+                        vaultBioPinError = "Enter your 4-digit Vault PIN."
+                    } else {
+                        val pin = vaultBioPinInput
+                        viewModel.verifyVaultPin(pin) { result ->
+                            when (result) {
+                                is VaultAuthResult.Success -> {
+                                    pendingVaultBioToggle = null
+                                    if (wantOn) {
+                                        toggleProtectedBiometric(
+                                            currentlyEnabled = false,
+                                            title = "Enable Vault Biometric",
+                                            subtitle = "Confirm biometric to turn on Vault biometric unlock"
+                                        ) { viewModel.updateVaultBiometricEnabled(true) }
+                                    } else {
+                                        toggleProtectedBiometric(
+                                            currentlyEnabled = true,
+                                            title = "Disable Vault Biometric",
+                                            subtitle = "Confirm biometric to turn off Vault biometric unlock"
+                                        ) { viewModel.updateVaultBiometricEnabled(false) }
+                                    }
+                                }
+                                is VaultAuthResult.LockedOut -> {
+                                    vaultBioPinError = "Too many attempts. Try again in ${result.remainingSeconds}s."
+                                }
+                                is VaultAuthResult.InvalidPin -> {
+                                    vaultBioPinError = "Incorrect PIN (${result.attemptsRemaining} attempts left)."
+                                }
+                                is VaultAuthResult.KeystoreError -> {
+                                    vaultBioPinError = "Unable to verify Vault PIN."
+                                }
+                            }
+                        }
+                    }
+                }) {
+                    Text("Verify", fontFamily = InterFamily, fontWeight = FontWeight.Bold, color = accentColor)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingVaultBioToggle = null }) {
+                    Text("Cancel", fontFamily = InterFamily, color = palette.inkSecondary)
+                }
+            }
         )
     }
 }
