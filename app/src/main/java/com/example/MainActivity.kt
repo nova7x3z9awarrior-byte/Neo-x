@@ -343,6 +343,7 @@ class MainActivity : FragmentActivity() {
                             onSaveSubtitleTrackId = viewModel::saveSubtitleTrackId,
                             onGetSavedSubtitleTrackId = viewModel::getSavedSubtitleTrackId,
                             isMinimized = activeQueue.isBackgroundMinimized,
+                            onSaveHudLayout = viewModel::updateHudLayout,
                             onOpenSettings = {
                                 viewModel.closePlayer()
                                 pendingOpenSettings = true

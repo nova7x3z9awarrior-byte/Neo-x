@@ -15,6 +15,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.player.AspectMode
 import com.example.player.DecoderMode
 import com.example.player.FolderViewSize
+import com.example.player.PlayerHudLayout
 import com.example.player.ResumeMode
 import com.example.player.SleepTimerAction
 import com.example.player.SortOrder
@@ -101,7 +102,8 @@ data class PlayerSettings(
     val hasVaultPin: Boolean = false,
     val hiddenFolderUris: Set<String> = emptySet(),
     val renamedTitles: Map<String, String> = emptyMap(),
-    val dailyWatchMinutes: Map<String, Int> = emptyMap()
+    val dailyWatchMinutes: Map<String, Int> = emptyMap(),
+    val hudLayout: PlayerHudLayout = PlayerHudLayout.DEFAULT
 )
 
 class PlayerPreferencesRepository(private val context: Context) {
@@ -180,6 +182,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         val WATCH_TIME_JSON = stringPreferencesKey("daily_watch_time_json")
         val VIDEO_AUDIO_TRACKS_JSON = stringPreferencesKey("video_audio_tracks_json")
         val VIDEO_SUB_TRACKS_JSON = stringPreferencesKey("video_sub_tracks_json")
+        val PLAYER_HUD_LAYOUT_JSON = stringPreferencesKey("player_hud_layout_json")
         val DEMO_DISMISSED = booleanPreferencesKey("demo_dismissed")
     }
 
@@ -262,7 +265,8 @@ class PlayerPreferencesRepository(private val context: Context) {
             hasVaultPin = !prefs[Keys.VAULT_PIN_HASH].isNullOrBlank(),
             hiddenFolderUris = prefs[Keys.HIDDEN_FOLDER_URIS] ?: emptySet(),
             renamedTitles = parseStringMap(prefs[Keys.RENAMED_TITLES_JSON]),
-            dailyWatchMinutes = parseIntMap(prefs[Keys.WATCH_TIME_JSON])
+            dailyWatchMinutes = parseIntMap(prefs[Keys.WATCH_TIME_JSON]),
+            hudLayout = PlayerHudLayout.fromJson(prefs[Keys.PLAYER_HUD_LAYOUT_JSON])
         )
     }
 
@@ -329,6 +333,12 @@ class PlayerPreferencesRepository(private val context: Context) {
         it[Keys.SUB_OFFSET_Y_FRAC] = if (yFrac < 0f) -1f else yFrac.coerceIn(0.05f, 0.96f)
     }
     suspend fun resetSubtitlePosition() = setSubtitleOffset(0.5f, -1f)
+    suspend fun setHudLayout(layout: PlayerHudLayout) = update {
+        it[Keys.PLAYER_HUD_LAYOUT_JSON] = layout.toJson()
+    }
+    suspend fun resetHudLayout() = update {
+        it[Keys.PLAYER_HUD_LAYOUT_JSON] = PlayerHudLayout.DEFAULT.toJson()
+    }
     suspend fun setKeepScreenOn(keep: Boolean) = update { it[Keys.KEEP_SCREEN_ON] = keep }
     suspend fun setRememberBrightness(remember: Boolean) = update { it[Keys.REMEMBER_BRIGHTNESS] = remember }
     suspend fun setSavedBrightness(brightness: Float) = update { it[Keys.SAVED_BRIGHTNESS] = brightness }
@@ -472,6 +482,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         it[Keys.SUB_HUD_LIFT_GAP_DP] = 10
         it[Keys.SUB_OFFSET_X_FRAC] = 0.5f
         it[Keys.SUB_OFFSET_Y_FRAC] = -1f
+        it[Keys.PLAYER_HUD_LAYOUT_JSON] = PlayerHudLayout.DEFAULT.toJson()
     }
 
     suspend fun getVaultCredentials(): Triple<String, String, Pair<String, String>> {

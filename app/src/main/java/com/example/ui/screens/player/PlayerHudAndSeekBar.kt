@@ -207,8 +207,6 @@ internal fun TopVolumeBrightnessPill(
     accentColor: Color,
     modifier: Modifier = Modifier
 ) {
-    val isBoosted = !isBrightness && percentValue > 100
-    val activeColor = if (isBoosted) SignalCoral else accentColor
     val icon = when {
         isBrightness && percentValue < 35 -> Icons.Rounded.BrightnessLow
         isBrightness -> Icons.Rounded.BrightnessHigh
@@ -219,26 +217,26 @@ internal fun TopVolumeBrightnessPill(
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(50))
-            .background(SurfaceCarbon.copy(alpha = 0.92f))
-            .border(1.dp, SurfaceBorder, RoundedCornerShape(50))
-            .padding(horizontal = 14.dp, vertical = 7.dp)
+            .background(Color(0xFF1F1F23).copy(alpha = 0.56f))
+            .padding(horizontal = 16.dp, vertical = 8.dp)
             .testTag(if (isBrightness) "top_brightness_pill" else "top_volume_pill"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = if (isBrightness) "Brightness" else "Volume",
-            tint = activeColor,
+            tint = Color.White,
             modifier = Modifier.size(18.dp)
         )
         Text(
             text = "$percentValue%",
             style = MaterialTheme.typography.labelLarge.copy(
-                fontFamily = JetBrainsMonoFamily,
-                fontWeight = FontWeight.Bold
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.1.sp
             ),
-            color = if (isBoosted) SignalCoral else InkPrimary,
+            color = Color.White,
             maxLines = 1,
             softWrap = false
         )

@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -151,6 +152,9 @@ internal fun ToolsGridSheetContent(
         ),
         ToolGridItem(Icons.Rounded.Info, "Media\nInfo") {
             onOpenSheet(ActivePlayerSheet.MEDIA_INFO)
+        },
+        ToolGridItem(Icons.Rounded.DashboardCustomize, "Controls\nLayout") {
+            onOpenSheet(ActivePlayerSheet.CONTROLS_LAYOUT)
         },
         ToolGridItem(Icons.Rounded.Settings, "Settings", onClick = onOpenSettings)
     )

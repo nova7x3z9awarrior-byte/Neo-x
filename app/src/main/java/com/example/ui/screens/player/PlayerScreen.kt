@@ -139,6 +139,7 @@ fun PlayerScreen(
     onSaveSubtitleTrackId: (String, Int) -> Unit = { _, _ -> },
     onGetSavedSubtitleTrackId: suspend (String) -> Int? = { null },
     isMinimized: Boolean = false,
+    onSaveHudLayout: (com.example.player.PlayerHudLayout) -> Unit = {},
     onOpenSettings: () -> Unit,
     onExitPlayer: () -> Unit,
     onMinimizeToBackground: () -> Unit = onExitPlayer
@@ -189,6 +190,7 @@ fun PlayerScreen(
     var showUnlockButton by remember { mutableStateOf(false) }
     var interactionTick by remember { mutableLongStateOf(0L) }
     var activeSheet by remember { mutableStateOf(ActivePlayerSheet.NONE) }
+    var draftHudLayout by remember(settings.hudLayout) { mutableStateOf(settings.hudLayout) }
     var showRemainingTime by remember { mutableStateOf(settings.showRemainingTime) }
     var activeWatchSeconds by remember { mutableIntStateOf(0) }
     var manualTrackOverrideForUri by remember(currentVideo.uri) { mutableStateOf(false) }
@@ -726,7 +728,10 @@ fun PlayerScreen(
         }
     }
 
-    val isOsdShowing = osdVisible && !isLocked && !isInPipMode && activeSheet == ActivePlayerSheet.NONE
+    val isCustomizingHud = activeSheet == ActivePlayerSheet.CONTROLS_LAYOUT
+    val isOsdShowing = !isLocked && !isInPipMode && (
+        isCustomizingHud || (osdVisible && activeSheet == ActivePlayerSheet.NONE)
+    )
     val effectiveBottomLiftDp = if (isOsdShowing && bottomControlsHeightPx > 0) {
         with(density) { bottomControlsHeightPx.toDp() } + 10.dp
     } else {
@@ -887,6 +892,7 @@ fun PlayerScreen(
             showRemainingTime = showRemainingTime,
             hasPrevious = queue.hasPrevious,
             hasNext = queue.hasNext,
+            hudLayout = if (isCustomizingHud) draftHudLayout else settings.hudLayout,
             onBottomHeightChanged = { bottomControlsHeightPx = it },
             onBack = ::exitSafely,
             onOpenSheet = { sheet ->
@@ -1035,6 +1041,7 @@ fun PlayerScreen(
             },
             onOpenSheet = { sheet ->
                 if (sheet == ActivePlayerSheet.MEDIA_INFO) mpvView.refreshTelemetry()
+                if (sheet == ActivePlayerSheet.CONTROLS_LAYOUT) draftHudLayout = settings.hudLayout
                 activeSheet = sheet
                 bumpInteraction()
             },
@@ -1192,6 +1199,25 @@ fun PlayerScreen(
                 onOpenSettings()
             }
         )
+
+        if (isCustomizingHud && !isInPipMode) {
+            PlayerControlsCustomizerOverlay(
+                draftLayout = draftHudLayout,
+                accentColor = accentColor,
+                onDraftChange = { draftHudLayout = it },
+                onSave = { layout ->
+                    onSaveHudLayout(layout)
+                    activeSheet = ActivePlayerSheet.NONE
+                    hudState.showBadge("Controls layout saved")
+                    bumpInteraction()
+                },
+                onCancel = {
+                    draftHudLayout = settings.hudLayout
+                    activeSheet = ActivePlayerSheet.NONE
+                    bumpInteraction()
+                }
+            )
+        }
     }
 }
 
@@ -1232,7 +1258,7 @@ private fun BoxScope.GestureOverlayHost(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout))
-                    .padding(top = 86.dp)
+                    .padding(top = 52.dp)
             )
         }
         GestureHudType.VOLUME -> {
@@ -1243,7 +1269,7 @@ private fun BoxScope.GestureOverlayHost(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout))
-                    .padding(top = 86.dp)
+                    .padding(top = 52.dp)
             )
         }
         GestureHudType.DOUBLE_TAP_REW -> {

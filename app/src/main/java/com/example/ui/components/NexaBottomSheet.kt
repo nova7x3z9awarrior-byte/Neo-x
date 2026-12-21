@@ -1,8 +1,8 @@
 package com.example.ui.components
 
 import android.os.Build
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -52,17 +53,17 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
  * Shared edge-to-edge modal bottom sheet dialog with:
- * - Reliable navigation bar bottom inset measurement taken from BOTH the host window
- *   (outside Dialog) and the Dialog window so action rows (like Delete) never sit under
- *   Android 3-button or gesture navigation bars.
- * - Smooth drag/flick swipe-down to dismiss via both direct gesture on the sheet/handle
- *   and NestedScrollConnection handoff from inner verticalScroll lists.
+ * - Reliable navigation bar bottom inset measurement from BOTH host and dialog windows so action
+ *   rows (like Delete) sit cleanly above Android 3-button or gesture navigation bars.
+ * - Zero-lag synchronous drag offset + single tracked animation Job so swipe-down / flick-down
+ *   NEVER gets cancelled or stuck mid-screen.
  */
 @Composable
 internal fun NexaBottomSheetDialog(
@@ -81,7 +82,6 @@ internal fun NexaBottomSheetDialog(
     val density = LocalDensity.current
     val hostView = LocalView.current
 
-    // Read navigation bar height OUTSIDE the Dialog window where insets are always accurate.
     val composeHostNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val viewRootNavBottomPx = remember(hostView) {
         val insets = ViewCompat.getRootWindowInsets(hostView)
@@ -120,37 +120,59 @@ internal fun NexaBottomSheetDialog(
         val safeBottomInset = maxOf(hostBottomInset, dialogComposeNavBottom, dialogRootNavBottom)
 
         val scope = rememberCoroutineScope()
-        val offsetY = remember { Animatable(0f) }
+        // Synchronous float state eliminates queued snapTo coroutines overwriting animateTo!
+        var offsetPx by remember { mutableFloatStateOf(0f) }
         var sheetHeightPx by remember { mutableFloatStateOf(with(density) { 420.dp.toPx() }) }
-        val dismissThresholdPx = with(density) { 84.dp.toPx() }
-        val dismissVelocityThreshold = with(density) { 650.dp.toPx() }
-        var isDismissing by remember { mutableFloatStateOf(0f) }
+        var isDismissing by remember { mutableStateOf(false) }
+        var settleJob by remember { mutableStateOf<Job?>(null) }
+
+        val dismissThresholdPx = with(density) { 64.dp.toPx() }
+        val dismissVelocityThreshold = with(density) { 480.dp.toPx() }
+        val minDismissDistPx = with(density) { 360.dp.toPx() }
 
         fun animateDismiss() {
-            if (isDismissing != 0f) return
-            isDismissing = 1f
-            scope.launch {
-                val target = max(sheetHeightPx, with(density) { 360.dp.toPx() })
-                offsetY.animateTo(
-                    targetValue = target,
-                    animationSpec = tween(durationMillis = 170)
-                )
-                onDismiss()
+            if (isDismissing) return
+            isDismissing = true
+            settleJob?.cancel()
+            val start = offsetPx
+            val target = max(sheetHeightPx + with(density) { 40.dp.toPx() }, minDismissDistPx)
+            settleJob = scope.launch {
+                try {
+                    animate(
+                        initialValue = start,
+                        targetValue = target,
+                        animationSpec = tween(durationMillis = 165)
+                    ) { value, _ ->
+                        offsetPx = value
+                    }
+                } finally {
+                    onDismiss()
+                }
             }
         }
 
         fun settleAfterDrag(velocityY: Float) {
-            if (offsetY.value > dismissThresholdPx || velocityY > dismissVelocityThreshold) {
+            if (isDismissing) return
+            if (offsetPx > dismissThresholdPx || velocityY > dismissVelocityThreshold) {
                 animateDismiss()
             } else {
-                scope.launch {
-                    offsetY.animateTo(
+                settleJob?.cancel()
+                val start = offsetPx
+                if (start <= 0.5f) {
+                    offsetPx = 0f
+                    return
+                }
+                settleJob = scope.launch {
+                    animate(
+                        initialValue = start,
                         targetValue = 0f,
                         animationSpec = spring(
                             dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMedium
+                            stiffness = Spring.StiffnessMediumLow
                         )
-                    )
+                    ) { value, _ ->
+                        offsetPx = value
+                    }
                 }
             }
         }
@@ -158,12 +180,11 @@ internal fun NexaBottomSheetDialog(
         val nestedScrollConnection = remember(dismissThresholdPx, dismissVelocityThreshold) {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                    // When sheet is already pulled down, consume upward drag to pull sheet back up first.
-                    if (available.y < 0f && offsetY.value > 0f) {
-                        val consumedY = available.y.coerceAtLeast(-offsetY.value)
-                        scope.launch {
-                            offsetY.snapTo((offsetY.value + consumedY).coerceAtLeast(0f))
-                        }
+                    if (isDismissing) return available
+                    if (available.y < 0f && offsetPx > 0f) {
+                        settleJob?.cancel()
+                        val consumedY = available.y.coerceAtLeast(-offsetPx)
+                        offsetPx = (offsetPx + consumedY).coerceAtLeast(0f)
                         return Offset(0f, consumedY)
                     }
                     return Offset.Zero
@@ -174,18 +195,18 @@ internal fun NexaBottomSheetDialog(
                     available: Offset,
                     source: NestedScrollSource
                 ): Offset {
-                    // Once inner list hits top, dragging further down pulls the sheet down.
+                    if (isDismissing) return available
                     if (available.y > 0f && source == NestedScrollSource.UserInput) {
-                        scope.launch {
-                            offsetY.snapTo((offsetY.value + available.y).coerceAtLeast(0f))
-                        }
+                        settleJob?.cancel()
+                        offsetPx = (offsetPx + available.y).coerceAtLeast(0f)
                         return Offset(0f, available.y)
                     }
                     return Offset.Zero
                 }
 
                 override suspend fun onPreFling(available: Velocity): Velocity {
-                    if (offsetY.value > 0f) {
+                    if (isDismissing) return available
+                    if (offsetPx > 0f) {
                         settleAfterDrag(available.y)
                         return available
                     }
@@ -193,7 +214,8 @@ internal fun NexaBottomSheetDialog(
                 }
 
                 override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                    if (offsetY.value > 0f) {
+                    if (isDismissing) return available
+                    if (offsetPx > 0f) {
                         settleAfterDrag(available.y)
                     }
                     return Velocity.Zero
@@ -201,7 +223,7 @@ internal fun NexaBottomSheetDialog(
             }
         }
 
-        val backdropProgress = (1f - (offsetY.value / max(sheetHeightPx, 1f))).coerceIn(0f, 1f)
+        val backdropProgress = (1f - (offsetPx / max(sheetHeightPx, 1f))).coerceIn(0f, 1f)
         val backdropInteraction = remember { MutableInteractionSource() }
         val sheetInteraction = remember { MutableInteractionSource() }
 
@@ -221,7 +243,7 @@ internal fun NexaBottomSheetDialog(
                     .widthIn(max = maxWidth)
                     .fillMaxWidth()
                     .onSizeChanged { sheetHeightPx = it.height.toFloat() }
-                    .offset { IntOffset(0, offsetY.value.roundToInt()) }
+                    .offset { IntOffset(0, offsetPx.roundToInt()) }
                     .nestedScroll(nestedScrollConnection)
                     .clip(RoundedCornerShape(topStart = cornerRadius, topEnd = cornerRadius))
                     .background(sheetBackground)
@@ -233,12 +255,15 @@ internal fun NexaBottomSheetDialog(
                     .pointerInput(dismissThresholdPx, dismissVelocityThreshold) {
                         val velocityTracker = VelocityTracker()
                         detectVerticalDragGestures(
-                            onDragStart = { velocityTracker.resetTracking() },
+                            onDragStart = {
+                                if (!isDismissing) settleJob?.cancel()
+                                velocityTracker.resetTracking()
+                            },
                             onVerticalDrag = { change, dragAmount ->
+                                if (isDismissing) return@detectVerticalDragGestures
                                 change.consume()
                                 velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                val next = (offsetY.value + dragAmount).coerceAtLeast(0f)
-                                scope.launch { offsetY.snapTo(next) }
+                                offsetPx = (offsetPx + dragAmount).coerceAtLeast(0f)
                             },
                             onDragCancel = { settleAfterDrag(0f) },
                             onDragEnd = {
@@ -251,7 +276,7 @@ internal fun NexaBottomSheetDialog(
                         start = horizontalPadding,
                         end = horizontalPadding,
                         top = topPadding,
-                        bottom = if (safeBottomInset > 0.dp) safeBottomInset + 6.dp else bottomPadding
+                        bottom = if (safeBottomInset > 0.dp) safeBottomInset + 16.dp else bottomPadding
                     )
                     .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
                 content = content

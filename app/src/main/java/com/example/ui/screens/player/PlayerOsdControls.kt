@@ -49,8 +49,10 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.ScreenRotationAlt
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -90,7 +92,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.VideoEntity
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.platform.LocalDensity
+import com.example.player.HudControlTransform
 import com.example.player.PlaybackUiState
+import com.example.player.PlayerHudLayout
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.onAccentColor
@@ -144,7 +150,8 @@ internal fun PlayerOsdOverlay(
     onPrevious: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
-    onCycleAspect: () -> Unit
+    onCycleAspect: () -> Unit,
+    hudLayout: PlayerHudLayout = PlayerHudLayout.DEFAULT
 ) {
     val showMainControls = visible && !isLocked
     val showLockButton = showMainControls || (isLocked && showUnlockButton)
@@ -236,6 +243,18 @@ internal fun PlayerOsdOverlay(
                     .background(bottomScrim)
             )
 
+            val density = LocalDensity.current
+            fun Modifier.applyHudTransform(
+                t: HudControlTransform,
+                origin: TransformOrigin = TransformOrigin.Center
+            ): Modifier = this.graphicsLayer {
+                scaleX = t.scale
+                scaleY = t.scale
+                translationX = with(density) { t.offsetXDp.dp.toPx() }
+                translationY = with(density) { t.offsetYDp.dp.toPx() }
+                transformOrigin = origin
+            }
+
             // --- TOP BAR (Single Header Row matching screenshot proportions) ---
             Row(
                 modifier = Modifier
@@ -245,10 +264,16 @@ internal fun PlayerOsdOverlay(
                     .padding(start = hPadding - 4.dp, end = hPadding, top = topPadding),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.testTag("player_back_button")
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .applyHudTransform(hudLayout.topTitle, TransformOrigin(0f, 0.5f)),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("player_back_button")
+                    ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "Back",
@@ -317,8 +342,11 @@ internal fun PlayerOsdOverlay(
                         }
                 )
 
-                // Right Action Cluster: Screenshot, Mute/Unmute, Rotate
+                }
+
+                // Right Action Cluster: Screenshot, Mute/Unmute, Rotate (independently customizable)
                 Row(
+                    modifier = Modifier.applyHudTransform(hudLayout.topActions, TransformOrigin(1f, 0.5f)),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(iconClusterGap)
                 ) {
@@ -352,7 +380,12 @@ internal fun PlayerOsdOverlay(
                         onClick = onRotate,
                         modifier = Modifier.testTag("rotate_screen_button")
                     ) {
-                        ModernRotateIcon(tint = InkPrimary)
+                        Icon(
+                            imageVector = Icons.Rounded.ScreenRotationAlt,
+                            contentDescription = "Rotate screen",
+                            tint = InkPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
                 }
             }
@@ -402,8 +435,18 @@ internal fun PlayerOsdOverlay(
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
                 }
+                val toolDensity = LocalDensity.current
+                val toolsTransform = hudLayout.toolRow
                 Row(
-                    modifier = toolsRowModifier.padding(horizontal = edgeInsetHorizontal),
+                    modifier = toolsRowModifier
+                        .padding(horizontal = edgeInsetHorizontal)
+                        .graphicsLayer {
+                            scaleX = toolsTransform.scale
+                            scaleY = toolsTransform.scale
+                            translationX = with(toolDensity) { toolsTransform.offsetXDp.dp.toPx() }
+                            translationY = with(toolDensity) { toolsTransform.offsetYDp.dp.toPx() }
+                            transformOrigin = TransformOrigin(1f, 0.5f)
+                        },
                     horizontalArrangement = Arrangement.spacedBy(
                         space = if (isLandscape) 6.dp else 0.dp,
                         alignment = Alignment.End
@@ -459,8 +502,11 @@ internal fun PlayerOsdOverlay(
                                 .semantics { contentDescription = "Playback speed" }
                                 .testTag("speed_pill_button")
                         ) {
-                            ModernSpeedIcon(
-                                tint = if (speedChanged) accentColor else InkPrimary
+                            Icon(
+                                imageVector = Icons.Rounded.Speed,
+                                contentDescription = "Playback speed",
+                                tint = if (speedChanged) accentColor else InkPrimary,
+                                modifier = Modifier.size(23.dp)
                             )
                         }
                         if (speedChanged) {
@@ -515,6 +561,7 @@ internal fun PlayerOsdOverlay(
                 edgeInsetHorizontal = edgeInsetHorizontal,
                 transportGap = transportGap,
                 isLandscape = isLandscape,
+                hudLayout = hudLayout,
                 onToggleRemainingTime = onToggleRemainingTime,
                 onSeekPreview = onSeekPreview,
                 onSeekCommit = onSeekCommit,
@@ -805,6 +852,7 @@ private fun PlayerSeekAndTransportSection(
     edgeInsetHorizontal: androidx.compose.ui.unit.Dp,
     transportGap: androidx.compose.ui.unit.Dp,
     isLandscape: Boolean,
+    hudLayout: PlayerHudLayout = PlayerHudLayout.DEFAULT,
     onToggleRemainingTime: () -> Unit,
     onSeekPreview: (Double) -> Unit,
     onSeekCommit: (Double) -> Unit,
@@ -828,16 +876,23 @@ private fun PlayerSeekAndTransportSection(
         livePosSec.coerceIn(0.0, maxOf(durationSec, 0.0))
     }
 
+    val density = LocalDensity.current
+    val progressT = hudLayout.progressBar
+    val lockT = hudLayout.lock
+    val transportT = hudLayout.transport
+    val aspectT = hudLayout.aspect
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(if (isLandscape) 2.dp else 2.dp)
     ) {
-        // Row 2: Full-width pure white seekbar matching screenshot span & thickness
+        // Row 2: Full-width pure white seekbar (width/scale/offset customizable)
         if (showMainControls) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = edgeInsetHorizontal)
+                    .padding(horizontal = edgeInsetHorizontal),
+                contentAlignment = Alignment.Center
             ) {
                 KinoXDotSeekBar(
                     progress = if (durationSec > 0.0) (shownPosSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f,
@@ -855,13 +910,18 @@ private fun PlayerSeekAndTransportSection(
                         onSeekCommit(target)
                     },
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .fillMaxWidth(progressT.widthFactor.coerceIn(0.50f, 1.00f))
+                        .graphicsLayer {
+                            scaleY = progressT.scale
+                            translationX = with(density) { progressT.offsetXDp.dp.toPx() }
+                            translationY = with(density) { progressT.offsetYDp.dp.toPx() }
+                        }
                         .testTag("player_seek_bar")
                 )
             }
         }
 
-        // Row 3 (below-bar-row): Elapsed aligned flush under bar left above Lock + white Prev / Play-Pause / Next + Remaining flush under bar right above Aspect Ratio
+        // Row 3 (below-bar-row): Elapsed above Lock (left) + Prev/Play-Pause/Next (center) + Remaining above Aspect Ratio (right)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -902,6 +962,13 @@ private fun PlayerSeekAndTransportSection(
                 Box(
                     modifier = Modifier
                         .size(48.dp)
+                        .graphicsLayer {
+                            scaleX = lockT.scale
+                            scaleY = lockT.scale
+                            translationX = with(density) { lockT.offsetXDp.dp.toPx() }
+                            translationY = with(density) { lockT.offsetYDp.dp.toPx() }
+                            transformOrigin = TransformOrigin(0f, 1f)
+                        }
                         .clip(CircleShape)
                         .background(lockBg)
                         .border(width = if (isLocked) 1.dp else 0.dp, color = lockBorder, shape = CircleShape)
@@ -934,11 +1001,17 @@ private fun PlayerSeekAndTransportSection(
             }
 
             if (showMainControls) {
-                // Center: Pure white Prev / Play-Pause / Next bottom-aligned with Lock & Aspect Ratio
+                // Center: Pure white Prev / Play-Pause / Next (independently customizable)
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 0.dp),
+                        .padding(bottom = 0.dp)
+                        .graphicsLayer {
+                            scaleX = transportT.scale
+                            scaleY = transportT.scale
+                            translationX = with(density) { transportT.offsetXDp.dp.toPx() }
+                            translationY = with(density) { transportT.offsetYDp.dp.toPx() }
+                        },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(transportGap)
                 ) {
@@ -1026,6 +1099,13 @@ private fun PlayerSeekAndTransportSection(
                     Box(
                         modifier = Modifier
                             .size(48.dp)
+                            .graphicsLayer {
+                                scaleX = aspectT.scale
+                                scaleY = aspectT.scale
+                                translationX = with(density) { aspectT.offsetXDp.dp.toPx() }
+                                translationY = with(density) { aspectT.offsetYDp.dp.toPx() }
+                                transformOrigin = TransformOrigin(1f, 1f)
+                            }
                             .clip(CircleShape)
                             .combinedClickable(
                                 onClick = onCycleAspect,

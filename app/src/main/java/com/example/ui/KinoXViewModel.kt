@@ -1052,6 +1052,8 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     fun updateSubtitleHudLiftGapDp(gapDp: Int) = viewModelScope.launch { preferences.setSubtitleHudLiftGapDp(gapDp) }
     fun updateSubtitleOffset(xFrac: Float, yFrac: Float) = viewModelScope.launch { preferences.setSubtitleOffset(xFrac, yFrac) }
     fun resetSubtitlePosition() = viewModelScope.launch { preferences.resetSubtitlePosition() }
+    fun updateHudLayout(layout: com.example.player.PlayerHudLayout) = viewModelScope.launch { preferences.setHudLayout(layout) }
+    fun resetHudLayout() = viewModelScope.launch { preferences.resetHudLayout() }
     fun updateKeepScreenOn(keep: Boolean) = viewModelScope.launch { preferences.setKeepScreenOn(keep) }
     fun updateRememberBrightness(remember: Boolean) = viewModelScope.launch { preferences.setRememberBrightness(remember) }
     fun saveBrightness(value: Float) = viewModelScope.launch { preferences.setSavedBrightness(value) }

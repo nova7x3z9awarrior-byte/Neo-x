@@ -1,7 +1,7 @@
 package com.example.ui.screens.player
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -17,14 +17,18 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -38,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -60,6 +65,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -98,7 +104,8 @@ internal enum class ActivePlayerSheet {
     BOOKMARKS,
     RESUME_MODE,
     PLAYLIST_PICKER,
-    MEDIA_INFO
+    MEDIA_INFO,
+    CONTROLS_LAYOUT
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -188,7 +195,7 @@ internal fun PlayerSheetHost(
     onShareVideo: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    if (activeSheet == ActivePlayerSheet.NONE) return
+    if (activeSheet == ActivePlayerSheet.NONE || activeSheet == ActivePlayerSheet.CONTROLS_LAYOUT) return
     val dismissInteraction = remember { MutableInteractionSource() }
     val panelInteraction = remember { MutableInteractionSource() }
     val density = LocalDensity.current
@@ -204,37 +211,59 @@ internal fun PlayerSheetHost(
     val omitDragHandle = activeSheet == ActivePlayerSheet.AB_REPEAT ||
         activeSheet == ActivePlayerSheet.BOOKMARKS
 
-    val offsetY = remember(activeSheet) { Animatable(0f) }
+    // Synchronous offset state avoids queued snapTo coroutines cancelling animateTo on swipe-down
+    var offsetPx by remember(activeSheet) { mutableFloatStateOf(0f) }
     var sheetHeightPx by remember(activeSheet) { mutableFloatStateOf(with(density) { 360.dp.toPx() }) }
-    var isDismissing by remember(activeSheet) { mutableFloatStateOf(0f) }
-    val dismissThresholdPx = with(density) { 78.dp.toPx() }
-    val dismissVelocityThreshold = with(density) { 620.dp.toPx() }
+    var isDismissing by remember(activeSheet) { mutableStateOf(false) }
+    var settleJob by remember(activeSheet) { mutableStateOf<Job?>(null) }
+    val dismissThresholdPx = with(density) { 64.dp.toPx() }
+    val dismissVelocityThreshold = with(density) { 480.dp.toPx() }
+    val minDismissDistPx = with(density) { 340.dp.toPx() }
     val scrollState = rememberScrollState()
 
     fun animateDismiss() {
-        if (isDismissing != 0f) return
-        isDismissing = 1f
-        scope.launch {
-            offsetY.animateTo(
-                targetValue = max(sheetHeightPx, with(density) { 320.dp.toPx() }),
-                animationSpec = tween(durationMillis = 165)
-            )
-            onDismiss()
+        if (isDismissing) return
+        isDismissing = true
+        settleJob?.cancel()
+        val start = offsetPx
+        val target = max(sheetHeightPx + with(density) { 40.dp.toPx() }, minDismissDistPx)
+        settleJob = scope.launch {
+            try {
+                animate(
+                    initialValue = start,
+                    targetValue = target,
+                    animationSpec = tween(durationMillis = 160)
+                ) { value, _ ->
+                    offsetPx = value
+                }
+            } finally {
+                onDismiss()
+            }
         }
     }
 
     fun settleAfterDrag(velocityY: Float) {
-        if (offsetY.value > dismissThresholdPx || velocityY > dismissVelocityThreshold) {
+        if (isDismissing) return
+        if (offsetPx > dismissThresholdPx || velocityY > dismissVelocityThreshold) {
             animateDismiss()
         } else {
-            scope.launch {
-                offsetY.animateTo(
+            settleJob?.cancel()
+            val start = offsetPx
+            if (start <= 0.5f) {
+                offsetPx = 0f
+                return
+            }
+            settleJob = scope.launch {
+                animate(
+                    initialValue = start,
                     targetValue = 0f,
                     animationSpec = spring(
                         dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMedium
+                        stiffness = Spring.StiffnessMediumLow
                     )
-                )
+                ) { value, _ ->
+                    offsetPx = value
+                }
             }
         }
     }
@@ -242,11 +271,11 @@ internal fun PlayerSheetHost(
     val nestedScrollConnection = remember(activeSheet, dismissThresholdPx, dismissVelocityThreshold) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (available.y < 0f && offsetY.value > 0f) {
-                    val consumedY = available.y.coerceAtLeast(-offsetY.value)
-                    scope.launch {
-                        offsetY.snapTo((offsetY.value + consumedY).coerceAtLeast(0f))
-                    }
+                if (isDismissing) return available
+                if (available.y < 0f && offsetPx > 0f) {
+                    settleJob?.cancel()
+                    val consumedY = available.y.coerceAtLeast(-offsetPx)
+                    offsetPx = (offsetPx + consumedY).coerceAtLeast(0f)
                     return Offset(0f, consumedY)
                 }
                 return Offset.Zero
@@ -257,17 +286,18 @@ internal fun PlayerSheetHost(
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
+                if (isDismissing) return available
                 if (available.y > 0f && source == NestedScrollSource.UserInput) {
-                    scope.launch {
-                        offsetY.snapTo((offsetY.value + available.y).coerceAtLeast(0f))
-                    }
+                    settleJob?.cancel()
+                    offsetPx = (offsetPx + available.y).coerceAtLeast(0f)
                     return Offset(0f, available.y)
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (offsetY.value > 0f) {
+                if (isDismissing) return available
+                if (offsetPx > 0f) {
                     settleAfterDrag(available.y)
                     return available
                 }
@@ -275,7 +305,8 @@ internal fun PlayerSheetHost(
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (offsetY.value > 0f) {
+                if (isDismissing) return available
+                if (offsetPx > 0f) {
                     settleAfterDrag(available.y)
                 }
                 return Velocity.Zero
@@ -284,9 +315,12 @@ internal fun PlayerSheetHost(
     }
 
     val baseBackdropAlpha = if (activeSheet == ActivePlayerSheet.SUBTITLE_STYLE) 0.24f else 0.48f
-    val backdropProgress = (1f - (offsetY.value / max(sheetHeightPx, 1f))).coerceIn(0f, 1f)
+    val backdropProgress = (1f - (offsetPx / max(sheetHeightPx, 1f))).coerceIn(0f, 1f)
+    val outerHorizontalInsets = WindowInsets.navigationBarsIgnoringVisibility
+        .union(WindowInsets.displayCutout)
+        .only(WindowInsetsSides.Horizontal)
 
-    BoxWithConstraints(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = baseBackdropAlpha * backdropProgress))
@@ -296,66 +330,74 @@ internal fun PlayerSheetHost(
                 onClick = { animateDismiss() }
             )
     ) {
-        val isLandscape = maxWidth >= maxHeight
-        val sheetWidthModifier = if (isLandscape) {
-            Modifier.width(minOf(maxWidth * 0.58f, 440.dp))
-        } else {
-            Modifier.fillMaxWidth()
-        }
-
-        val maxBodyHeight: Dp = when (activeSheet) {
-            ActivePlayerSheet.TOOLS -> maxHeight * 0.72f
-            ActivePlayerSheet.SUBTITLE_STYLE -> maxHeight * 0.60f
-            ActivePlayerSheet.SUBTITLES -> maxHeight * 0.74f
-            ActivePlayerSheet.AUDIO -> maxHeight * 0.72f
-            ActivePlayerSheet.ASPECT_ZOOM, ActivePlayerSheet.PICTURE_ROTATE -> maxHeight * 0.50f
-            ActivePlayerSheet.EQUALIZER -> maxHeight * 0.56f
-            ActivePlayerSheet.SLEEP_TIMER, ActivePlayerSheet.BOOKMARKS -> maxHeight * 0.44f
-            else -> maxHeight * 0.54f
-        }
-
-        val hPad = if (isCompactLayout) 14.dp else 24.dp
-        val topPad = when {
-            isCompactLayout -> 10.dp
-            omitDragHandle -> 18.dp
-            else -> 12.dp
-        }
-        val bottomPad = if (isCompactLayout) 10.dp else 18.dp
-
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .then(sheetWidthModifier)
-                .onSizeChanged { sheetHeightPx = it.height.toFloat() }
-                .offset { IntOffset(0, offsetY.value.roundToInt()) }
-                .nestedScroll(nestedScrollConnection)
-                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                .background(Color(0xFF141416))
-                .clickable(
-                    interactionSource = panelInteraction,
-                    indication = null,
-                    onClick = {}
-                )
-                .pointerInput(activeSheet, dismissThresholdPx, dismissVelocityThreshold) {
-                    val velocityTracker = VelocityTracker()
-                    detectVerticalDragGestures(
-                        onDragStart = { velocityTracker.resetTracking() },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                            val next = (offsetY.value + dragAmount).coerceAtLeast(0f)
-                            scope.launch { offsetY.snapTo(next) }
-                        },
-                        onDragCancel = { settleAfterDrag(0f) },
-                        onDragEnd = {
-                            val vy = velocityTracker.calculateVelocity().y
-                            settleAfterDrag(vy)
-                        }
-                    )
-                }
-                .windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
-                .padding(start = hPad, end = hPad, top = topPad, bottom = bottomPad)
+                .fillMaxSize()
+                .windowInsetsPadding(outerHorizontalInsets)
         ) {
+            val isLandscape = maxWidth >= maxHeight
+            val sheetWidthModifier = if (isLandscape) {
+                Modifier.width(minOf(maxWidth * 0.64f, 440.dp))
+            } else {
+                Modifier.fillMaxWidth()
+            }
+
+            val maxBodyHeight: Dp = when (activeSheet) {
+                ActivePlayerSheet.TOOLS -> maxHeight * 0.72f
+                ActivePlayerSheet.SUBTITLE_STYLE -> maxHeight * 0.60f
+                ActivePlayerSheet.SUBTITLES -> maxHeight * 0.74f
+                ActivePlayerSheet.AUDIO -> maxHeight * 0.72f
+                ActivePlayerSheet.ASPECT_ZOOM, ActivePlayerSheet.PICTURE_ROTATE -> maxHeight * 0.50f
+                ActivePlayerSheet.EQUALIZER -> maxHeight * 0.56f
+                ActivePlayerSheet.SLEEP_TIMER, ActivePlayerSheet.BOOKMARKS -> maxHeight * 0.44f
+                else -> maxHeight * 0.54f
+            }
+
+            val hPad = if (isCompactLayout) 14.dp else 20.dp
+            val topPad = when {
+                isCompactLayout -> 10.dp
+                omitDragHandle -> 18.dp
+                else -> 12.dp
+            }
+            val bottomPad = if (isCompactLayout) 10.dp else 18.dp
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .then(sheetWidthModifier)
+                    .onSizeChanged { sheetHeightPx = it.height.toFloat() }
+                    .offset { IntOffset(0, offsetPx.roundToInt()) }
+                    .nestedScroll(nestedScrollConnection)
+                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                    .background(Color(0xFF141416))
+                    .clickable(
+                        interactionSource = panelInteraction,
+                        indication = null,
+                        onClick = {}
+                    )
+                    .pointerInput(activeSheet, dismissThresholdPx, dismissVelocityThreshold) {
+                        val velocityTracker = VelocityTracker()
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                if (!isDismissing) settleJob?.cancel()
+                                velocityTracker.resetTracking()
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                if (isDismissing) return@detectVerticalDragGestures
+                                change.consume()
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                offsetPx = (offsetPx + dragAmount).coerceAtLeast(0f)
+                            },
+                            onDragCancel = { settleAfterDrag(0f) },
+                            onDragEnd = {
+                                val vy = velocityTracker.calculateVelocity().y
+                                settleAfterDrag(vy)
+                            }
+                        )
+                    }
+                    .windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility.only(WindowInsetsSides.Bottom))
+                    .padding(start = hPad, end = hPad, top = topPad, bottom = bottomPad)
+            ) {
             if (!omitDragHandle) {
                 val handleW = if (isCompactLayout) 34.dp else 36.dp
                 val handleH = if (isCompactLayout) 3.5.dp else 4.dp
@@ -546,10 +588,11 @@ internal fun PlayerSheetHost(
                         playbackState = playbackState,
                         accentColor = accentColor
                     )
-                    ActivePlayerSheet.NONE -> Unit
+                    ActivePlayerSheet.NONE, ActivePlayerSheet.CONTROLS_LAYOUT -> Unit
                 }
             }
         }
+    }
     }
 }
 

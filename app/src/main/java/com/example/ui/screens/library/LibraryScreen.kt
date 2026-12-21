@@ -521,15 +521,6 @@ fun LibraryScreen(
                             }
                         }
 
-                        if (isScanning) {
-                            CircularProgressIndicator(
-                                color = accentColor,
-                                strokeWidth = 2.5.dp,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                        }
-
                         IconButton(
                             onClick = {
                                 if (searchExpanded) {
