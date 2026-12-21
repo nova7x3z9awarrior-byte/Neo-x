@@ -164,6 +164,15 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
+    val newVideoCountsByFolder: StateFlow<Map<String, Int>> = rawVideos.combine(repository.foldersFlow) { videos, _ ->
+        val cutoffMs = System.currentTimeMillis() - (7L * 24L * 60L * 60L * 1000L)
+        videos.groupBy { it.folderUri.orEmpty() }
+            .mapValues { (_, items) ->
+                items.count { it.lastPlayedAt == 0L && it.lastPositionMs == 0L && it.addedAt >= cutoffMs }
+            }
+    }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
     val folders: StateFlow<List<FolderEntity>> = combine(
         repository.foldersFlow,
         rawVideos,
@@ -174,6 +183,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         val renamed = prefs.renamedTitles
         val grouped = videos.groupBy { it.folderUri.orEmpty() }
         val sizeByFolder = grouped.mapValues { (_, items) -> items.sumOf { it.sizeBytes } }
+        val latestDateByFolder = grouped.mapValues { (_, items) -> items.maxOfOrNull { it.addedAt } ?: 0L }
         val visible = list
             .filter { it.treeUri !in hiddenFolders }
             .map { f ->
@@ -187,7 +197,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
             }
         val filtered = if (query.isBlank()) visible
         else visible.filter { it.name.contains(query, ignoreCase = true) }
-        sortFolders(filtered, prefs.sortOrder, sizeByFolder)
+        sortFolders(filtered, prefs.sortOrder, sizeByFolder, latestDateByFolder)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -1036,7 +1046,10 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     fun updateKeepScreenOn(keep: Boolean) = viewModelScope.launch { preferences.setKeepScreenOn(keep) }
     fun updateRememberBrightness(remember: Boolean) = viewModelScope.launch { preferences.setRememberBrightness(remember) }
     fun saveBrightness(value: Float) = viewModelScope.launch { preferences.setSavedBrightness(value) }
-    fun updateSortOrder(order: SortOrder) = viewModelScope.launch { preferences.setSortOrder(order) }
+    fun updateSortOrder(order: SortOrder) {
+        savedScrollPositions.clear()
+        viewModelScope.launch { preferences.setSortOrder(order) }
+    }
     fun updateHomeShowAllVideos(showAll: Boolean) = viewModelScope.launch {
         preferences.setHomeShowAllVideos(showAll)
     }
@@ -1093,38 +1106,39 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun sortVideos(list: List<VideoEntity>, order: SortOrder): List<VideoEntity> {
         return when (order) {
-            SortOrder.NAME_ASC -> list.sortedBy { it.title.lowercase() }
-            SortOrder.NAME_DESC -> list.sortedByDescending { it.title.lowercase() }
-            SortOrder.DATE_DESC -> list.sortedByDescending { it.addedAt }
-            SortOrder.DATE_ASC -> list.sortedBy { it.addedAt }
-            SortOrder.SIZE_DESC -> list.sortedByDescending { it.sizeBytes }
-            SortOrder.SIZE_ASC -> list.sortedBy { it.sizeBytes }
+            SortOrder.NAME_ASC -> list.sortedWith(compareBy({ it.title.lowercase(Locale.ROOT) }, { it.uri }))
+            SortOrder.NAME_DESC -> list.sortedWith(compareByDescending<VideoEntity> { it.title.lowercase(Locale.ROOT) }.thenBy { it.uri })
+            SortOrder.DATE_DESC -> list.sortedWith(compareByDescending<VideoEntity> { it.addedAt }.thenBy { it.title.lowercase(Locale.ROOT) })
+            SortOrder.DATE_ASC -> list.sortedWith(compareBy<VideoEntity> { it.addedAt }.thenBy { it.title.lowercase(Locale.ROOT) })
+            SortOrder.SIZE_DESC -> list.sortedWith(compareByDescending<VideoEntity> { it.sizeBytes }.thenBy { it.title.lowercase(Locale.ROOT) })
+            SortOrder.SIZE_ASC -> list.sortedWith(compareBy<VideoEntity> { it.sizeBytes }.thenBy { it.title.lowercase(Locale.ROOT) })
         }
     }
 
     private fun sortFolders(
         list: List<FolderEntity>,
         order: SortOrder,
-        sizes: Map<String, Long>
+        sizes: Map<String, Long>,
+        latestDates: Map<String, Long>
     ): List<FolderEntity> {
         return when (order) {
-            SortOrder.NAME_ASC -> list.sortedBy { it.name.lowercase() }
-            SortOrder.NAME_DESC -> list.sortedByDescending { it.name.lowercase() }
-            SortOrder.DATE_DESC -> list.sortedByDescending { it.addedAt }
-            SortOrder.DATE_ASC -> list.sortedBy { it.addedAt }
-            SortOrder.SIZE_DESC -> list.sortedByDescending { sizes[it.treeUri] ?: 0L }
-            SortOrder.SIZE_ASC -> list.sortedBy { sizes[it.treeUri] ?: 0L }
+            SortOrder.NAME_ASC -> list.sortedWith(compareBy({ it.name.lowercase(Locale.ROOT) }, { it.treeUri }))
+            SortOrder.NAME_DESC -> list.sortedWith(compareByDescending<FolderEntity> { it.name.lowercase(Locale.ROOT) }.thenBy { it.treeUri })
+            SortOrder.DATE_DESC -> list.sortedWith(compareByDescending<FolderEntity> { latestDates[it.treeUri] ?: it.addedAt }.thenBy { it.name.lowercase(Locale.ROOT) })
+            SortOrder.DATE_ASC -> list.sortedWith(compareBy<FolderEntity> { latestDates[it.treeUri] ?: it.addedAt }.thenBy { it.name.lowercase(Locale.ROOT) })
+            SortOrder.SIZE_DESC -> list.sortedWith(compareByDescending<FolderEntity> { sizes[it.treeUri] ?: 0L }.thenBy { it.name.lowercase(Locale.ROOT) })
+            SortOrder.SIZE_ASC -> list.sortedWith(compareBy<FolderEntity> { sizes[it.treeUri] ?: 0L }.thenBy { it.name.lowercase(Locale.ROOT) })
         }
     }
 
     private fun sortVaultVideos(list: List<VaultVideoEntity>, order: SortOrder): List<VaultVideoEntity> {
         return when (order) {
-            SortOrder.NAME_ASC -> list.sortedBy { it.title.lowercase() }
-            SortOrder.NAME_DESC -> list.sortedByDescending { it.title.lowercase() }
-            SortOrder.DATE_DESC -> list.sortedByDescending { it.addedAt }
-            SortOrder.DATE_ASC -> list.sortedBy { it.addedAt }
-            SortOrder.SIZE_DESC -> list.sortedByDescending { it.sizeBytes }
-            SortOrder.SIZE_ASC -> list.sortedBy { it.sizeBytes }
+            SortOrder.NAME_ASC -> list.sortedWith(compareBy({ it.title.lowercase(Locale.ROOT) }, { it.id }))
+            SortOrder.NAME_DESC -> list.sortedWith(compareByDescending<VaultVideoEntity> { it.title.lowercase(Locale.ROOT) }.thenBy { it.id })
+            SortOrder.DATE_DESC -> list.sortedWith(compareByDescending<VaultVideoEntity> { it.addedAt }.thenBy { it.title.lowercase(Locale.ROOT) })
+            SortOrder.DATE_ASC -> list.sortedWith(compareBy<VaultVideoEntity> { it.addedAt }.thenBy { it.title.lowercase(Locale.ROOT) })
+            SortOrder.SIZE_DESC -> list.sortedWith(compareByDescending<VaultVideoEntity> { it.sizeBytes }.thenBy { it.title.lowercase(Locale.ROOT) })
+            SortOrder.SIZE_ASC -> list.sortedWith(compareBy<VaultVideoEntity> { it.sizeBytes }.thenBy { it.title.lowercase(Locale.ROOT) })
         }
     }
 }

@@ -843,7 +843,7 @@ fun PlayerScreen(
             playbackState = playbackState,
             positionSecFlow = mpvView.positionSec,
             accentColor = accentColor,
-            nightMode = nightMode,
+            audioOnly = audioOnly,
             sleepTimerMinutes = sleepTimerMinutes,
             videoScale = videoScale,
             showRemainingTime = showRemainingTime,
@@ -872,9 +872,9 @@ fun PlayerScreen(
                 }
                 bumpInteraction()
             },
-            onToggleNightMode = {
-                nightMode = !nightMode
-                hudState.showBadge(if (nightMode) "NIGHT MODE ON" else "NIGHT MODE OFF")
+            onToggleAudioOnly = {
+                audioOnly = !audioOnly
+                hudState.showBadge(if (audioOnly) "BACKGROUND PLAY ON" else "BACKGROUND PLAY OFF")
                 bumpInteraction()
             },
             onEnterPip = ::enterPipMode,

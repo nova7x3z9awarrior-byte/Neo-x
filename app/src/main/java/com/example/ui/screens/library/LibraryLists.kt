@@ -27,14 +27,12 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -42,8 +40,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,12 +61,12 @@ import androidx.compose.ui.unit.sp
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import coil.request.videoFrameMillis
 import coil.size.Precision
 import com.example.data.local.FolderEntity
 import com.example.data.local.PlaylistWithCount
 import com.example.data.local.VideoEntity
 import com.example.player.FolderViewSize
+import com.example.player.SortOrder
 import com.example.ui.components.FolderFlatRow
 import com.example.ui.components.FolderTabTile
 import com.example.ui.theme.InterFamily
@@ -83,7 +84,9 @@ private val VideoBadgeShape = RoundedCornerShape(5.dp)
 internal fun FoldersContent(
     folders: List<FolderEntity>,
     folderSizesBytes: Map<String, Long>,
+    newVideoCountsByFolder: Map<String, Int> = emptyMap(),
     viewSize: FolderViewSize,
+    sortOrder: SortOrder = SortOrder.NAME_ASC,
     hasMediaPermission: Boolean,
     isScanning: Boolean,
     selectedFolderUris: Set<String>,
@@ -148,6 +151,14 @@ internal fun FoldersContent(
                         initialFirstVisibleItemIndex = initialScroll.first,
                         initialFirstVisibleItemScrollOffset = initialScroll.second
                     )
+                    var lastSortOrder by remember(scrollKey) { mutableStateOf(sortOrder) }
+                    LaunchedEffect(sortOrder) {
+                        if (sortOrder != lastSortOrder) {
+                            lastSortOrder = sortOrder
+                            onSaveScroll(scrollKey, 0, 0)
+                            listState.scrollToItem(0, 0)
+                        }
+                    }
                     LaunchedEffect(scrollKey, listState) {
                         snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
                             .collect { (idx, off) -> onSaveScroll(scrollKey, idx, off) }
@@ -166,6 +177,7 @@ internal fun FoldersContent(
                                 FolderFlatRow(
                                     folder = folder,
                                     folderSizeBytes = folderSizesBytes[folder.treeUri] ?: 0L,
+                                    newVideoCount = newVideoCountsByFolder[folder.treeUri] ?: 0,
                                     colorIndex = index,
                                     isSelectionMode = isSelectionMode,
                                     isSelected = folder.treeUri in selectedFolderUris,
@@ -198,6 +210,14 @@ internal fun FoldersContent(
                         initialFirstVisibleItemIndex = initialScroll.first,
                         initialFirstVisibleItemScrollOffset = initialScroll.second
                     )
+                    var lastSortOrder by remember(scrollKey) { mutableStateOf(sortOrder) }
+                    LaunchedEffect(sortOrder) {
+                        if (sortOrder != lastSortOrder) {
+                            lastSortOrder = sortOrder
+                            onSaveScroll(scrollKey, 0, 0)
+                            gridState.scrollToItem(0, 0)
+                        }
+                    }
                     LaunchedEffect(scrollKey, gridState) {
                         snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
                             .collect { (idx, off) -> onSaveScroll(scrollKey, idx, off) }
@@ -218,6 +238,7 @@ internal fun FoldersContent(
                             FolderTabTile(
                                 folder = folder,
                                 folderSizeBytes = folderSizesBytes[folder.treeUri] ?: 0L,
+                                newVideoCount = newVideoCountsByFolder[folder.treeUri] ?: 0,
                                 colorIndex = index,
                                 isLarge = isLarge,
                                 isSelectionMode = isSelectionMode,
@@ -380,6 +401,7 @@ internal fun VideoFlatList(
     selectedVideoUris: Set<String>,
     imageLoader: ImageLoader,
     accentColor: Color,
+    sortOrder: SortOrder = SortOrder.NAME_ASC,
     scrollKey: String = "videos",
     onGetSavedScroll: (String) -> Pair<Int, Int> = { 0 to 0 },
     onSaveScroll: (String, Int, Int) -> Unit = { _, _, _ -> },
@@ -415,6 +437,14 @@ internal fun VideoFlatList(
             initialFirstVisibleItemIndex = initialScroll.first,
             initialFirstVisibleItemScrollOffset = initialScroll.second
         )
+        var lastSortOrder by remember(scrollKey) { mutableStateOf(sortOrder) }
+        LaunchedEffect(sortOrder) {
+            if (sortOrder != lastSortOrder) {
+                lastSortOrder = sortOrder
+                onSaveScroll(scrollKey, 0, 0)
+                listState.scrollToItem(0, 0)
+            }
+        }
         LaunchedEffect(scrollKey, listState) {
             snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
                 .collect { (idx, off) -> onSaveScroll(scrollKey, idx, off) }
@@ -501,11 +531,10 @@ private fun VideoFlatRow(
         ImageRequest.Builder(context)
             .data(parsedUri)
             .memoryCacheKey(video.uri)
-            .size(280, 160)
+            .diskCacheKey(video.uri)
+            .size(320, 180)
             .precision(Precision.INEXACT)
-            .allowHardware(true)
-            .allowRgb565(true)
-            .videoFrameMillis(2000L)
+            .allowHardware(false)
             .crossfade(false)
             .build()
     }
@@ -538,21 +567,6 @@ private fun VideoFlatRow(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.56f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    tint = accentColor,
-                    modifier = Modifier.size(17.dp)
-                )
-            }
             if (detailedBadges && durationText.isNotEmpty()) {
                 Box(
                     modifier = Modifier

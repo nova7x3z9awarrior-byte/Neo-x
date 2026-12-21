@@ -21,6 +21,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,7 +43,6 @@ import com.example.data.local.VideoEntity
 import com.example.player.HomeQuickFilter
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaQuickFilterIcon
-import com.example.ui.theme.NexaSettingsGearIcon
 import com.example.ui.theme.NexaTheme
 import com.example.utils.formatFileSize
 import java.text.SimpleDateFormat
@@ -449,9 +451,11 @@ fun MeScreen(
         ) {
             QuickAccessTile(
                 icon = {
-                    NexaSettingsGearIcon(
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = "Settings",
                         tint = accentColor,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 },
                 title = "Settings",

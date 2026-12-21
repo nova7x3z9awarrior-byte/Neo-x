@@ -85,12 +85,6 @@ class FolderTabShape(
     }
 }
 
-private fun isRecentFolder(addedAt: Long): Boolean {
-    if (addedAt <= 0L) return false
-    val ageMs = System.currentTimeMillis() - addedAt
-    return ageMs in 0L..(3L * 24L * 60L * 60L * 1000L)
-}
-
 private fun formatHtmlFolderMeta(folder: FolderEntity, sizeBytes: Long): String {
     val countPart = if (folder.videoCount == 1) "1 video" else "${folder.videoCount} videos"
     val sizePart = if (sizeBytes > 0L) " · ${formatFileSize(sizeBytes)}" else ""
@@ -105,6 +99,7 @@ private fun formatHtmlFolderMeta(folder: FolderEntity, sizeBytes: Long): String 
 fun FolderTabTile(
     folder: FolderEntity,
     folderSizeBytes: Long = 0L,
+    newVideoCount: Int = 0,
     colorIndex: Int = 0,
     isLarge: Boolean = false,
     isSelectionMode: Boolean = false,
@@ -118,7 +113,6 @@ fun FolderTabTile(
     val accent = palette.accent
     val badgeInk = onAccentColor(accent)
     val highlighted = isSelected
-    val isRecent = isRecentFolder(folder.addedAt)
     val isHidden = folder.name.startsWith(".")
 
     Box(
@@ -152,7 +146,7 @@ fun FolderTabTile(
                         colorIndex = colorIndex,
                         modifier = Modifier.size(if (isLarge) 62.dp else 52.dp)
                     )
-                    if (isRecent && folder.videoCount > 0 && !isSelectionMode) {
+                    if (newVideoCount > 0 && !isSelectionMode) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
@@ -160,12 +154,14 @@ fun FolderTabTile(
                                 .background(accent)
                                 .border(1.5.dp, palette.bgPlain, RoundedCornerShape(9.dp))
                                 .padding(horizontal = 5.dp, vertical = 1.dp)
+                                .testTag("folder_new_badge_${folder.name}")
                         ) {
                             Text(
-                                text = "NEW",
+                                text = if (newVideoCount > 99) "99+" else newVideoCount.toString(),
                                 fontFamily = InterFamily,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 8.5.sp,
+                                fontSize = 9.5.sp,
+                                lineHeight = 11.sp,
                                 color = badgeInk,
                                 maxLines = 1
                             )
@@ -253,6 +249,7 @@ fun FolderTabTile(
 fun FolderFlatRow(
     folder: FolderEntity,
     folderSizeBytes: Long = 0L,
+    newVideoCount: Int = 0,
     colorIndex: Int = 0,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
@@ -263,6 +260,7 @@ fun FolderFlatRow(
 ) {
     val palette = NexaTheme.colors
     val accent = palette.accent
+    val badgeInk = onAccentColor(accent)
     val highlighted = isSelected
     val isHidden = folder.name.startsWith(".")
     val subtitleText = remember(folder.videoCount, folderSizeBytes) {
@@ -282,13 +280,38 @@ fun FolderFlatRow(
             .testTag("folder_list_row_${folder.name}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        NexaFolderIcon(
-            darkMode = palette.isDark,
-            highlighted = highlighted,
-            accentColor = accent,
-            colorIndex = colorIndex,
-            modifier = Modifier.size(50.dp)
-        )
+        Box(modifier = Modifier.size(52.dp), contentAlignment = Alignment.Center) {
+            NexaFolderIcon(
+                darkMode = palette.isDark,
+                highlighted = highlighted,
+                accentColor = accent,
+                colorIndex = colorIndex,
+                modifier = Modifier.size(50.dp)
+            )
+            if (newVideoCount > 0 && !isSelectionMode) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(accent)
+                        .border(1.5.dp, palette.bgPlain, RoundedCornerShape(9.dp))
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                        .testTag("folder_new_badge_${folder.name}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (newVideoCount > 99) "99+" else newVideoCount.toString(),
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.5.sp,
+                        lineHeight = 11.sp,
+                        color = badgeInk,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
 
         Spacer(modifier = Modifier.width(14.dp))
 

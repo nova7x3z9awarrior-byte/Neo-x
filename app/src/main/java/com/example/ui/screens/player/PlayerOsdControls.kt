@@ -104,9 +104,9 @@ import kotlin.math.roundToInt
  * Interactive Video Player HUD Overlay:
  * - Scrims: top 36%, radial center, bottom 44%
  * - Top single header-row: Back chevron + theme-tinted HW pill + right-fading Title + Screenshot / Mute / Rotate
- * - Bottom Row 1 (above-bar-row): Right-aligned 6 tools (Audio, CC, Night/Audio, PiP, Speed, Playback Tools)
- * - Bottom Row 2 (bottom-progress-area): inline current time + pure white SeekBar + remaining/total time
- * - Bottom Row 3 (below-bar-row): Lock (left, stays anchored when locked) + white Prev / Play-Pause / Next (center) + Aspect Ratio (right)
+ * - Bottom Row 1 (above-bar-row): Right-aligned 6 tools (Audio, CC, Background Play, PiP, Speed, Playback Tools)
+ * - Bottom Row 2 (bottom-progress-area): Full-width pure white SeekBar (no inline timestamps)
+ * - Bottom Row 3 (below-bar-row): Elapsed time above Lock (left, stays anchored when locked) + white Prev / Play-Pause / Next (center) + Remaining time above Aspect Ratio (right)
  * - Respects display cutout & ignoring-visibility status/navigation bars on all edges.
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
@@ -120,7 +120,7 @@ internal fun PlayerOsdOverlay(
     playbackState: PlaybackUiState,
     positionSecFlow: StateFlow<Double>,
     accentColor: Color,
-    nightMode: Boolean,
+    audioOnly: Boolean,
     sleepTimerMinutes: Int?,
     videoScale: Float,
     showRemainingTime: Boolean,
@@ -132,7 +132,7 @@ internal fun PlayerOsdOverlay(
     onScreenshot: () -> Unit,
     onToggleMute: () -> Unit,
     onRotate: () -> Unit,
-    onToggleNightMode: () -> Unit,
+    onToggleAudioOnly: () -> Unit,
     onEnterPip: () -> Unit,
     onResetZoom: () -> Unit,
     onToggleRemainingTime: () -> Unit,
@@ -382,8 +382,8 @@ internal fun PlayerOsdOverlay(
 
         // --- BOTTOM REGION ---
         // Row 1 (above-bar-row): 6 Playback tools (right)
-        // Row 2 (bottom-progress-area): Progress bar with inline edge timestamps (pure white)
-        // Row 3 (below-bar-row): Lock (left, anchored when locked) + Prev/Play-Pause/Next (center) + Aspect Ratio (right)
+        // Row 2 (bottom-progress-area): Full-width pure white seekbar (no inline timestamps)
+        // Row 3 (below-bar-row): Elapsed above Lock (left) + Prev/Play-Pause/Next (center) + Remaining above Aspect Ratio (right)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -437,17 +437,17 @@ internal fun PlayerOsdOverlay(
                         )
                     }
                     IconButton(
-                        onClick = onToggleNightMode,
-                        modifier = Modifier.testTag("night_mode_button")
+                        onClick = onToggleAudioOnly,
+                        modifier = Modifier.testTag("background_play_button")
                     ) {
                         Icon(
-                            imageVector = if (nightMode) {
+                            imageVector = if (audioOnly) {
                                 Icons.Rounded.Headphones
                             } else {
                                 Icons.Outlined.Headphones
                             },
-                            contentDescription = "Night mode",
-                            tint = if (nightMode) accentColor else InkPrimary,
+                            contentDescription = if (audioOnly) "Background play on" else "Background play",
+                            tint = if (audioOnly) accentColor else InkPrimary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -507,145 +507,37 @@ internal fun PlayerOsdOverlay(
                         ModernPlaybackToolsIcon(tint = InkPrimary)
                     }
                 }
-
-                // Row 2: Pure white seekbar + edge timestamps
-                PlayerSeekbarWithTimestamps(
-                    positionSecFlow = positionSecFlow,
-                    durationSec = playbackState.durationSec.coerceAtLeast(0.0),
-                    showRemainingTime = showRemainingTime,
-                    onToggleRemainingTime = onToggleRemainingTime,
-                    onSeekPreview = onSeekPreview,
-                    onSeekCommit = onSeekCommit
-                )
             } else {
                 // Reserve height of Row 1 + Row 2 so Lock button stays anchored vertically when locked
-                Spacer(modifier = Modifier.height(if (isLandscape) 94.dp else 90.dp))
+                Spacer(modifier = Modifier.height(if (isLandscape) 86.dp else 82.dp))
             }
 
-            // Row 3 (below-bar-row): Lock (left) + Prev / Play-Pause / Next (center) + Aspect Ratio (right)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = edgeInsetHorizontal)
-            ) {
-                val lockBg = if (isLocked) Color.Black.copy(alpha = 0.55f) else Color.Transparent
-                val lockBorder = when {
-                    isLocked && isKidsLock -> accentColor
-                    isLocked -> Color.White.copy(alpha = 0.25f)
-                    else -> Color.Transparent
-                }
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(lockBg)
-                        .border(width = if (isLocked) 1.dp else 0.dp, color = lockBorder, shape = CircleShape)
-                        .combinedClickable(
-                            onClick = {
-                                if (isLocked) {
-                                    if (isKidsLock) onKidsLockHint() else onUnlockScreen()
-                                } else {
-                                    onLockScreen(false)
-                                }
-                            },
-                            onLongClick = {
-                                if (isLocked) onUnlockScreen() else onLockScreen(true)
-                            }
-                        )
-                        .testTag(if (isLocked) "unlock_screen_button" else "lock_screen_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Outlined.Lock,
-                        contentDescription = if (isLocked) {
-                            if (isKidsLock) "Long-press to unlock Kids Lock" else "Unlock screen"
-                        } else {
-                            "Lock screen (long-press for Kids Lock)"
-                        },
-                        tint = if (isLocked && isKidsLock) accentColor else InkPrimary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                if (showMainControls) {
-                    // Centered pure-white Prev / Play-Pause / Next
-                    Row(
-                        modifier = Modifier.align(Alignment.Center),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(transportGap)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .clickable(enabled = hasPrevious, onClick = onPrevious)
-                                .testTag("previous_video_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.SkipPrevious,
-                                contentDescription = "Previous video",
-                                tint = if (hasPrevious) InkPrimary else InkPrimary.copy(alpha = 0.35f),
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .size(52.dp)
-                                .clip(CircleShape)
-                                .clickable(onClick = onTogglePlayPause)
-                                .testTag("play_pause_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (playbackState.isPaused) {
-                                    Icons.Rounded.PlayArrow
-                                } else {
-                                    Icons.Rounded.Pause
-                                },
-                                contentDescription = if (playbackState.isPaused) "Play" else "Pause",
-                                tint = InkPrimary,
-                                modifier = Modifier.size(42.dp)
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .clickable(enabled = hasNext, onClick = onNext)
-                                .testTag("next_video_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.SkipNext,
-                                contentDescription = "Next video",
-                                tint = if (hasNext) InkPrimary else InkPrimary.copy(alpha = 0.35f),
-                                modifier = Modifier.size(30.dp)
-                            )
-                        }
-                    }
-
-                    // Aspect Ratio on right (tap cycles, long-press opens Aspect & Zoom sheet)
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .combinedClickable(
-                                onClick = onCycleAspect,
-                                onLongClick = { onOpenSheet(ActivePlayerSheet.ASPECT_ZOOM) }
-                            )
-                            .semantics { contentDescription = "Aspect ratio" }
-                            .testTag("aspect_ratio_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ModernAspectRatioIcon(tint = InkPrimary)
-                    }
-                }
-            }
+            // Row 2 + Row 3 isolated so playback ticks never recompose the top bar or sheets
+            PlayerSeekAndTransportSection(
+                showMainControls = showMainControls,
+                isLocked = isLocked,
+                isKidsLock = isKidsLock,
+                playbackState = playbackState,
+                positionSecFlow = positionSecFlow,
+                accentColor = accentColor,
+                showRemainingTime = showRemainingTime,
+                hasPrevious = hasPrevious,
+                hasNext = hasNext,
+                edgeInsetHorizontal = edgeInsetHorizontal,
+                transportGap = transportGap,
+                isLandscape = isLandscape,
+                onToggleRemainingTime = onToggleRemainingTime,
+                onSeekPreview = onSeekPreview,
+                onSeekCommit = onSeekCommit,
+                onLockScreen = onLockScreen,
+                onUnlockScreen = onUnlockScreen,
+                onKidsLockHint = onKidsLockHint,
+                onPrevious = onPrevious,
+                onTogglePlayPause = onTogglePlayPause,
+                onNext = onNext,
+                onCycleAspect = onCycleAspect,
+                onOpenAspectSheet = { onOpenSheet(ActivePlayerSheet.ASPECT_ZOOM) }
+            )
         }
     }
 }
@@ -845,19 +737,40 @@ private fun ModernAspectRatioIcon(tint: Color) {
 
 /**
  * Isolated leaf composable collecting positionSecFlow and owning drag state so seeking &
- * playback ticks NEVER recompose the top bar, center transport, gestures, or bottom sheets.
+ * playback ticks NEVER recompose the top bar, scrims, gestures, or bottom sheets.
+ * Layout matches Interactive Landscape Video Player UI (2) HTML exactly:
+ * - Row 2: Full-width pure white seekbar (NO inline timestamps)
+ * - Row 3: Elapsed time above Lock (left) + Prev / Play-Pause / Next (center) + Remaining time above Aspect Ratio (right)
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PlayerSeekbarWithTimestamps(
+private fun PlayerSeekAndTransportSection(
+    showMainControls: Boolean,
+    isLocked: Boolean,
+    isKidsLock: Boolean,
+    playbackState: PlaybackUiState,
     positionSecFlow: StateFlow<Double>,
-    durationSec: Double,
+    accentColor: Color,
     showRemainingTime: Boolean,
+    hasPrevious: Boolean,
+    hasNext: Boolean,
+    edgeInsetHorizontal: androidx.compose.ui.unit.Dp,
+    transportGap: androidx.compose.ui.unit.Dp,
+    isLandscape: Boolean,
     onToggleRemainingTime: () -> Unit,
     onSeekPreview: (Double) -> Unit,
     onSeekCommit: (Double) -> Unit,
-    modifier: Modifier = Modifier
+    onLockScreen: (kidsLock: Boolean) -> Unit,
+    onUnlockScreen: () -> Unit,
+    onKidsLockHint: () -> Unit,
+    onPrevious: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onCycleAspect: () -> Unit,
+    onOpenAspectSheet: () -> Unit
 ) {
     val livePosSec by positionSecFlow.collectAsStateWithLifecycle()
+    val durationSec = playbackState.durationSec.coerceAtLeast(0.0)
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubTargetSec by remember { mutableDoubleStateOf(0.0) }
 
@@ -867,67 +780,217 @@ private fun PlayerSeekbarWithTimestamps(
         livePosSec.coerceIn(0.0, maxOf(durationSec, 0.0))
     }
 
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 4.dp)
     ) {
-        Text(
-            text = formatDurationSeconds(shownPosSec),
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium
-            ),
-            color = Color.White.copy(alpha = 0.94f),
-            textAlign = TextAlign.Start,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier
-                .widthIn(min = 42.dp)
-                .clickable(onClick = onToggleRemainingTime)
-                .padding(vertical = 4.dp)
-        )
+        // Row 2: Full-width pure white seekbar (no inline timestamps beside it)
+        if (showMainControls) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = edgeInsetHorizontal + 10.dp)
+            ) {
+                KinoXDotSeekBar(
+                    progress = if (durationSec > 0.0) (shownPosSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f,
+                    enabled = durationSec > 0.0,
+                    accentColor = Color.White,
+                    onScrub = { frac ->
+                        val target = frac * durationSec
+                        isScrubbing = true
+                        scrubTargetSec = target
+                        onSeekPreview(target)
+                    },
+                    onScrubFinished = { frac ->
+                        val target = frac * durationSec
+                        isScrubbing = false
+                        onSeekCommit(target)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("player_seek_bar")
+                )
+            }
+        }
 
-        KinoXDotSeekBar(
-            progress = if (durationSec > 0.0) (shownPosSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f,
-            enabled = durationSec > 0.0,
-            accentColor = Color.White,
-            onScrub = { frac ->
-                val target = frac * durationSec
-                isScrubbing = true
-                scrubTargetSec = target
-                onSeekPreview(target)
-            },
-            onScrubFinished = { frac ->
-                val target = frac * durationSec
-                isScrubbing = false
-                onSeekCommit(target)
-            },
+        // Row 3 (below-bar-row): Elapsed above Lock (left) + Prev / Play-Pause / Next (center) + Remaining above Aspect Ratio (right)
+        Box(
             modifier = Modifier
-                .weight(1f)
-                .testTag("player_seek_bar")
-        )
+                .fillMaxWidth()
+                .padding(horizontal = edgeInsetHorizontal)
+        ) {
+            // Left column: Elapsed time above Lock button
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .widthIn(min = 48.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (showMainControls) {
+                    Text(
+                        text = formatDurationSeconds(shownPosSec),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = Color.White.copy(alpha = 0.92f),
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                    )
+                } else {
+                    Spacer(modifier = Modifier.height(18.dp))
+                }
 
-        Text(
-            text = if (showRemainingTime && durationSec > 0.0) {
-                "-${formatDurationSeconds((durationSec - shownPosSec).coerceAtLeast(0.0))}"
-            } else {
-                formatDurationSeconds(durationSec)
-            },
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium
-            ),
-            color = Color.White.copy(alpha = 0.94f),
-            textAlign = TextAlign.End,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier
-                .widthIn(min = 48.dp)
-                .clickable(onClick = onToggleRemainingTime)
-                .padding(vertical = 4.dp)
-        )
+                val lockBg = if (isLocked) Color.Black.copy(alpha = 0.55f) else Color.Transparent
+                val lockBorder = when {
+                    isLocked && isKidsLock -> accentColor
+                    isLocked -> Color.White.copy(alpha = 0.25f)
+                    else -> Color.Transparent
+                }
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(lockBg)
+                        .border(width = if (isLocked) 1.dp else 0.dp, color = lockBorder, shape = CircleShape)
+                        .combinedClickable(
+                            onClick = {
+                                if (isLocked) {
+                                    if (isKidsLock) onKidsLockHint() else onUnlockScreen()
+                                } else {
+                                    onLockScreen(false)
+                                }
+                            },
+                            onLongClick = {
+                                if (isLocked) onUnlockScreen() else onLockScreen(true)
+                            }
+                        )
+                        .testTag(if (isLocked) "unlock_screen_button" else "lock_screen_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Outlined.Lock,
+                        contentDescription = if (isLocked) {
+                            if (isKidsLock) "Long-press to unlock Kids Lock" else "Unlock screen"
+                        } else {
+                            "Lock screen (long-press for Kids Lock)"
+                        },
+                        tint = if (isLocked && isKidsLock) accentColor else InkPrimary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            if (showMainControls) {
+                // Center: Pure white Prev / Play-Pause / Next bottom-aligned with Lock & Aspect Ratio
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 0.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(transportGap)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = hasPrevious, onClick = onPrevious)
+                            .testTag("previous_video_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipPrevious,
+                            contentDescription = "Previous video",
+                            tint = if (hasPrevious) InkPrimary else InkPrimary.copy(alpha = 0.35f),
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onTogglePlayPause)
+                            .testTag("play_pause_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (playbackState.isPaused) {
+                                Icons.Rounded.PlayArrow
+                            } else {
+                                Icons.Rounded.Pause
+                            },
+                            contentDescription = if (playbackState.isPaused) "Play" else "Pause",
+                            tint = InkPrimary,
+                            modifier = Modifier.size(42.dp)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = hasNext, onClick = onNext)
+                            .testTag("next_video_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = "Next video",
+                            tint = if (hasNext) InkPrimary else InkPrimary.copy(alpha = 0.35f),
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+
+                // Right column: Remaining / total time above Aspect Ratio button
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .widthIn(min = 48.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = if (showRemainingTime && durationSec > 0.0) {
+                            "-${formatDurationSeconds((durationSec - shownPosSec).coerceAtLeast(0.0))}"
+                        } else {
+                            formatDurationSeconds(durationSec)
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFamily,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = Color.White.copy(alpha = 0.92f),
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .clickable(onClick = onToggleRemainingTime)
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .combinedClickable(
+                                onClick = onCycleAspect,
+                                onLongClick = onOpenAspectSheet
+                            )
+                            .semantics { contentDescription = "Aspect ratio" }
+                            .testTag("aspect_ratio_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        ModernAspectRatioIcon(tint = InkPrimary)
+                    }
+                }
+            }
+        }
     }
 }

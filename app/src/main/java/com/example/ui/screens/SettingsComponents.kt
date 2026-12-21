@@ -4,25 +4,20 @@ import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,7 +35,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,22 +43,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.documentfile.provider.DocumentFile
+import com.example.ui.components.NexaBottomSheetDialog
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaPillSwitch
 import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.onAccentColor
-import kotlin.math.roundToInt
 
 internal data class SettingsPickerModel(
     val title: String,
@@ -325,154 +316,116 @@ internal fun SettingsPickerBottomSheet(
     var tempIndex by remember(model.title, model.selectedIndex) {
         mutableIntStateOf(model.selectedIndex.coerceIn(0, (model.options.size - 1).coerceAtLeast(0)))
     }
-    var dragOffsetPx by remember { mutableFloatStateOf(0f) }
-    val dismissThresholdPx = with(LocalDensity.current) { 85.dp.toPx() }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+    NexaBottomSheetDialog(
+        sheetBackground = sheetBg,
+        isDark = palette.isDark,
+        onDismiss = onDismiss,
+        scrimAlpha = 0.70f,
+        cornerRadius = 24.dp,
+        horizontalPadding = 16.dp,
+        topPadding = 10.dp,
+        bottomPadding = 20.dp
     ) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.70f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                ),
-            contentAlignment = Alignment.BottomCenter
+                .align(Alignment.CenterHorizontally)
+                .width(40.dp)
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(handleBg)
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(
+            Text(
+                text = model.title,
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                color = palette.inkPrimary
+            )
+            Box(
                 modifier = Modifier
-                    .widthIn(max = 520.dp)
-                    .fillMaxWidth()
-                    .offset { IntOffset(0, dragOffsetPx.roundToInt()) }
-                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                    .background(sheetBg)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) {}
-                    .pointerInput(Unit) {
-                        detectVerticalDragGestures(
-                            onDragEnd = {
-                                if (dragOffsetPx > dismissThresholdPx) onDismiss()
-                                dragOffsetPx = 0f
-                            },
-                            onDragCancel = { dragOffsetPx = 0f },
-                            onVerticalDrag = { _, dragAmount ->
-                                dragOffsetPx = (dragOffsetPx + dragAmount).coerceAtLeast(0f)
-                            }
-                        )
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable {
+                        model.onCommit(tempIndex)
+                        onDismiss()
                     }
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 22.dp)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .testTag("settings_picker_done"),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .width(40.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(handleBg)
+                Text(
+                    text = "Done",
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    color = accentColor
                 )
-                Spacer(modifier = Modifier.height(14.dp))
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        HorizontalDivider(color = dividerColor, thickness = 1.dp)
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 380.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            model.options.forEachIndexed { idx, label ->
+                val selected = idx == tempIndex
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .clickable { tempIndex = idx }
+                        .padding(horizontal = 4.dp, vertical = 14.dp)
+                        .testTag("settings_picker_option_$idx"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = model.title,
+                        text = label,
                         fontFamily = InterFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                        color = palette.inkPrimary
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        fontSize = 14.5.sp,
+                        color = if (selected) palette.inkPrimary else palette.inkSilver,
+                        modifier = Modifier.weight(1f)
                     )
+                    Spacer(modifier = Modifier.width(12.dp))
                     Box(
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable {
-                                model.onCommit(tempIndex)
-                                onDismiss()
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                            .testTag("settings_picker_done"),
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) accentColor else Color.Transparent)
+                            .then(
+                                if (selected) Modifier
+                                else Modifier.border(2.dp, ringOff, CircleShape)
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "Done",
-                            fontFamily = InterFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                            color = accentColor
-                        )
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected",
+                                tint = checkInk,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
                     }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                HorizontalDivider(color = dividerColor, thickness = 1.dp)
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 380.dp)
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    model.options.forEachIndexed { idx, label ->
-                        val selected = idx == tempIndex
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { tempIndex = idx }
-                                .padding(horizontal = 4.dp, vertical = 14.dp)
-                                .testTag("settings_picker_option_$idx"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = label,
-                                fontFamily = InterFamily,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                fontSize = 14.5.sp,
-                                color = if (selected) palette.inkPrimary else palette.inkSilver,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Box(
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .clip(CircleShape)
-                                    .background(if (selected) accentColor else Color.Transparent)
-                                    .then(
-                                        if (selected) Modifier
-                                        else Modifier.border(2.dp, ringOff, CircleShape)
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = "Selected",
-                                        tint = checkInk,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                }
-                            }
-                        }
-                        if (idx < model.options.lastIndex) {
-                            HorizontalDivider(
-                                color = if (palette.isDark) Color(0xFF1E2025) else palette.lineSubtle,
-                                thickness = 0.75.dp
-                            )
-                        }
-                    }
+                if (idx < model.options.lastIndex) {
+                    HorizontalDivider(
+                        color = if (palette.isDark) Color(0xFF1E2025) else palette.lineSubtle,
+                        thickness = 0.75.dp
+                    )
                 }
             }
         }
@@ -493,160 +446,137 @@ internal fun SafFoldersManageSheet(
     val sheetBg = if (palette.isDark) Color(0xFF16181B) else palette.surfaceElevated
     val handleBg = if (palette.isDark) Color(0xFF3A3E46) else palette.borderPopover
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+    NexaBottomSheetDialog(
+        sheetBackground = sheetBg,
+        isDark = palette.isDark,
+        onDismiss = onDismiss,
+        scrimAlpha = 0.70f,
+        cornerRadius = 24.dp,
+        horizontalPadding = 18.dp,
+        topPadding = 10.dp,
+        bottomPadding = 20.dp
     ) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.70f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                ),
-            contentAlignment = Alignment.BottomCenter
+                .align(Alignment.CenterHorizontally)
+                .width(40.dp)
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(handleBg)
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 520.dp)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                    .background(sheetBg)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) {}
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 22.dp)
-            ) {
+            Text(
+                text = "SAF / SD Card Folders",
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                color = palette.inkPrimary
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .width(40.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(handleBg)
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            onDismiss()
+                            onAddFolder()
+                        }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "SAF / SD Card Folders",
+                        text = "Add",
                         fontFamily = InterFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                        color = palette.inkPrimary
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = accentColor
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    onDismiss()
-                                    onAddFolder()
-                                }
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Add",
-                                fontFamily = InterFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp,
-                                color = accentColor
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClick = onDismiss)
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Done",
-                                fontFamily = InterFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp,
-                                color = palette.inkSecondary
-                            )
-                        }
-                    }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
-                if (safUris.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onDismiss)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
                     Text(
-                        text = "No custom external folders connected yet. Tap Add to grant access to any directory or SD card.",
+                        text = "Done",
                         fontFamily = InterFamily,
-                        fontSize = 13.sp,
-                        color = palette.inkSecondary,
-                        modifier = Modifier.padding(vertical = 18.dp)
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = palette.inkSecondary
                     )
-                } else {
-                    Column(
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        if (safUris.isEmpty()) {
+            Text(
+                text = "No custom external folders connected yet. Tap Add to grant access to any directory or SD card.",
+                fontFamily = InterFamily,
+                fontSize = 13.sp,
+                color = palette.inkSecondary,
+                modifier = Modifier.padding(vertical = 18.dp)
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                safUris.forEach { rawUri ->
+                    val parsed = runCatching { Uri.parse(rawUri) }.getOrNull()
+                    val displayName = parsed?.let {
+                        DocumentFile.fromTreeUri(context, it)?.name
+                    } ?: parsed?.lastPathSegment?.substringAfterLast(':') ?: rawUri
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 320.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.pillBg)
+                            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        safUris.forEach { rawUri ->
-                            val parsed = runCatching { Uri.parse(rawUri) }.getOrNull()
-                            val displayName = parsed?.let {
-                                DocumentFile.fromTreeUri(context, it)?.name
-                            } ?: parsed?.lastPathSegment?.substringAfterLast(':') ?: rawUri
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(palette.pillBg)
-                                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Folder,
-                                    contentDescription = null,
-                                    tint = accentColor,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = displayName,
-                                    fontFamily = InterFamily,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 13.5.sp,
-                                    color = palette.inkPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(onClick = { onRescanFolder(rawUri) }) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = "Rescan folder",
-                                        tint = palette.inkSilver,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                IconButton(onClick = { onRemoveFolder(rawUri) }) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = "Remove folder",
-                                        tint = palette.danger,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
+                        Icon(
+                            imageVector = Icons.Rounded.Folder,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = displayName,
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.5.sp,
+                            color = palette.inkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { onRescanFolder(rawUri) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Rescan folder",
+                                tint = palette.inkSilver,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(onClick = { onRemoveFolder(rawUri) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Remove folder",
+                                tint = palette.danger,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
@@ -667,91 +597,68 @@ internal fun SettingsInfoBottomSheet(
     val handleBg = if (palette.isDark) Color(0xFF3A3E46) else palette.borderPopover
     val onAccent = onAccentColor(accentColor)
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+    NexaBottomSheetDialog(
+        sheetBackground = sheetBg,
+        isDark = palette.isDark,
+        onDismiss = onDismiss,
+        scrimAlpha = 0.70f,
+        cornerRadius = 24.dp,
+        horizontalPadding = 18.dp,
+        topPadding = 10.dp,
+        bottomPadding = 20.dp
     ) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.70f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                ),
-            contentAlignment = Alignment.BottomCenter
-        ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 520.dp)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                    .background(sheetBg)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) {}
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 22.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .width(40.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(handleBg)
-                )
-                Spacer(modifier = Modifier.height(14.dp))
+                .align(Alignment.CenterHorizontally)
+                .width(40.dp)
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(handleBg)
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+            text = title,
+            fontFamily = InterFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 17.sp,
+            color = palette.inkPrimary
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        bullets.forEach { (heading, detail) ->
+            Column(modifier = Modifier.padding(vertical = 6.dp)) {
                 Text(
-                    text = title,
+                    text = heading,
                     fontFamily = InterFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.5.sp,
                     color = palette.inkPrimary
                 )
-                Spacer(modifier = Modifier.height(12.dp))
-                bullets.forEach { (heading, detail) ->
-                    Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                        Text(
-                            text = heading,
-                            fontFamily = InterFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.5.sp,
-                            color = palette.inkPrimary
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = detail,
-                            fontFamily = InterFamily,
-                            fontSize = 12.5.sp,
-                            color = palette.inkSecondary
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(14.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 46.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(accentColor)
-                        .clickable(onClick = onDismiss),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Close",
-                        fontFamily = InterFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        color = onAccent
-                    )
-                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = detail,
+                    fontFamily = InterFamily,
+                    fontSize = 12.5.sp,
+                    color = palette.inkSecondary
+                )
             }
+        }
+        Spacer(modifier = Modifier.height(14.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 46.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(accentColor)
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Close",
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                color = onAccent
+            )
         }
     }
 }

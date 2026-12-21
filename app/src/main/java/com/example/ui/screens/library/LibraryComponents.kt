@@ -1,8 +1,11 @@
 package com.example.ui.screens.library
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -113,40 +116,51 @@ private fun QuickFilterTile(
     val palette = NexaTheme.colors
     val shape = remember { RoundedCornerShape(12.dp) }
     val tag = remember(label) { "quick_filter_${label.lowercase().replace(' ', '_')}" }
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
             .heightIn(min = 48.dp)
-            .clip(shape)
-            .background(palette.pillBg)
-            .border(
-                width = 1.dp,
-                color = if (selected) accentColor else palette.borderPopover,
-                shape = shape
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
             )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
             .testTag(tag),
         contentAlignment = Alignment.Center
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Box(
+            modifier = Modifier
+                .clip(shape)
+                .background(palette.pillBg)
+                .border(
+                    width = 1.dp,
+                    color = if (selected) accentColor else palette.borderPopover,
+                    shape = shape
+                )
+                .indication(interactionSource, LocalIndication.current)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
         ) {
-            NexaQuickFilterIcon(
-                filter = filter,
-                tint = iconTint,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = label,
-                fontFamily = InterFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 13.sp,
-                color = if (selected) accentColor else palette.inkSilver,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                NexaQuickFilterIcon(
+                    filter = filter,
+                    tint = iconTint,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = label,
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.sp,
+                    color = if (selected) accentColor else palette.inkSilver,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

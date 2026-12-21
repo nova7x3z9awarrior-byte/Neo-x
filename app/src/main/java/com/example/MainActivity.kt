@@ -99,6 +99,7 @@ import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.onAccentColor
 import com.example.ui.theme.resolveIsDark
+import com.example.utils.VideoThumbnailFetcher
 import java.io.File
 
 private object KinoXRoutes {
@@ -220,9 +221,11 @@ class MainActivity : FragmentActivity() {
 
             val sharedVideoImageLoader = remember(context) {
                 ImageLoader.Builder(context.applicationContext)
-                    .components { add(VideoFrameDecoder.Factory()) }
-                    .allowHardware(true)
-                    .allowRgb565(true)
+                    .components {
+                        add(VideoThumbnailFetcher.Factory(context.applicationContext))
+                        add(VideoFrameDecoder.Factory())
+                    }
+                    .allowHardware(false)
                     .memoryCache {
                         MemoryCache.Builder(context.applicationContext)
                             .maxSizePercent(0.22)
@@ -504,6 +507,7 @@ private fun MainShell(
     val activeQuickFilter by viewModel.activeQuickFilter.collectAsStateWithLifecycle()
     val folders by viewModel.folders.collectAsStateWithLifecycle()
     val folderSizesBytes by viewModel.folderSizesBytes.collectAsStateWithLifecycle()
+    val newVideoCountsByFolder by viewModel.newVideoCountsByFolder.collectAsStateWithLifecycle()
     val rawVideos by viewModel.rawVideos.collectAsStateWithLifecycle()
     val allVideos by viewModel.allVideos.collectAsStateWithLifecycle()
     val folderVideos by viewModel.folderVideos.collectAsStateWithLifecycle()
@@ -579,6 +583,7 @@ private fun MainShell(
                     activeQuickFilter = activeQuickFilter,
                     folders = folders,
                     folderSizesBytes = folderSizesBytes,
+                    newVideoCountsByFolder = newVideoCountsByFolder,
                     rawVideos = rawVideos,
                     allVideos = allVideos,
                     folderVideos = folderVideos,

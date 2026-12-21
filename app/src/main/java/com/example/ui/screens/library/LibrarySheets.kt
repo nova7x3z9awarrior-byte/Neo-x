@@ -4,25 +4,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -65,11 +61,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.FolderEntity
 import com.example.data.local.PlaylistWithCount
 import com.example.data.local.VideoEntity
 import com.example.player.SortOrder
+import com.example.ui.components.NexaBottomSheetDialog
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.onAccentColor
@@ -101,118 +97,86 @@ internal fun LibrarySortBottomSheet(
     onDismiss: () -> Unit
 ) {
     val palette = NexaTheme.colors
-    val backdropInteraction = remember { MutableInteractionSource() }
-    val sheetInteraction = remember { MutableInteractionSource() }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+    NexaBottomSheetDialog(
+        sheetBackground = palette.surfaceElevated,
+        isDark = palette.isDark,
+        onDismiss = onDismiss,
+        testTag = "library_sort_sheet"
     ) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.65f))
-                .clickable(
-                    interactionSource = backdropInteraction,
-                    indication = null,
-                    onClick = onDismiss
-                )
+                .align(Alignment.CenterHorizontally)
+                .padding(bottom = 14.dp)
+                .width(40.dp)
+                .height(4.dp)
+                .clip(RoundedCornerShape(50))
+                .background(palette.toggleOff)
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(
+            Text(
+                text = "Sort by",
+                fontFamily = InterFamily,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.inkPrimary
+            )
+            Box(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
-                    .background(palette.surfaceElevated)
-                    .clickable(
-                        interactionSource = sheetInteraction,
-                        indication = null,
-                        onClick = {}
-                    )
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
-                    .testTag("library_sort_sheet")
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onDismiss)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .testTag("sort_sheet_cancel")
             ) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .padding(bottom = 14.dp)
-                        .width(40.dp)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(palette.toggleOff)
+                Text(
+                    text = "Cancel",
+                    fontFamily = InterFamily,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.inkSecondary
                 )
+            }
+        }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Sort by",
-                        fontFamily = InterFamily,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.inkPrimary
+        Spacer(modifier = Modifier.height(8.dp))
+
+        SortOrder.entries.forEach { order ->
+            val selected = order == currentOrder
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.Transparent)
+                    .clickable { onSelectOrder(order) }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = order.label,
+                    fontFamily = InterFamily,
+                    fontSize = 14.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (selected) palette.inkPrimary else palette.inkSilver,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "Selected",
+                        tint = accentColor,
+                        modifier = Modifier.size(18.dp)
                     )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onDismiss)
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
-                            .testTag("sort_sheet_cancel")
-                    ) {
-                        Text(
-                            text = "Cancel",
-                            fontFamily = InterFamily,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.inkSecondary
-                        )
-                    }
                 }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                SortOrder.entries.forEach { order ->
-                    val selected = order == currentOrder
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) palette.surfaceHover else Color.Transparent)
-                            .clickable { onSelectOrder(order) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = order.label,
-                            fontFamily = InterFamily,
-                            fontSize = 14.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) palette.inkPrimary else palette.inkSilver,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (selected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = "Selected",
-                                tint = accentColor,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
             }
         }
     }
@@ -233,8 +197,6 @@ internal fun ItemActionBottomSheet(
     onDismiss: () -> Unit
 ) {
     val palette = NexaTheme.colors
-    val backdropInteraction = remember { MutableInteractionSource() }
-    val sheetInteraction = remember { MutableInteractionSource() }
 
     val title = when (target) {
         is ActionSheetTarget.FolderTarget -> target.folder.name
@@ -257,147 +219,120 @@ internal fun ItemActionBottomSheet(
     }
     val isFav = (target as? ActionSheetTarget.VideoTarget)?.video?.isFavorite == true
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+    NexaBottomSheetDialog(
+        sheetBackground = palette.surfaceElevated,
+        isDark = palette.isDark,
+        onDismiss = onDismiss,
+        testTag = "item_action_sheet"
     ) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.65f))
-                .clickable(interactionSource = backdropInteraction, indication = null, onClick = onDismiss)
-        ) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
-                    .background(palette.surfaceElevated)
-                    .clickable(interactionSource = sheetInteraction, indication = null, onClick = {})
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
-                    .testTag("item_action_sheet")
-            ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(bottom = 12.dp)
-                    .width(40.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(palette.toggleOff)
-            )
+                .align(Alignment.CenterHorizontally)
+                .padding(bottom = 12.dp)
+                .width(40.dp)
+                .height(4.dp)
+                .clip(RoundedCornerShape(50))
+                .background(palette.toggleOff)
+        )
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp)
-                    .padding(bottom = 10.dp)
-            ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp)
+                .padding(bottom = 10.dp)
+        ) {
+            Text(
+                text = title,
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                color = palette.inkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (meta.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = title,
+                    text = meta,
                     fontFamily = InterFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp,
-                    color = palette.inkPrimary,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 12.sp,
+                    color = palette.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (meta.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = meta,
-                        fontFamily = InterFamily,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 12.sp,
-                        color = palette.inkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            HorizontalDivider(color = palette.borderPopover, thickness = 0.8.dp)
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 360.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                SheetActionRow(
-                    icon = Icons.Rounded.PlayArrow,
-                    label = if (target is ActionSheetTarget.FolderTarget) "Play folder queue" else "Play",
-                    labelColor = palette.inkPrimary,
-                    iconTint = accentColor,
-                    onClick = { onDismiss(); onPlay() }
-                )
-                if (onToggleFavorite != null) {
-                    SheetActionRow(
-                        icon = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        label = if (isFav) "Remove from Favorites" else "Add to Favorites",
-                        labelColor = accentColor,
-                        iconTint = accentColor,
-                        onClick = { onDismiss(); onToggleFavorite() }
-                    )
-                }
-                SheetActionRow(
-                    icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                    label = "Add to Playlist",
-                    labelColor = palette.inkSilver,
-                    iconTint = palette.inkSilver,
-                    onClick = { onDismiss(); onAddToPlaylist() }
-                )
-                SheetActionRow(
-                    icon = Icons.Rounded.DriveFileRenameOutline,
-                    label = "Rename",
-                    labelColor = palette.inkSilver,
-                    iconTint = palette.inkSilver,
-                    onClick = { onDismiss(); onRename() }
-                )
-                SheetActionRow(
-                    icon = Icons.Rounded.Info,
-                    label = "Properties",
-                    labelColor = palette.inkSilver,
-                    iconTint = palette.inkSilver,
-                    onClick = { onDismiss(); onProperties() }
-                )
-                SheetActionRow(
-                    icon = Icons.Rounded.Lock,
-                    label = "Move to Private Vault",
-                    labelColor = palette.inkSilver,
-                    iconTint = palette.inkSilver,
-                    onClick = { onDismiss(); onMoveToVault() }
-                )
-                SheetActionRow(
-                    icon = Icons.Rounded.VisibilityOff,
-                    label = if (target is ActionSheetTarget.FolderTarget) "Hide folder" else "Hide video",
-                    labelColor = palette.inkSilver,
-                    iconTint = palette.inkSecondary,
-                    onClick = { onDismiss(); onHide() }
-                )
-                SheetActionRow(
-                    icon = Icons.Rounded.DeleteOutline,
-                    label = "Delete",
-                    labelColor = palette.danger,
-                    iconTint = palette.danger,
-                    onClick = { onDismiss(); onDelete() }
-                )
-                SheetActionRow(
-                    icon = null,
-                    label = "Cancel",
-                    labelColor = palette.inkSecondary,
-                    iconTint = palette.inkSecondary,
-                    onClick = onDismiss
-                )
             }
         }
-    }
+
+        HorizontalDivider(color = palette.borderPopover, thickness = 0.8.dp)
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 380.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            SheetActionRow(
+                icon = Icons.Rounded.PlayArrow,
+                label = if (target is ActionSheetTarget.FolderTarget) "Play folder queue" else "Play",
+                labelColor = palette.inkPrimary,
+                iconTint = accentColor,
+                onClick = { onDismiss(); onPlay() }
+            )
+            if (onToggleFavorite != null) {
+                SheetActionRow(
+                    icon = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    label = if (isFav) "Remove from Favorites" else "Add to Favorites",
+                    labelColor = accentColor,
+                    iconTint = accentColor,
+                    onClick = { onDismiss(); onToggleFavorite() }
+                )
+            }
+            SheetActionRow(
+                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                label = "Add to Playlist",
+                labelColor = palette.inkSilver,
+                iconTint = palette.inkSilver,
+                onClick = { onDismiss(); onAddToPlaylist() }
+            )
+            SheetActionRow(
+                icon = Icons.Rounded.DriveFileRenameOutline,
+                label = "Rename",
+                labelColor = palette.inkSilver,
+                iconTint = palette.inkSilver,
+                onClick = { onDismiss(); onRename() }
+            )
+            SheetActionRow(
+                icon = Icons.Rounded.Info,
+                label = "Properties",
+                labelColor = palette.inkSilver,
+                iconTint = palette.inkSilver,
+                onClick = { onDismiss(); onProperties() }
+            )
+            SheetActionRow(
+                icon = Icons.Rounded.Lock,
+                label = "Move to Private Vault",
+                labelColor = palette.inkSilver,
+                iconTint = palette.inkSilver,
+                onClick = { onDismiss(); onMoveToVault() }
+            )
+            SheetActionRow(
+                icon = Icons.Rounded.VisibilityOff,
+                label = if (target is ActionSheetTarget.FolderTarget) "Hide folder" else "Hide video",
+                labelColor = palette.inkSilver,
+                iconTint = palette.inkSecondary,
+                onClick = { onDismiss(); onHide() }
+            )
+            SheetActionRow(
+                icon = Icons.Rounded.DeleteOutline,
+                label = "Delete",
+                labelColor = palette.danger,
+                iconTint = palette.danger,
+                onClick = { onDismiss(); onDelete() }
+            )
+        }
     }
 }
 

@@ -136,7 +136,7 @@ internal class MediaScanner(private val context: Context) {
                 colorIndex = colorIdx,
                 videoCount = vids.size,
                 totalDurationMs = vids.sumOf { it.durationMs },
-                addedAt = existing?.addedAt ?: System.currentTimeMillis()
+                addedAt = vids.maxOfOrNull { it.addedAt } ?: existing?.addedAt ?: System.currentTimeMillis()
             )
         }
         return ScanResult(videos = scannedVideos, folders = folders)
