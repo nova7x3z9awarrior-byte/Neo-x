@@ -337,7 +337,7 @@ fun NexaSelectionCheckbox(
     val unselectedBorder = if (palette.isDark) Color(0xFF5A5E66) else palette.borderPopover
     Box(
         modifier = modifier
-            .size(22.dp)
+            .size(20.dp)
             .clip(shape)
             .background(if (isSelected) accentColor else Color.Transparent)
             .then(
@@ -346,9 +346,9 @@ fun NexaSelectionCheckbox(
             ),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.size(22.dp)) {
+        Canvas(modifier = Modifier.size(20.dp)) {
             val strokePx = 1.8.dp.toPx()
-            val radiusPx = 6.dp.toPx()
+            val radiusPx = 5.5.dp.toPx()
             if (!isSelected) {
                 drawRoundRect(
                     color = unselectedBorder,

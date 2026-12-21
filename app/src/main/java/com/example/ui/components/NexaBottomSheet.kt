@@ -76,6 +76,7 @@ internal fun NexaBottomSheetDialog(
     horizontalPadding: Dp = 18.dp,
     topPadding: Dp = 14.dp,
     bottomPadding: Dp = 16.dp,
+    bottomInsetExtra: Dp = 16.dp,
     testTag: String? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -276,7 +277,7 @@ internal fun NexaBottomSheetDialog(
                         start = horizontalPadding,
                         end = horizontalPadding,
                         top = topPadding,
-                        bottom = if (safeBottomInset > 0.dp) safeBottomInset + 16.dp else bottomPadding
+                        bottom = if (safeBottomInset > 0.dp) safeBottomInset + bottomInsetExtra else bottomPadding
                     )
                     .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
                 content = content

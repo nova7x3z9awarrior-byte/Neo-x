@@ -13,14 +13,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -859,7 +862,6 @@ fun LibraryScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
             ) {
                 when {
                     selectedFolder != null -> VideoFlatList(
@@ -893,6 +895,7 @@ fun LibraryScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(accentColor)
                                     .clickable { onPlayVideo(selectedPlaylistVideos.first(), selectedPlaylistVideos) }
@@ -1119,6 +1122,11 @@ fun LibraryScreen(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
+                    .then(
+                        if (selectedFolder != null || selectedPlaylist != null) {
+                            Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                        } else Modifier
+                    )
                     .padding(end = 20.dp, bottom = 16.dp)
                     .shadow(elevation = 10.dp, shape = RoundedCornerShape(16.dp))
                     .size(52.dp)

@@ -159,19 +159,20 @@ internal fun ToolsGridSheetContent(
         ToolGridItem(Icons.Rounded.Settings, "Settings", onClick = onOpenSettings)
     )
 
-    OverlaySheetTitle(title = "Playback tools", bottomSpacing = 18.dp)
+    OverlaySheetTitle(title = "Playback tools", bottomSpacing = 12.dp)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         items.chunked(4).forEach { rowItems ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 rowItems.forEach { item ->
                     val badgeBg = if (item.active) accentColor else Color.White.copy(alpha = 0.06f)
+                    val borderCol = if (item.active) accentColor else Color.White.copy(alpha = 0.14f)
                     val iconTint = when {
                         item.tintOverride != null && !item.active -> item.tintOverride
                         item.active -> InkOnAccent
@@ -182,29 +183,30 @@ internal fun ToolsGridSheetContent(
                             .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
                             .clickable(onClick = item.onClick)
-                            .padding(horizontal = 2.dp, vertical = 4.dp),
+                            .padding(horizontal = 4.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(54.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .background(badgeBg),
+                                .background(badgeBg)
+                                .border(1.dp, borderCol, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = item.icon,
                                 contentDescription = item.label.replace('\n', ' '),
                                 tint = iconTint,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.height(9.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = item.label,
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 12.sp,
-                                lineHeight = 15.sp,
+                                fontSize = 11.sp,
+                                lineHeight = 13.5.sp,
                                 fontWeight = if (item.active) FontWeight.SemiBold else FontWeight.Normal
                             ),
                             color = if (item.active) accentColor else Color.White.copy(alpha = 0.92f),

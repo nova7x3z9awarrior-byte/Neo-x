@@ -864,7 +864,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun playVaultVideo(item: VaultVideoEntity) {
+    fun playVaultVideo(item: VaultVideoEntity, audioOnly: Boolean = false) {
         if (!vaultManager.isUnlocked()) {
             _vaultError.value = "Vault is locked."
             return
@@ -880,7 +880,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
             width = item.width,
             height = item.height
         )
-        startPlayback(playable, listOf(playable))
+        startPlayback(playable, listOf(playable), audioOnly = audioOnly)
     }
 
     fun restoreVaultVideo(item: VaultVideoEntity) = restoreVaultVideos(listOf(item))

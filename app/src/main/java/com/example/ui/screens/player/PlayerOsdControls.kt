@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lock
@@ -295,8 +297,8 @@ internal fun PlayerOsdOverlay(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(5.dp))
-                            .background(accentColor.copy(alpha = 0.22f))
-                            .border(1.dp, accentColor.copy(alpha = 0.50f), RoundedCornerShape(5.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .border(1.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(5.dp))
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
                         Text(
@@ -307,7 +309,7 @@ internal fun PlayerOsdOverlay(
                                 fontSize = 11.sp,
                                 letterSpacing = 0.4.sp
                             ),
-                            color = accentColor,
+                            color = InkPrimary,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -380,12 +382,7 @@ internal fun PlayerOsdOverlay(
                         onClick = onRotate,
                         modifier = Modifier.testTag("rotate_screen_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ScreenRotationAlt,
-                            contentDescription = "Rotate screen",
-                            tint = InkPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        ModernRotateIcon(tint = InkPrimary)
                     }
                 }
             }
@@ -465,7 +462,7 @@ internal fun PlayerOsdOverlay(
                     ) {
                         ModernCcBadgeIcon(
                             active = hasActiveSubtitle,
-                            tint = if (hasActiveSubtitle) accentColor else InkPrimary
+                            tint = InkPrimary
                         )
                     }
                     IconButton(
@@ -580,62 +577,67 @@ internal fun PlayerOsdOverlay(
 
 @Composable
 private fun ModernRotateIcon(tint: Color) {
-    Canvas(modifier = Modifier.size(21.dp)) {
+    Canvas(
+        modifier = Modifier
+            .size(21.dp)
+            .semantics { contentDescription = "Rotate screen" }
+    ) {
         val sx = size.width / 24f
         val sy = size.height / 24f
-        val strokePx = 1.9f * sx
+        val strokePx = 1.85f * sx
         val strokeStyle = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-        // Top-right rotation arc (12, 3.4) -> (20.6, 12)
+        // Crisp tilted smartphone outline centered cleanly
+        rotate(degrees = -42f, pivot = Offset(12f * sx, 12f * sy)) {
+            drawRoundRect(
+                color = tint,
+                topLeft = Offset(8.6f * sx, 6.2f * sy),
+                size = Size(6.8f * sx, 11.6f * sy),
+                cornerRadius = CornerRadius(1.6f * sx, 1.6f * sy),
+                style = strokeStyle
+            )
+            drawLine(
+                color = tint,
+                start = Offset(10.8f * sx, 15.6f * sy),
+                end = Offset(13.2f * sx, 15.6f * sy),
+                strokeWidth = 1.3f * sx,
+                cap = StrokeCap.Round
+            )
+        }
+
+        // Sleek top-right curved arrow
         drawArc(
             color = tint,
-            startAngle = -90f,
-            sweepAngle = 90f,
+            startAngle = -88f,
+            sweepAngle = 78f,
             useCenter = false,
-            topLeft = Offset(3.4f * sx, 3.4f * sy),
-            size = Size(17.2f * sx, 17.2f * sy),
+            topLeft = Offset(2.6f * sx, 2.6f * sy),
+            size = Size(18.8f * sx, 18.8f * sy),
             style = strokeStyle
         )
         val topArrow = Path().apply {
-            moveTo(18.2f * sx, 9.6f * sy)
-            lineTo(20.6f * sx, 12.0f * sy)
-            lineTo(22.6f * sx, 9.6f * sy)
+            moveTo(18.9f * sx, 8.3f * sy)
+            lineTo(21.2f * sx, 10.6f * sy)
+            lineTo(22.9f * sx, 8.0f * sy)
         }
         drawPath(topArrow, color = tint, style = strokeStyle)
 
-        // Bottom-left rotation arc (12, 20.6) -> (3.4, 12)
+        // Sleek bottom-left curved arrow
         drawArc(
             color = tint,
-            startAngle = 90f,
-            sweepAngle = 90f,
+            startAngle = 92f,
+            sweepAngle = 78f,
             useCenter = false,
-            topLeft = Offset(3.4f * sx, 3.4f * sy),
-            size = Size(17.2f * sx, 17.2f * sy),
+            topLeft = Offset(2.6f * sx, 2.6f * sy),
+            size = Size(18.8f * sx, 18.8f * sy),
             style = strokeStyle
         )
         val bottomArrow = Path().apply {
-            moveTo(1.4f * sx, 14.4f * sy)
-            lineTo(3.4f * sx, 12.0f * sy)
-            lineTo(5.8f * sx, 14.4f * sy)
+            moveTo(1.1f * sx, 16.0f * sy)
+            lineTo(2.8f * sx, 13.4f * sy)
+            lineTo(5.1f * sx, 15.7f * sy)
         }
         drawPath(bottomArrow, color = tint, style = strokeStyle)
-
-        // Tilted rounded screen silhouette (-45 deg)
-        rotate(degrees = -45f, pivot = Offset(12f * sx, 12f * sy)) {
-            drawRoundRect(
-                color = tint.copy(alpha = 0.22f),
-                topLeft = Offset(9f * sx, 6.5f * sy),
-                size = Size(6f * sx, 11f * sy),
-                cornerRadius = CornerRadius(1.5f * sx, 1.5f * sy)
-            )
-            drawRoundRect(
-                color = tint,
-                topLeft = Offset(9f * sx, 6.5f * sy),
-                size = Size(6f * sx, 11f * sy),
-                cornerRadius = CornerRadius(1.5f * sx, 1.5f * sy),
-                style = strokeStyle
-            )
-        }
     }
 }
 
@@ -672,7 +674,7 @@ private fun ModernCcBadgeIcon(active: Boolean, tint: Color) {
         modifier = Modifier
             .size(width = 23.dp, height = 18.dp)
             .clip(RoundedCornerShape(4.dp))
-            .background(if (active) tint.copy(alpha = 0.22f) else Color.Transparent)
+            .background(if (active) Color.White.copy(alpha = 0.18f) else Color.Transparent)
             .border(1.75.dp, tint, RoundedCornerShape(4.dp)),
         contentAlignment = Alignment.Center
     ) {
@@ -886,118 +888,142 @@ private fun PlayerSeekAndTransportSection(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(if (isLandscape) 2.dp else 2.dp)
     ) {
-        // Row 2: Full-width pure white seekbar (width/scale/offset customizable)
+        // Row 2: Symmetrical resizable seekbar with elapsed & remaining/total timestamps
+        // locked directly beneath its left and right edges (expand/contract equally from center).
         if (showMainControls) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = edgeInsetHorizontal),
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center
             ) {
-                KinoXDotSeekBar(
-                    progress = if (durationSec > 0.0) (shownPosSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f,
-                    enabled = durationSec > 0.0,
-                    accentColor = Color.White,
-                    onScrub = { frac ->
-                        val target = frac * durationSec
-                        isScrubbing = true
-                        scrubTargetSec = target
-                        onSeekPreview(target)
-                    },
-                    onScrubFinished = { frac ->
-                        val target = frac * durationSec
-                        isScrubbing = false
-                        onSeekCommit(target)
-                    },
+                val baseBarWidth = (maxWidth - edgeInsetHorizontal * 2).coerceAtLeast(120.dp)
+                val barWidth = baseBarWidth * progressT.widthFactor.coerceIn(0.40f, 1.08f)
+
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth(progressT.widthFactor.coerceIn(0.50f, 1.00f))
+                        .requiredWidth(barWidth)
                         .graphicsLayer {
-                            scaleY = progressT.scale
                             translationX = with(density) { progressT.offsetXDp.dp.toPx() }
                             translationY = with(density) { progressT.offsetYDp.dp.toPx() }
                         }
-                        .testTag("player_seek_bar")
-                )
+                ) {
+                    KinoXDotSeekBar(
+                        progress = if (durationSec > 0.0) (shownPosSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f,
+                        enabled = durationSec > 0.0,
+                        accentColor = Color.White,
+                        onScrub = { frac ->
+                            val target = frac * durationSec
+                            isScrubbing = true
+                            scrubTargetSec = target
+                            onSeekPreview(target)
+                        },
+                        onScrubFinished = { frac ->
+                            val target = frac * durationSec
+                            isScrubbing = false
+                            onSeekCommit(target)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer { scaleY = progressT.scale }
+                            .testTag("player_seek_bar")
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .offset(y = (-4).dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = formatDurationSeconds(shownPosSec),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = Color.White.copy(alpha = 0.92f),
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .padding(start = 2.dp, top = 0.dp, end = 4.dp, bottom = 0.dp)
+                                .testTag("player_elapsed_time")
+                        )
+
+                        Text(
+                            text = if (showRemainingTime && durationSec > 0.0) {
+                                "-${formatDurationSeconds((durationSec - shownPosSec).coerceAtLeast(0.0))}"
+                            } else {
+                                formatDurationSeconds(durationSec)
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = Color.White.copy(alpha = 0.92f),
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .clickable(onClick = onToggleRemainingTime)
+                                .padding(start = 4.dp, top = 0.dp, end = 2.dp, bottom = 0.dp)
+                                .testTag("player_remaining_time")
+                        )
+                    }
+                }
             }
         }
 
-        // Row 3 (below-bar-row): Elapsed above Lock (left) + Prev/Play-Pause/Next (center) + Remaining above Aspect Ratio (right)
+        // Row 3 (below-bar-row): Lock (left) + Prev/Play-Pause/Next (center) + Aspect Ratio (right)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = edgeInsetHorizontal)
         ) {
-            // Left column: Elapsed time above Lock button
-            Column(
+            val lockBg = if (isLocked) Color.Black.copy(alpha = 0.55f) else Color.Transparent
+            val lockBorder = when {
+                isLocked && isKidsLock -> accentColor
+                isLocked -> Color.White.copy(alpha = 0.25f)
+                else -> Color.Transparent
+            }
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .widthIn(min = 48.dp),
-                horizontalAlignment = Alignment.Start,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                if (showMainControls) {
-                    Text(
-                        text = formatDurationSeconds(shownPosSec),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = Color.White.copy(alpha = 0.92f),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                    )
-                } else {
-                    Spacer(modifier = Modifier.height(18.dp))
-                }
-
-                val lockBg = if (isLocked) Color.Black.copy(alpha = 0.55f) else Color.Transparent
-                val lockBorder = when {
-                    isLocked && isKidsLock -> accentColor
-                    isLocked -> Color.White.copy(alpha = 0.25f)
-                    else -> Color.Transparent
-                }
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .graphicsLayer {
-                            scaleX = lockT.scale
-                            scaleY = lockT.scale
-                            translationX = with(density) { lockT.offsetXDp.dp.toPx() }
-                            translationY = with(density) { lockT.offsetYDp.dp.toPx() }
-                            transformOrigin = TransformOrigin(0f, 1f)
-                        }
-                        .clip(CircleShape)
-                        .background(lockBg)
-                        .border(width = if (isLocked) 1.dp else 0.dp, color = lockBorder, shape = CircleShape)
-                        .combinedClickable(
-                            onClick = {
-                                if (isLocked) {
-                                    if (isKidsLock) onKidsLockHint() else onUnlockScreen()
-                                } else {
-                                    onLockScreen(false)
-                                }
-                            },
-                            onLongClick = {
-                                if (isLocked) onUnlockScreen() else onLockScreen(true)
+                    .size(48.dp)
+                    .graphicsLayer {
+                        scaleX = lockT.scale
+                        scaleY = lockT.scale
+                        translationX = with(density) { lockT.offsetXDp.dp.toPx() }
+                        translationY = with(density) { lockT.offsetYDp.dp.toPx() }
+                        transformOrigin = TransformOrigin(0f, 1f)
+                    }
+                    .clip(CircleShape)
+                    .background(lockBg)
+                    .border(width = if (isLocked) 1.dp else 0.dp, color = lockBorder, shape = CircleShape)
+                    .combinedClickable(
+                        onClick = {
+                            if (isLocked) {
+                                if (isKidsLock) onKidsLockHint() else onUnlockScreen()
+                            } else {
+                                onLockScreen(false)
                             }
-                        )
-                        .testTag(if (isLocked) "unlock_screen_button" else "lock_screen_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Outlined.Lock,
-                        contentDescription = if (isLocked) {
-                            if (isKidsLock) "Long-press to unlock Kids Lock" else "Unlock screen"
-                        } else {
-                            "Lock screen (long-press for Kids Lock)"
                         },
-                        tint = if (isLocked && isKidsLock) accentColor else InkPrimary,
-                        modifier = Modifier.size(22.dp)
+                        onLongClick = {
+                            if (isLocked) onUnlockScreen() else onLockScreen(true)
+                        }
                     )
-                }
+                    .testTag(if (isLocked) "unlock_screen_button" else "lock_screen_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Outlined.LockOpen,
+                    contentDescription = if (isLocked) {
+                        if (isKidsLock) "Long-press to unlock Kids Lock" else "Unlock screen"
+                    } else {
+                        "Lock screen (long-press for Kids Lock)"
+                    },
+                    tint = if (isLocked && isKidsLock) accentColor else InkPrimary,
+                    modifier = Modifier.size(22.dp)
+                )
             }
 
             if (showMainControls) {
@@ -1068,55 +1094,28 @@ private fun PlayerSeekAndTransportSection(
                     }
                 }
 
-                // Right column: Remaining / total time above Aspect Ratio button
-                Column(
+                // Right: Aspect Ratio button (independently customizable)
+                Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .widthIn(min = 48.dp),
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                        .size(48.dp)
+                        .graphicsLayer {
+                            scaleX = aspectT.scale
+                            scaleY = aspectT.scale
+                            translationX = with(density) { aspectT.offsetXDp.dp.toPx() }
+                            translationY = with(density) { aspectT.offsetYDp.dp.toPx() }
+                            transformOrigin = TransformOrigin(1f, 1f)
+                        }
+                        .clip(CircleShape)
+                        .combinedClickable(
+                            onClick = onCycleAspect,
+                            onLongClick = onOpenAspectSheet
+                        )
+                        .semantics { contentDescription = "Aspect ratio" }
+                        .testTag("aspect_ratio_button"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = if (showRemainingTime && durationSec > 0.0) {
-                            "-${formatDurationSeconds((durationSec - shownPosSec).coerceAtLeast(0.0))}"
-                        } else {
-                            formatDurationSeconds(durationSec)
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = Color.White.copy(alpha = 0.92f),
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .clickable(onClick = onToggleRemainingTime)
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                    )
-
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .graphicsLayer {
-                                scaleX = aspectT.scale
-                                scaleY = aspectT.scale
-                                translationX = with(density) { aspectT.offsetXDp.dp.toPx() }
-                                translationY = with(density) { aspectT.offsetYDp.dp.toPx() }
-                                transformOrigin = TransformOrigin(1f, 1f)
-                            }
-                            .clip(CircleShape)
-                            .combinedClickable(
-                                onClick = onCycleAspect,
-                                onLongClick = onOpenAspectSheet
-                            )
-                            .semantics { contentDescription = "Aspect ratio" }
-                            .testTag("aspect_ratio_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ModernAspectRatioIcon(tint = InkPrimary)
-                    }
+                    ModernAspectRatioIcon(tint = InkPrimary)
                 }
             }
         }

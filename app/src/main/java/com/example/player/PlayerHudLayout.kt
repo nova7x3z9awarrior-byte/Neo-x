@@ -12,7 +12,7 @@ data class HudControlTransform(
         scale = scale.coerceIn(0.65f, 1.50f),
         offsetXDp = offsetXDp.coerceIn(-120f, 120f),
         offsetYDp = offsetYDp.coerceIn(-120f, 120f),
-        widthFactor = widthFactor.coerceIn(0.50f, 1.00f)
+        widthFactor = widthFactor.coerceIn(0.40f, 1.08f)
     )
 
     fun toJsonObject(): JSONObject = JSONObject().apply {
@@ -47,17 +47,19 @@ enum class HudControlGroup(
     PROGRESS_BAR("Progress Bar", supportsWidth = true),
     TRANSPORT("Play / Prev / Next"),
     LOCK("Lock Button"),
-    ASPECT("Aspect Ratio")
+    ASPECT("Aspect Ratio"),
+    START_OVER("Start Over Pill")
 }
 
 data class PlayerHudLayout(
-    val topTitle: HudControlTransform = HudControlTransform.DEFAULT,
-    val topActions: HudControlTransform = HudControlTransform.DEFAULT,
-    val toolRow: HudControlTransform = HudControlTransform.DEFAULT,
-    val progressBar: HudControlTransform = HudControlTransform.DEFAULT,
+    val topTitle: HudControlTransform = DEFAULT_TOP_TITLE,
+    val topActions: HudControlTransform = DEFAULT_TOP_ACTIONS,
+    val toolRow: HudControlTransform = DEFAULT_TOOL_ROW,
+    val progressBar: HudControlTransform = DEFAULT_PROGRESS_BAR,
     val transport: HudControlTransform = HudControlTransform.DEFAULT,
     val lock: HudControlTransform = HudControlTransform.DEFAULT,
-    val aspect: HudControlTransform = HudControlTransform.DEFAULT
+    val aspect: HudControlTransform = HudControlTransform.DEFAULT,
+    val startOver: HudControlTransform = HudControlTransform.DEFAULT
 ) {
     fun get(group: HudControlGroup): HudControlTransform = when (group) {
         HudControlGroup.TOP_TITLE -> topTitle
@@ -67,6 +69,7 @@ data class PlayerHudLayout(
         HudControlGroup.TRANSPORT -> transport
         HudControlGroup.LOCK -> lock
         HudControlGroup.ASPECT -> aspect
+        HudControlGroup.START_OVER -> startOver
     }
 
     fun update(group: HudControlGroup, transform: HudControlTransform): PlayerHudLayout {
@@ -79,6 +82,7 @@ data class PlayerHudLayout(
             HudControlGroup.TRANSPORT -> copy(transport = safe)
             HudControlGroup.LOCK -> copy(lock = safe)
             HudControlGroup.ASPECT -> copy(aspect = safe)
+            HudControlGroup.START_OVER -> copy(startOver = safe)
         }
     }
 
@@ -90,23 +94,35 @@ data class PlayerHudLayout(
         put("transport", transport.toJsonObject())
         put("lock", lock.toJsonObject())
         put("aspect", aspect.toJsonObject())
+        put("startOver", startOver.toJsonObject())
     }.toString()
 
     companion object {
-        val DEFAULT = PlayerHudLayout()
+        val DEFAULT_TOP_TITLE = HudControlTransform(offsetYDp = -15f)
+        val DEFAULT_TOP_ACTIONS = HudControlTransform(scale = 0.93f, offsetYDp = -15f)
+        val DEFAULT_TOOL_ROW = HudControlTransform(scale = 0.93f, offsetXDp = 11f, offsetYDp = 35f)
+        val DEFAULT_PROGRESS_BAR = HudControlTransform(offsetYDp = 20f, widthFactor = 1.0f)
+
+        val DEFAULT = PlayerHudLayout(
+            topTitle = DEFAULT_TOP_TITLE,
+            topActions = DEFAULT_TOP_ACTIONS,
+            toolRow = DEFAULT_TOOL_ROW,
+            progressBar = DEFAULT_PROGRESS_BAR
+        )
 
         fun fromJson(json: String?): PlayerHudLayout {
             if (json.isNullOrBlank()) return DEFAULT
             return runCatching {
                 val obj = JSONObject(json)
                 PlayerHudLayout(
-                    topTitle = HudControlTransform.fromJsonObject(obj.optJSONObject("topTitle")),
-                    topActions = HudControlTransform.fromJsonObject(obj.optJSONObject("topActions")),
-                    toolRow = HudControlTransform.fromJsonObject(obj.optJSONObject("toolRow")),
-                    progressBar = HudControlTransform.fromJsonObject(obj.optJSONObject("progressBar")),
+                    topTitle = obj.optJSONObject("topTitle")?.let { HudControlTransform.fromJsonObject(it) } ?: DEFAULT_TOP_TITLE,
+                    topActions = obj.optJSONObject("topActions")?.let { HudControlTransform.fromJsonObject(it) } ?: DEFAULT_TOP_ACTIONS,
+                    toolRow = obj.optJSONObject("toolRow")?.let { HudControlTransform.fromJsonObject(it) } ?: DEFAULT_TOOL_ROW,
+                    progressBar = obj.optJSONObject("progressBar")?.let { HudControlTransform.fromJsonObject(it) } ?: DEFAULT_PROGRESS_BAR,
                     transport = HudControlTransform.fromJsonObject(obj.optJSONObject("transport")),
                     lock = HudControlTransform.fromJsonObject(obj.optJSONObject("lock")),
-                    aspect = HudControlTransform.fromJsonObject(obj.optJSONObject("aspect"))
+                    aspect = HudControlTransform.fromJsonObject(obj.optJSONObject("aspect")),
+                    startOver = HudControlTransform.fromJsonObject(obj.optJSONObject("startOver"))
                 )
             }.getOrDefault(DEFAULT)
         }

@@ -603,7 +603,8 @@ private fun MainShell(
 
     val folderNamesByUri = remember(folders) { folders.associate { it.treeUri to it.name } }
 
-    val showBottomBar = currentRoute == KinoXRoutes.HOME || currentRoute == KinoXRoutes.ME
+    val showBottomBar = (currentRoute == KinoXRoutes.HOME && selectedFolder == null && selectedPlaylist == null) ||
+        currentRoute == KinoXRoutes.ME
 
     Scaffold(
         containerColor = palette.bgPlain,
@@ -781,7 +782,8 @@ private fun MainShell(
                     onLockVault = viewModel::lockVault,
                     onImportPickedVideos = viewModel::importPickedVideosToVault,
                     onImportLibraryVideos = viewModel::moveVideosToVault,
-                    onPlayVaultVideo = viewModel::playVaultVideo,
+                    onPlayVaultVideo = { viewModel.playVaultVideo(it, audioOnly = false) },
+                    onPlayVaultVideoBackground = { viewModel.playVaultVideo(it, audioOnly = true) },
                     onRestoreVaultVideo = viewModel::restoreVaultVideo,
                     onRestoreVaultVideos = viewModel::restoreVaultVideos,
                     onDeleteVaultVideo = viewModel::deleteVaultVideo,

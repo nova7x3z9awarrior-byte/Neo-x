@@ -223,6 +223,12 @@ internal fun ItemActionBottomSheet(
         sheetBackground = palette.surfaceElevated,
         isDark = palette.isDark,
         onDismiss = onDismiss,
+        cornerRadius = 26.dp,
+        maxWidth = 480.dp,
+        horizontalPadding = 20.dp,
+        topPadding = 12.dp,
+        bottomPadding = 6.dp,
+        bottomInsetExtra = 6.dp,
         testTag = "item_action_sheet"
     ) {
         Box(
@@ -347,10 +353,10 @@ private fun SheetActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 50.dp)
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -365,7 +371,7 @@ private fun SheetActionRow(
         Text(
             text = label,
             fontFamily = InterFamily,
-            fontSize = 14.sp,
+            fontSize = 14.5.sp,
             fontWeight = FontWeight.Medium,
             color = labelColor,
             maxLines = 1,
@@ -857,10 +863,11 @@ internal fun LazyColumnFastScroller(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxHeight()
-            .width(24.dp)
-            .padding(top = 6.dp, bottom = 92.dp, end = 2.dp)
+            .width(26.dp)
+            .padding(top = 6.dp, bottom = 104.dp, end = 3.5.dp)
     ) {
-        val thumbHeight = 42.dp
+        val visibleFraction = (visibleCount.toFloat() / totalItems.toFloat()).coerceIn(0.08f, 1f)
+        val thumbHeight = (maxHeight * visibleFraction).coerceIn(36.dp, 84.dp)
         val trackPx = with(density) { (maxHeight - thumbHeight).coerceAtLeast(1.dp).toPx() }
         val offsetY = (activeFrac * trackPx).roundToInt()
 
@@ -892,7 +899,7 @@ internal fun LazyColumnFastScroller(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .offset { IntOffset(0, offsetY) }
-                    .width(if (isDragging) 6.dp else 4.dp)
+                    .width(if (isDragging) 6.dp else 3.5.dp)
                     .height(thumbHeight)
                     .clip(CircleShape)
                     .background(

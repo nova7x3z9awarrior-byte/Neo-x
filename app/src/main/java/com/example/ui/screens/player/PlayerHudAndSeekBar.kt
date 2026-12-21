@@ -218,21 +218,21 @@ internal fun TopVolumeBrightnessPill(
         modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(Color(0xFF1F1F23).copy(alpha = 0.56f))
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
             .testTag(if (isBrightness) "top_brightness_pill" else "top_volume_pill"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = if (isBrightness) "Brightness" else "Volume",
             tint = Color.White,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(16.dp)
         )
         Text(
             text = "$percentValue%",
             style = MaterialTheme.typography.labelLarge.copy(
-                fontSize = 15.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 0.1.sp
             ),

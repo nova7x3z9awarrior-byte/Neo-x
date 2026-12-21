@@ -74,7 +74,7 @@ data class PlayerSettings(
     val maxVolumeLimit: Int = 100, // 100, 125, 150, 175, 200
     val pauseOtherAudioApps: Boolean = true,
     val autoHideControlsMs: Long = 4000L,
-    val resumeMode: ResumeMode = ResumeMode.ASK,
+    val resumeMode: ResumeMode = ResumeMode.ALWAYS,
     val volumeBoostEnabled: Boolean = false,
     val autoPlayNextEnabled: Boolean = true,
     val subtitleFontSize: Int = 20,
@@ -182,7 +182,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         val WATCH_TIME_JSON = stringPreferencesKey("daily_watch_time_json")
         val VIDEO_AUDIO_TRACKS_JSON = stringPreferencesKey("video_audio_tracks_json")
         val VIDEO_SUB_TRACKS_JSON = stringPreferencesKey("video_sub_tracks_json")
-        val PLAYER_HUD_LAYOUT_JSON = stringPreferencesKey("player_hud_layout_json")
+        val PLAYER_HUD_LAYOUT_JSON = stringPreferencesKey("player_hud_layout_v2_json")
         val DEMO_DISMISSED = booleanPreferencesKey("demo_dismissed")
     }
 
@@ -237,7 +237,7 @@ class PlayerPreferencesRepository(private val context: Context) {
             maxVolumeLimit = (prefs[Keys.MAX_VOLUME_LIMIT] ?: 100).coerceIn(100, 200),
             pauseOtherAudioApps = prefs[Keys.PAUSE_OTHER_AUDIO] ?: true,
             autoHideControlsMs = prefs[Keys.AUTO_HIDE_MS] ?: 4000L,
-            resumeMode = prefs[Keys.RESUME_MODE]?.let { runCatching { ResumeMode.valueOf(it) }.getOrNull() } ?: ResumeMode.ASK,
+            resumeMode = prefs[Keys.RESUME_MODE]?.let { runCatching { ResumeMode.valueOf(it) }.getOrNull() } ?: ResumeMode.ALWAYS,
             volumeBoostEnabled = prefs[Keys.VOLUME_BOOST] ?: false,
             autoPlayNextEnabled = prefs[Keys.AUTO_PLAY_NEXT] ?: true,
             subtitleFontSize = (prefs[Keys.SUB_FONT_SIZE] ?: 20).coerceIn(12, 56),
@@ -464,7 +464,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         it[Keys.VOLUME_BOOST] = false
         it[Keys.PAUSE_OTHER_AUDIO] = true
         it[Keys.AUTO_HIDE_MS] = 4000L
-        it[Keys.RESUME_MODE] = ResumeMode.ASK.name
+        it[Keys.RESUME_MODE] = ResumeMode.ALWAYS.name
         it[Keys.AUTO_PLAY_NEXT] = true
         it[Keys.AUDIO_PITCH_CORRECTION] = true
         it[Keys.KEEP_SCREEN_ON] = true

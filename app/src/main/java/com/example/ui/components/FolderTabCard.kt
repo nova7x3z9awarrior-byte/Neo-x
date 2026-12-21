@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -276,7 +277,7 @@ fun FolderFlatRow(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .padding(horizontal = 4.dp, vertical = 10.dp)
+            .padding(horizontal = 20.dp, vertical = 14.dp)
             .testTag("folder_list_row_${folder.name}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -359,20 +360,22 @@ fun FolderFlatRow(
             )
         }
 
+        Spacer(modifier = Modifier.width(6.dp))
+
         if (isSelectionMode) {
-            Box(
-                modifier = Modifier.size(48.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                NexaSelectionCheckbox(
-                    isSelected = isSelected,
-                    accentColor = accent
-                )
-            }
+            NexaSelectionCheckbox(
+                isSelected = isSelected,
+                accentColor = accent,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
         } else {
-            IconButton(
-                onClick = onMoreClick,
-                modifier = Modifier.testTag("folder_row_menu_${folder.name}")
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onMoreClick)
+                    .testTag("folder_row_menu_${folder.name}"),
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Filled.MoreVert,

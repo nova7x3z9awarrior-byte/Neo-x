@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
@@ -230,7 +231,7 @@ internal fun FoldersContent(
                         columns = GridCells.Fixed(columns),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(bottom = 96.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         itemsIndexed(
@@ -285,7 +286,7 @@ internal fun PlaylistsContent(
         }
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
             modifier = Modifier.fillMaxSize()
         ) {
         item(key = "new_playlist_action", contentType = "action") {
@@ -479,7 +480,11 @@ internal fun VideoFlatList(
                         onLongClick = { onLongPressVideo(video) },
                         onMoreClick = { onMoreClick(video) }
                     )
-                    HorizontalDivider(color = palette.lineSubtle, thickness = 0.8.dp)
+                    HorizontalDivider(
+                        color = palette.lineSubtle,
+                        thickness = 0.8.dp,
+                        modifier = Modifier.padding(horizontal = 20.dp)
+                    )
                 }
             }
             LazyColumnFastScroller(
@@ -552,7 +557,7 @@ private fun VideoFlatRow(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .padding(vertical = 11.dp)
+            .padding(horizontal = 20.dp, vertical = 14.dp)
             .testTag("video_row_${video.title}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -658,20 +663,22 @@ private fun VideoFlatRow(
             }
         }
 
+        Spacer(modifier = Modifier.width(6.dp))
+
         if (isSelectionMode) {
-            Box(
-                modifier = Modifier.size(48.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                NexaSelectionCheckbox(
-                    isSelected = isSelected,
-                    accentColor = accentColor
-                )
-            }
+            NexaSelectionCheckbox(
+                isSelected = isSelected,
+                accentColor = accentColor,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
         } else {
-            IconButton(
-                onClick = onMoreClick,
-                modifier = Modifier.testTag("video_menu_${video.title}")
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onMoreClick)
+                    .testTag("video_menu_${video.title}"),
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Filled.MoreVert,

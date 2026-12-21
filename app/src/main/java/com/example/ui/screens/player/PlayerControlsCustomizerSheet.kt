@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -170,30 +171,29 @@ internal fun PlayerControlsCustomizerOverlay(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Horizontal group selector chips
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            // Wrap all group selector chips so Lock, Aspect Ratio, Progress Bar & Start Over are all immediately visible
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 HudControlGroup.entries.forEach { group ->
                     val selected = group == selectedGroup
                     Box(
                         modifier = Modifier
-                            .heightIn(min = 34.dp)
+                            .heightIn(min = 32.dp)
                             .clip(RoundedCornerShape(50))
                             .background(
                                 if (selected) accentColor else Color.White.copy(alpha = 0.08f)
                             )
                             .clickable { selectedGroup = group }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
                             .testTag("customizer_group_${group.name.lowercase()}"),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = group.label,
-                            fontSize = 12.sp,
+                            fontSize = 11.5.sp,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                             color = if (selected) onAccentColor(accentColor) else Color.White.copy(alpha = 0.9f),
                             maxLines = 1,
@@ -229,7 +229,7 @@ internal fun PlayerControlsCustomizerOverlay(
                         label = "Length",
                         valueText = "${(current.widthFactor * 100f).roundToInt()}%",
                         value = current.widthFactor,
-                        valueRange = 0.50f..1.00f,
+                        valueRange = 0.40f..1.08f,
                         accentColor = accentColor,
                         onValueChange = { next ->
                             onDraftChange(draftLayout.update(selectedGroup, current.copy(widthFactor = next)))
@@ -278,7 +278,12 @@ internal fun PlayerControlsCustomizerOverlay(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable {
-                            onDraftChange(draftLayout.update(selectedGroup, HudControlTransform.DEFAULT))
+                            onDraftChange(
+                                draftLayout.update(
+                                    selectedGroup,
+                                    PlayerHudLayout.DEFAULT.get(selectedGroup)
+                                )
+                            )
                         }
                         .padding(horizontal = 8.dp, vertical = 8.dp)
                         .testTag("customizer_reset_group")

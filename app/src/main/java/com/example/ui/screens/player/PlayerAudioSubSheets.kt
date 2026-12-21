@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -25,6 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.player.TrackItem
@@ -79,10 +82,10 @@ internal fun SpeedSheetContent(
         }
     }
 
-    Spacer(modifier = Modifier.height(6.dp))
+    Spacer(modifier = Modifier.height(18.dp))
 
     OverlayStepperRow(
-        label = "Custom speed",
+        label = "Custom Speed",
         valueText = speedLabel,
         onMinus = {
             val next = (((speed - 0.05f) * 20f).roundToInt() / 20f).coerceIn(0.25f, 4.0f)
@@ -126,6 +129,7 @@ internal fun AudioSheetContent(
     tracks: List<TrackItem>,
     audioDelaySec: Double,
     accentColor: Color,
+    trackListMaxHeight: Dp = 200.dp,
     onSelectTrack: (Int) -> Unit,
     onAudioDelayChange: (Double) -> Unit,
     onAddExternalAudio: () -> Unit,
@@ -133,19 +137,26 @@ internal fun AudioSheetContent(
 ) {
     OverlaySheetTitle(title = "Audio", bottomSpacing = 14.dp)
 
-    OverlayRadioRow(
-        label = "Disable",
-        selected = tracks.none { it.isSelected },
-        accentColor = accentColor,
-        onClick = { onSelectTrack(-1) }
-    )
-    tracks.forEach { track ->
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = trackListMaxHeight)
+            .verticalScroll(rememberScrollState())
+    ) {
         OverlayRadioRow(
-            label = track.title,
-            selected = track.isSelected,
+            label = "Disable",
+            selected = tracks.none { it.isSelected },
             accentColor = accentColor,
-            onClick = { onSelectTrack(track.id) }
+            onClick = { onSelectTrack(-1) }
         )
+        tracks.forEach { track ->
+            OverlayRadioRow(
+                label = track.title,
+                selected = track.isSelected,
+                accentColor = accentColor,
+                onClick = { onSelectTrack(track.id) }
+            )
+        }
     }
 
     Spacer(modifier = Modifier.height(14.dp))
@@ -330,6 +341,7 @@ internal fun SubtitleSheetContent(
     subDelaySec: Double,
     subSpeedPercent: Int,
     accentColor: Color,
+    trackListMaxHeight: Dp = 200.dp,
     onSelectTrack: (Int) -> Unit,
     onAddExternalSubtitle: () -> Unit,
     onSubDelayChange: (Double) -> Unit,
@@ -338,19 +350,26 @@ internal fun SubtitleSheetContent(
 ) {
     OverlaySheetTitle(title = "Subtitle", bottomSpacing = 14.dp)
 
-    OverlayRadioRow(
-        label = "Disable",
-        selected = tracks.none { it.isSelected },
-        accentColor = accentColor,
-        onClick = { onSelectTrack(-1) }
-    )
-    tracks.forEach { track ->
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = trackListMaxHeight)
+            .verticalScroll(rememberScrollState())
+    ) {
         OverlayRadioRow(
-            label = if (track.isExternal) "[EXT] ${track.title}" else track.title,
-            selected = track.isSelected,
+            label = "Disable",
+            selected = tracks.none { it.isSelected },
             accentColor = accentColor,
-            onClick = { onSelectTrack(track.id) }
+            onClick = { onSelectTrack(-1) }
         )
+        tracks.forEach { track ->
+            OverlayRadioRow(
+                label = if (track.isExternal) "[EXT] ${track.title}" else track.title,
+                selected = track.isSelected,
+                accentColor = accentColor,
+                onClick = { onSelectTrack(track.id) }
+            )
+        }
     }
 
     Spacer(modifier = Modifier.height(14.dp))

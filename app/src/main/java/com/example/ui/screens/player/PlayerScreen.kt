@@ -184,7 +184,7 @@ fun PlayerScreen(
     }
     val playbackState by mpvView.playbackState.collectAsStateWithLifecycle()
 
-    var osdVisible by remember { mutableStateOf(true) }
+    var osdVisible by remember { mutableStateOf(false) }
     var isLocked by remember { mutableStateOf(false) }
     var isKidsLock by remember { mutableStateOf(false) }
     var showUnlockButton by remember { mutableStateOf(false) }
@@ -583,14 +583,20 @@ fun PlayerScreen(
         videoScale = 1f
         videoOffset = Offset.Zero
         mpvView.loadMedia(currentVideo.uri, startPositionSec = startAtSec)
-        osdVisible = true
-        bumpInteraction()
+        osdVisible = false
     }
 
-    // Auto-hide the 3-part Start Over floating pill after 5 seconds
-    LaunchedEffect(showStartOverPill, currentVideo.uri) {
+    LaunchedEffect(settings.resumeMode) {
+        if (settings.resumeMode == ResumeMode.NEVER) {
+            showStartOverPill = false
+        }
+    }
+
+    // Auto-hide the 3-part Start Over floating pill (5s on Always Resume, 8s on Ask Every Time)
+    LaunchedEffect(showStartOverPill, currentVideo.uri, settings.resumeMode) {
         if (showStartOverPill) {
-            delay(5_000L)
+            val timeoutMs = if (settings.resumeMode == ResumeMode.ASK) 8_000L else 5_000L
+            delay(timeoutMs)
             showStartOverPill = false
         }
     }
@@ -978,22 +984,33 @@ fun PlayerScreen(
             }
         )
 
-        // Floating 3-part Start Over pill (lifts automatically above bottom controls when HUD is visible)
+        // Floating 3-part Start Over pill (lifts automatically above bottom controls & supports live HUD customization)
+        val activeHudLayout = if (isCustomizingHud) draftHudLayout else settings.hudLayout
+        val startOverT = activeHudLayout.startOver
+        val showStartOverNow = !isLocked && !isInPipMode && (
+            (showStartOverPill && activeSheet == ActivePlayerSheet.NONE) || isCustomizingHud
+        )
         StartOverFloatingPill(
-            visible = showStartOverPill && !isLocked && !isInPipMode && activeSheet == ActivePlayerSheet.NONE,
-            savedTimeLabel = formatDurationMs(currentVideo.lastPositionMs),
+            visible = showStartOverNow,
+            savedTimeLabel = formatDurationMs(
+                if (currentVideo.lastPositionMs >= 2_000L) currentVideo.lastPositionMs else 83_000L
+            ),
             accentColor = accentColor,
             onStartOver = {
+                if (isCustomizingHud) return@StartOverFloatingPill
                 mpvView.seekTo(0.0)
                 showStartOverPill = false
                 bumpInteraction()
             },
             onOpenResumeSettings = {
+                if (isCustomizingHud) return@StartOverFloatingPill
                 showStartOverPill = false
                 activeSheet = ActivePlayerSheet.RESUME_MODE
                 bumpInteraction()
             },
-            onDismiss = { showStartOverPill = false },
+            onDismiss = {
+                if (!isCustomizingHud) showStartOverPill = false
+            },
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .windowInsetsPadding(
@@ -1004,6 +1021,13 @@ fun PlayerScreen(
                         )
                 )
                 .padding(start = 14.dp, bottom = effectiveBottomLiftDp)
+                .graphicsLayer {
+                    scaleX = startOverT.scale
+                    scaleY = startOverT.scale
+                    translationX = with(density) { startOverT.offsetXDp.dp.toPx() }
+                    translationY = with(density) { startOverT.offsetYDp.dp.toPx() }
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 1f)
+                }
         )
 
         PlayerSheetHost(
@@ -1045,7 +1069,10 @@ fun PlayerScreen(
                 activeSheet = sheet
                 bumpInteraction()
             },
-            onDecoderChange = { mpvView.setDecoderMode(it) },
+            onDecoderChange = { mode ->
+                mpvView.setDecoderMode(mode)
+                hudState.showBadge("Decoder: ${mode.label}")
+            },
             onSoftwareFallbackChange = {
                 softwareFallback = it
                 mpvView.setSoftwareFallback(it)
@@ -1258,7 +1285,7 @@ private fun BoxScope.GestureOverlayHost(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout))
-                    .padding(top = 52.dp)
+                    .padding(top = 48.dp)
             )
         }
         GestureHudType.VOLUME -> {
@@ -1269,7 +1296,7 @@ private fun BoxScope.GestureOverlayHost(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout))
-                    .padding(top = 52.dp)
+                    .padding(top = 48.dp)
             )
         }
         GestureHudType.DOUBLE_TAP_REW -> {

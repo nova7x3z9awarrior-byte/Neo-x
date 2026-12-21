@@ -65,6 +65,7 @@ class KinoXMpvView @JvmOverloads constructor(
     private var lastEmittedPosSec: Double = -1.0
     private var lastPreviewSeekMs: Long = 0L
     private var seekLockUntilMs: Long = 0L
+    private var pendingResumeSeekSec: Double = 0.0
 
     fun setupAndInitialize(
         decoder: DecoderMode,
@@ -336,6 +337,7 @@ class KinoXMpvView @JvmOverloads constructor(
         activeVideoPfd = null
         closeExternalSubPfds()
         pendingStartSec = startPositionSec
+        pendingResumeSeekSec = 0.0
         lastEmittedPosSec = -1.0
         lastStatsRefreshMs = 0L
         lastPreviewSeekMs = 0L
@@ -434,6 +436,7 @@ class KinoXMpvView @JvmOverloads constructor(
 
     fun seekTo(seconds: Double) {
         if (!isEngineInitialized || isDestroyed) return
+        pendingResumeSeekSec = 0.0
         val now = SystemClock.elapsedRealtime()
         val clamped = seconds.coerceAtLeast(0.0)
         lastPreviewSeekMs = 0L
@@ -478,8 +481,33 @@ class KinoXMpvView @JvmOverloads constructor(
 
     fun setDecoderMode(mode: DecoderMode) {
         if (!isEngineInitialized || isDestroyed || _playbackState.value.decoderMode == mode) return
-        withMpv { mpv.setPropertyString("hwdec", mode.mpvValue) }
+        val wasLoaded = _playbackState.value.isFileLoaded
+        val resumePos = _positionSec.value.coerceAtLeast(0.0)
+        synchronized(mpvLock) {
+            if (!isEngineInitialized || isDestroyed) return
+            runCatching { mpv.setPropertyString("hwdec", mode.mpvValue) }
+            if (wasLoaded) {
+                // Force libmpv to actually tear down & re-open the video decoder (mediacodec vs copy vs sw)
+                val reloaded = runCatching { mpv.command("video-reload") }.isSuccess
+                if (!reloaded) {
+                    val activeVid = runCatching { mpv.getPropertyString("vid") }.getOrNull()
+                        ?.takeIf { it.isNotBlank() && it != "no" } ?: "auto"
+                    runCatching {
+                        mpv.setPropertyString("vid", "no")
+                        mpv.setPropertyString("vid", activeVid)
+                        if (resumePos > 0.5) {
+                            mpv.command("seek", resumePos.toString(), "absolute+keyframes")
+                        }
+                    }
+                } else if (resumePos > 0.5) {
+                    pendingResumeSeekSec = resumePos
+                }
+            }
+        }
         _playbackState.update { it.copy(decoderMode = mode) }
+        if (wasLoaded) {
+            postDelayed({ refreshStats(force = true) }, 450L)
+        }
     }
 
     fun cycleDecoderMode(): DecoderMode {
@@ -915,7 +943,9 @@ class KinoXMpvView @JvmOverloads constructor(
                     }
                     if (actualPos == null || abs(actualPos - startAt) > 2.0) {
                         seekTo(startAt)
+                        pendingResumeSeekSec = startAt
                     } else {
+                        pendingResumeSeekSec = 0.0
                         lastEmittedPosSec = actualPos
                         _positionSec.value = actualPos
                     }
@@ -925,6 +955,17 @@ class KinoXMpvView @JvmOverloads constructor(
             }
             MPV.mpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
                 _playbackState.update { it.copy(isBuffering = false) }
+                val verifySec = pendingResumeSeekSec
+                if (verifySec > 0.5) {
+                    pendingResumeSeekSec = 0.0
+                    val actualPos = synchronized(mpvLock) {
+                        if (!isEngineInitialized || isDestroyed) null
+                        else runCatching { mpv.getPropertyDouble("time-pos") }.getOrNull()
+                    }
+                    if (actualPos == null || abs(actualPos - verifySec) > 3.0) {
+                        seekTo(verifySec)
+                    }
+                }
             }
             MPV.mpvEvent.MPV_EVENT_END_FILE -> {
                 _subtitleText.value = ""

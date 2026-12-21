@@ -337,15 +337,16 @@ internal fun PlayerSheetHost(
         ) {
             val isLandscape = maxWidth >= maxHeight
             val sheetWidthModifier = if (isLandscape) {
-                Modifier.width(minOf(maxWidth * 0.64f, 440.dp))
+                Modifier.width(minOf(maxWidth * 0.85f, 410.dp))
             } else {
                 Modifier.fillMaxWidth()
             }
+            val trackListMaxHeight = maxHeight * 0.38f
 
             val maxBodyHeight: Dp = when (activeSheet) {
-                ActivePlayerSheet.TOOLS -> maxHeight * 0.72f
+                ActivePlayerSheet.TOOLS -> maxHeight * 0.56f
                 ActivePlayerSheet.SUBTITLE_STYLE -> maxHeight * 0.60f
-                ActivePlayerSheet.SUBTITLES -> maxHeight * 0.74f
+                ActivePlayerSheet.SUBTITLES -> maxHeight * 0.78f
                 ActivePlayerSheet.AUDIO -> maxHeight * 0.72f
                 ActivePlayerSheet.ASPECT_ZOOM, ActivePlayerSheet.PICTURE_ROTATE -> maxHeight * 0.50f
                 ActivePlayerSheet.EQUALIZER -> maxHeight * 0.56f
@@ -353,13 +354,13 @@ internal fun PlayerSheetHost(
                 else -> maxHeight * 0.54f
             }
 
-            val hPad = if (isCompactLayout) 14.dp else 20.dp
+            val hPad = if (isCompactLayout) 16.dp else 24.dp
             val topPad = when {
                 isCompactLayout -> 10.dp
                 omitDragHandle -> 18.dp
-                else -> 12.dp
+                else -> 14.dp
             }
-            val bottomPad = if (isCompactLayout) 10.dp else 18.dp
+            val bottomPad = if (isCompactLayout) 12.dp else 22.dp
 
             Column(
                 modifier = Modifier
@@ -436,6 +437,7 @@ internal fun PlayerSheetHost(
                         tracks = playbackState.tracks.filter { it.type == "audio" },
                         audioDelaySec = playbackState.audioDelaySec,
                         accentColor = accentColor,
+                        trackListMaxHeight = trackListMaxHeight,
                         onSelectTrack = onSelectAudioTrack,
                         onAudioDelayChange = onAudioDelayChange,
                         onAddExternalAudio = onAddExternalAudio,
@@ -460,6 +462,7 @@ internal fun PlayerSheetHost(
                         subDelaySec = playbackState.subDelaySec,
                         subSpeedPercent = playbackState.subSpeedPercent,
                         accentColor = accentColor,
+                        trackListMaxHeight = trackListMaxHeight,
                         onSelectTrack = onSelectSubtitleTrack,
                         onAddExternalSubtitle = onAddExternalSubtitle,
                         onSubDelayChange = onSubDelayChange,
@@ -604,8 +607,8 @@ internal fun OverlaySheetTitle(
     Text(
         text = title,
         style = MaterialTheme.typography.titleSmall.copy(
-            fontSize = 15.5.sp,
-            fontWeight = FontWeight.Medium
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold
         ),
         color = Color(0xFF9C9CA2),
         maxLines = 1,
@@ -658,14 +661,14 @@ internal fun OverlayRadioRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
+            .heightIn(min = 42.dp)
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
+            .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(22.dp)
+                .size(20.dp)
                 .border(
                     width = 2.dp,
                     color = if (selected) accentColor else InkSecondary.copy(alpha = 0.72f),
@@ -676,17 +679,17 @@ internal fun OverlayRadioRow(
             if (selected) {
                 Box(
                     modifier = Modifier
-                        .size(11.dp)
+                        .size(10.dp)
                         .clip(CircleShape)
                         .background(accentColor)
                 )
             }
         }
-        Spacer(modifier = Modifier.width(16.dp))
+        Spacer(modifier = Modifier.width(14.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = 15.sp,
+                fontSize = 14.5.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
             ),
             color = if (selected) Color.White else Color.White.copy(alpha = 0.88f),
@@ -727,29 +730,29 @@ internal fun OverlayStepperRow(
         )
         Box(
             modifier = Modifier
-                .size(48.dp)
+                .size(40.dp)
                 .clickable(onClick = onMinus),
             contentAlignment = Alignment.Center
         ) {
             Box(
                 modifier = Modifier
-                    .size(26.dp)
+                    .size(24.dp)
                     .clip(CircleShape)
                     .background(Color.White),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "−",
-                    fontSize = 16.sp,
+                    fontSize = 15.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.Black,
-                    lineHeight = 16.sp
+                    lineHeight = 15.5.sp
                 )
             }
         }
         Box(
             modifier = Modifier
-                .widthIn(min = 60.dp)
+                .widthIn(min = 68.dp)
                 .clip(RoundedCornerShape(6.dp))
                 .clickable(onClick = onReset)
                 .padding(horizontal = 4.dp, vertical = 6.dp),
@@ -758,8 +761,8 @@ internal fun OverlayStepperRow(
             Text(
                 text = valueText,
                 style = MaterialTheme.typography.labelLarge.copy(
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold
                 ),
                 color = Color.White,
                 textAlign = TextAlign.Center,
@@ -769,23 +772,23 @@ internal fun OverlayStepperRow(
         }
         Box(
             modifier = Modifier
-                .size(48.dp)
+                .size(40.dp)
                 .clickable(onClick = onPlus),
             contentAlignment = Alignment.Center
         ) {
             Box(
                 modifier = Modifier
-                    .size(26.dp)
+                    .size(24.dp)
                     .clip(CircleShape)
                     .background(Color.White),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "+",
-                    fontSize = 16.sp,
+                    fontSize = 15.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.Black,
-                    lineHeight = 16.sp
+                    lineHeight = 15.5.sp
                 )
             }
         }
@@ -807,28 +810,28 @@ internal fun OverlayFooterLinks(
         Text(
             text = leftLabel,
             style = MaterialTheme.typography.labelLarge.copy(
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold
             ),
             color = accentColor,
             textAlign = TextAlign.Start,
             modifier = Modifier
                 .weight(1f)
                 .clickable(onClick = onLeftClick)
-                .padding(vertical = 8.dp)
+                .padding(top = 6.dp, bottom = 4.dp)
         )
         Text(
             text = rightLabel,
             style = MaterialTheme.typography.labelLarge.copy(
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold
             ),
             color = accentColor,
             textAlign = TextAlign.End,
             modifier = Modifier
                 .weight(1f)
                 .clickable(onClick = onRightClick)
-                .padding(vertical = 8.dp)
+                .padding(top = 6.dp, bottom = 4.dp)
         )
     }
 }
