@@ -138,8 +138,10 @@ fun PlayerScreen(
     onGetSavedAudioTrackId: suspend (String) -> Int? = { null },
     onSaveSubtitleTrackId: (String, Int) -> Unit = { _, _ -> },
     onGetSavedSubtitleTrackId: suspend (String) -> Int? = { null },
+    isMinimized: Boolean = false,
     onOpenSettings: () -> Unit,
-    onExitPlayer: () -> Unit
+    onExitPlayer: () -> Unit,
+    onMinimizeToBackground: () -> Unit = onExitPlayer
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -280,6 +282,15 @@ fun PlayerScreen(
         if (uri != null) mpvView.addExternalSubtitle(uri)
     }
 
+    val audioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val added = mpvView.addExternalAudio(uri)
+            hudState.showBadge(if (added) "Audio track loaded" else "Failed to load audio")
+        }
+    }
+
     fun bumpInteraction() {
         interactionTick = SystemClock.elapsedRealtime()
     }
@@ -334,7 +345,11 @@ fun PlayerScreen(
     fun exitSafely() {
         saveCurrentProgress(force = true)
         if (settings.rememberBrightness) onSaveBrightness(currentBrightness)
-        onExitPlayer()
+        if (audioOnly) {
+            onMinimizeToBackground()
+        } else {
+            onExitPlayer()
+        }
     }
 
     fun enterPipMode() {
@@ -355,7 +370,7 @@ fun PlayerScreen(
 
     fun saveScreenshotToGallery() {
         if (isVaultItem) {
-            hudState.showBadge("BLOCKED IN VAULT")
+            hudState.showBadge("Blocked in Vault")
             return
         }
         coroutineScope.launch {
@@ -363,19 +378,19 @@ fun PlayerScreen(
                 val bmp = mpvView.captureFrame(1080) ?: return@withContext false
                 saveBitmapToMediaStore(context, bmp, latestVideo.title)
             }
-            hudState.showBadge(if (saved) "SAVED TO PICTURES/KINOX" else "SCREENSHOT FAILED")
+            hudState.showBadge(if (saved) "Saved to Pictures/KinoX" else "Screenshot failed")
         }
         bumpInteraction()
     }
 
     fun shareCurrentVideo() {
         if (isVaultItem) {
-            hudState.showBadge("VAULT VIDEOS ARE PRIVATE")
+            hudState.showBadge("Vault videos are private")
             return
         }
         val shareUri = resolveSafeShareUri(context, latestVideo.uri)
         if (shareUri == null) {
-            hudState.showBadge("CANNOT SHARE FILE")
+            hudState.showBadge("Cannot share file")
             return
         }
         runCatching {
@@ -386,11 +401,11 @@ fun PlayerScreen(
             }
             context.startActivity(Intent.createChooser(intent, "Share video"))
         }.onFailure {
-            hudState.showBadge("SHARE UNAVAILABLE")
+            hudState.showBadge("Share unavailable")
         }
     }
 
-    BackHandler {
+    BackHandler(enabled = !isMinimized) {
         when {
             activeSheet != ActivePlayerSheet.NONE -> activeSheet = ActivePlayerSheet.NONE
             isLocked -> {
@@ -406,6 +421,12 @@ fun PlayerScreen(
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         controller?.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        val prevRotationAnim = window?.attributes?.rotationAnimation
+        window?.let { win ->
+            val lp = win.attributes
+            lp.rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE
+            win.attributes = lp
+        }
 
         if (settings.rememberBrightness && settings.savedBrightness in 0.01f..1.0f) {
             applyWindowBrightness(settings.savedBrightness)
@@ -418,6 +439,7 @@ fun PlayerScreen(
             window?.let { win ->
                 val lp = win.attributes
                 lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                if (prevRotationAnim != null) lp.rotationAnimation = prevRotationAnim
                 win.attributes = lp
             }
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -451,7 +473,7 @@ fun PlayerScreen(
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && latestPauseOnUnplug) {
                     mpvView.setPaused(true)
-                    hudState.showBadge("PAUSED · AUDIO UNPLUGGED")
+                    hudState.showBadge("Paused · Audio unplugged")
                 }
             }
         }
@@ -479,10 +501,27 @@ fun PlayerScreen(
         }
     }
 
-    // Show system navigation buttons & status bar together whenever player controls or sheets are visible
-    LaunchedEffect(osdVisible, isLocked, activeSheet, isInPipMode) {
+    // Keep system bars 100% transparent (no grey/glassy contrast scrim behind 3-button nav bar)
+    LaunchedEffect(osdVisible, isLocked, activeSheet, isInPipMode, isMinimized) {
         val window = activity?.window ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(window, view)
+        if (isMinimized) {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            val lp = window.attributes
+            lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            window.attributes = lp
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            return@LaunchedEffect
+        }
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         val shouldShowSystemBars = !isInPipMode &&
@@ -494,9 +533,9 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(playbackState.isPaused, settings.keepScreenOn) {
+    LaunchedEffect(playbackState.isPaused, settings.keepScreenOn, isMinimized) {
         val window = activity?.window ?: return@LaunchedEffect
-        if (settings.keepScreenOn && !playbackState.isPaused) {
+        if (!isMinimized && settings.keepScreenOn && !playbackState.isPaused) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -513,6 +552,31 @@ fun PlayerScreen(
                 }
             }
             ResumeMode.NEVER -> 0.0
+        }
+        // Apply known orientation before heavy media loading so rotation animates smoothly on first launch
+        if (!isMinimized && !hasManualOrientationOverride && activity != null) {
+            val targetLandscape: Boolean? = when (settings.orientationMode) {
+                VideoOrientationMode.LANDSCAPE -> true
+                VideoOrientationMode.PORTRAIT -> false
+                VideoOrientationMode.VIDEO_AUTO -> {
+                    if (currentVideo.width > 0 && currentVideo.height > 0) {
+                        currentVideo.width > currentVideo.height
+                    } else null
+                }
+                else -> null
+            }
+            if (targetLandscape != null && lastAppliedLandscape != targetLandscape) {
+                lastAppliedLandscape = targetLandscape
+                isLandscapeForced = targetLandscape
+                runCatching {
+                    activity.requestedOrientation = if (targetLandscape) {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    }
+                }
+                delay(120L)
+            }
         }
         videoScale = 1f
         videoOffset = Offset.Zero
@@ -535,9 +599,10 @@ fun PlayerScreen(
         settings.orientationMode,
         playbackState.stats.width,
         playbackState.stats.height,
-        hasManualOrientationOverride
+        hasManualOrientationOverride,
+        isMinimized
     ) {
-        if (hasManualOrientationOverride || activity == null) return@LaunchedEffect
+        if (isMinimized || hasManualOrientationOverride || activity == null) return@LaunchedEffect
         when (settings.orientationMode) {
             VideoOrientationMode.AUTO -> {
                 activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -668,6 +733,17 @@ fun PlayerScreen(
         22.dp
     }
 
+    if (isMinimized) {
+        // Keep libmpv alive invisibly so audio continues uninterruptedly after pressing Back
+        AndroidView(
+            factory = { mpvView },
+            modifier = Modifier
+                .size(1.dp)
+                .graphicsLayer { alpha = 0f }
+        )
+        return
+    }
+
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { mpvView },
@@ -681,44 +757,6 @@ fun PlayerScreen(
                     translationY = videoOffset.y
                 }
         )
-
-        // Audio-Only matte-obsidian cover
-        if (audioOnly && !isInPipMode) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(ObsidianBg),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                    modifier = Modifier.padding(horizontal = 32.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Headphones,
-                        contentDescription = "Audio only mode",
-                        tint = accentColor,
-                        modifier = Modifier.size(64.dp)
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        text = currentVideo.title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = InkPrimary,
-                        maxLines = 2,
-                        textAlign = TextAlign.Center,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "AUDIO ONLY",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = InkSecondary
-                    )
-                }
-            }
-        }
 
         // Night mode warm amber tint overlay
         if (nightMode && !isInPipMode) {
@@ -813,7 +851,7 @@ fun PlayerScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout))
-                .padding(top = 14.dp)
+                .padding(top = 52.dp)
         )
 
         if (!isInPipMode) {
@@ -859,7 +897,7 @@ fun PlayerScreen(
             onScreenshot = ::saveScreenshotToGallery,
             onToggleMute = {
                 val muted = mpvView.toggleMute()
-                hudState.showBadge(if (muted) "MUTED" else "UNMUTED")
+                hudState.showBadge(if (muted) "Muted" else "Unmuted")
                 bumpInteraction()
             },
             onRotate = {
@@ -874,7 +912,7 @@ fun PlayerScreen(
             },
             onToggleAudioOnly = {
                 audioOnly = !audioOnly
-                hudState.showBadge(if (audioOnly) "BACKGROUND PLAY ON" else "BACKGROUND PLAY OFF")
+                hudState.showBadge(if (audioOnly) "Background Play: ON" else "Background Play: OFF")
                 bumpInteraction()
             },
             onEnterPip = ::enterPipMode,
@@ -897,7 +935,7 @@ fun PlayerScreen(
                 isKidsLock = kids
                 showUnlockButton = true
                 osdVisible = false
-                if (kids) hudState.showBadge("KIDS LOCK · HOLD TO UNLOCK")
+                if (kids) hudState.showBadge("Kids Lock · Hold to unlock")
                 bumpInteraction()
             },
             onUnlockScreen = {
@@ -908,7 +946,7 @@ fun PlayerScreen(
                 bumpInteraction()
             },
             onKidsLockHint = {
-                hudState.showBadge("HOLD TO UNLOCK")
+                hudState.showBadge("Hold to unlock")
                 bumpInteraction()
             },
             onPrevious = {
@@ -929,7 +967,7 @@ fun PlayerScreen(
                 val nextMode = mpvView.cycleAspectMode()
                 videoScale = 1f
                 videoOffset = Offset.Zero
-                hudState.showBadge("ASPECT · ${nextMode.label.uppercase()}")
+                hudState.showBadge("Aspect: ${nextMode.label}")
                 bumpInteraction()
             }
         )
@@ -1019,6 +1057,10 @@ fun PlayerScreen(
                 mpvView.selectAudioTrack(id)
                 if (!isVaultItem) onSaveAudioTrackId(currentVideo.uri, id)
             },
+            onAddExternalAudio = {
+                runCatching { audioPicker.launch(arrayOf("audio/*")) }
+                    .onFailure { hudState.showBadge("File picker unavailable") }
+            },
             onAudioDelayChange = { mpvView.setAudioDelay(it) },
             onMpvVolumeChange = { mpvView.setMpvVolume(it) },
             onEqEnabledChange = {
@@ -1049,7 +1091,7 @@ fun PlayerScreen(
             },
             onAddExternalSubtitle = {
                 runCatching { subtitlePicker.launch(arrayOf("*/*")) }
-                    .onFailure { hudState.showBadge("FILE PICKER UNAVAILABLE") }
+                    .onFailure { hudState.showBadge("File picker unavailable") }
             },
             onSubDelayChange = { mpvView.setSubtitleDelay(it) },
             onSubSpeedChange = { mpvView.setSubtitleSpeedPercent(it) },
@@ -1100,7 +1142,7 @@ fun PlayerScreen(
                     gamma = picGamma,
                     sharpness = picSharpness
                 )
-                hudState.showBadge("FILTERS APPLIED")
+                hudState.showBadge("Filters applied")
             },
             onResetPicture = {
                 videoRotationDeg = 0

@@ -1,5 +1,9 @@
 package com.example.ui.screens.player
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,18 +39,30 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import kotlin.math.max
+import kotlin.math.roundToInt
 import androidx.compose.ui.unit.sp
 import com.example.data.local.BookmarkEntity
 import com.example.data.local.PlaylistWithCount
@@ -123,6 +140,7 @@ internal fun PlayerSheetHost(
     onSpeedChange: (Float) -> Unit,
     onPitchCorrectionToggle: (Boolean) -> Unit,
     onSelectAudioTrack: (Int) -> Unit,
+    onAddExternalAudio: () -> Unit,
     onAudioDelayChange: (Double) -> Unit,
     onMpvVolumeChange: (Int) -> Unit,
     onEqEnabledChange: (Boolean) -> Unit,
@@ -174,6 +192,7 @@ internal fun PlayerSheetHost(
     val dismissInteraction = remember { MutableInteractionSource() }
     val panelInteraction = remember { MutableInteractionSource() }
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
 
     val isCompactLayout = activeSheet in setOf(
         ActivePlayerSheet.ASPECT_ZOOM,
@@ -184,77 +203,156 @@ internal fun PlayerSheetHost(
     )
     val omitDragHandle = activeSheet == ActivePlayerSheet.AB_REPEAT ||
         activeSheet == ActivePlayerSheet.BOOKMARKS
-    val isDraggable = activeSheet != ActivePlayerSheet.SUBTITLE_STYLE
 
-    var dragAccumPx by remember(activeSheet) { mutableFloatStateOf(0f) }
-    val dismissThresholdPx = with(density) { 80.dp.toPx() }
+    val offsetY = remember(activeSheet) { Animatable(0f) }
+    var sheetHeightPx by remember(activeSheet) { mutableFloatStateOf(with(density) { 360.dp.toPx() }) }
+    var isDismissing by remember(activeSheet) { mutableFloatStateOf(0f) }
+    val dismissThresholdPx = with(density) { 78.dp.toPx() }
+    val dismissVelocityThreshold = with(density) { 620.dp.toPx() }
     val scrollState = rememberScrollState()
 
-    val backdropAlpha = if (activeSheet == ActivePlayerSheet.SUBTITLE_STYLE) 0.24f else 0.48f
+    fun animateDismiss() {
+        if (isDismissing != 0f) return
+        isDismissing = 1f
+        scope.launch {
+            offsetY.animateTo(
+                targetValue = max(sheetHeightPx, with(density) { 320.dp.toPx() }),
+                animationSpec = tween(durationMillis = 165)
+            )
+            onDismiss()
+        }
+    }
+
+    fun settleAfterDrag(velocityY: Float) {
+        if (offsetY.value > dismissThresholdPx || velocityY > dismissVelocityThreshold) {
+            animateDismiss()
+        } else {
+            scope.launch {
+                offsetY.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                )
+            }
+        }
+    }
+
+    val nestedScrollConnection = remember(activeSheet, dismissThresholdPx, dismissVelocityThreshold) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y < 0f && offsetY.value > 0f) {
+                    val consumedY = available.y.coerceAtLeast(-offsetY.value)
+                    scope.launch {
+                        offsetY.snapTo((offsetY.value + consumedY).coerceAtLeast(0f))
+                    }
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (available.y > 0f && source == NestedScrollSource.UserInput) {
+                    scope.launch {
+                        offsetY.snapTo((offsetY.value + available.y).coerceAtLeast(0f))
+                    }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (offsetY.value > 0f) {
+                    settleAfterDrag(available.y)
+                    return available
+                }
+                return Velocity.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (offsetY.value > 0f) {
+                    settleAfterDrag(available.y)
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    val baseBackdropAlpha = if (activeSheet == ActivePlayerSheet.SUBTITLE_STYLE) 0.24f else 0.48f
+    val backdropProgress = (1f - (offsetY.value / max(sheetHeightPx, 1f))).coerceIn(0f, 1f)
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = backdropAlpha))
+            .background(Color.Black.copy(alpha = baseBackdropAlpha * backdropProgress))
             .clickable(
                 interactionSource = dismissInteraction,
                 indication = null,
-                onClick = onDismiss
+                onClick = { animateDismiss() }
             )
     ) {
         val isLandscape = maxWidth >= maxHeight
         val sheetWidthModifier = if (isLandscape) {
-            Modifier.width(minOf(maxWidth * 0.85f, 410.dp))
+            Modifier.width(minOf(maxWidth * 0.58f, 440.dp))
         } else {
             Modifier.fillMaxWidth()
         }
 
         val maxBodyHeight: Dp = when (activeSheet) {
-            ActivePlayerSheet.TOOLS, ActivePlayerSheet.SUBTITLE_STYLE -> maxHeight * 0.56f
-            ActivePlayerSheet.ASPECT_ZOOM, ActivePlayerSheet.PICTURE_ROTATE -> maxHeight * 0.44f
-            ActivePlayerSheet.EQUALIZER, ActivePlayerSheet.AUDIO, ActivePlayerSheet.SUBTITLES -> maxHeight * 0.42f
-            ActivePlayerSheet.SLEEP_TIMER, ActivePlayerSheet.BOOKMARKS -> maxHeight * 0.38f
-            else -> maxHeight * 0.46f
+            ActivePlayerSheet.TOOLS -> maxHeight * 0.72f
+            ActivePlayerSheet.SUBTITLE_STYLE -> maxHeight * 0.60f
+            ActivePlayerSheet.SUBTITLES -> maxHeight * 0.74f
+            ActivePlayerSheet.AUDIO -> maxHeight * 0.72f
+            ActivePlayerSheet.ASPECT_ZOOM, ActivePlayerSheet.PICTURE_ROTATE -> maxHeight * 0.50f
+            ActivePlayerSheet.EQUALIZER -> maxHeight * 0.56f
+            ActivePlayerSheet.SLEEP_TIMER, ActivePlayerSheet.BOOKMARKS -> maxHeight * 0.44f
+            else -> maxHeight * 0.54f
         }
 
         val hPad = if (isCompactLayout) 14.dp else 24.dp
         val topPad = when {
             isCompactLayout -> 10.dp
             omitDragHandle -> 18.dp
-            else -> 14.dp
+            else -> 12.dp
         }
-        val bottomPad = if (isCompactLayout) 12.dp else 22.dp
+        val bottomPad = if (isCompactLayout) 10.dp else 18.dp
 
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .then(sheetWidthModifier)
-                .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
-                .background(SurfaceCarbon)
+                .onSizeChanged { sheetHeightPx = it.height.toFloat() }
+                .offset { IntOffset(0, offsetY.value.roundToInt()) }
+                .nestedScroll(nestedScrollConnection)
+                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                .background(Color(0xFF141416))
                 .clickable(
                     interactionSource = panelInteraction,
                     indication = null,
                     onClick = {}
                 )
-                .then(
-                    if (isDraggable) {
-                        Modifier.pointerInput(activeSheet) {
-                            detectVerticalDragGestures(
-                                onDragStart = { dragAccumPx = 0f },
-                                onDragCancel = { dragAccumPx = 0f },
-                                onDragEnd = {
-                                    if (dragAccumPx >= dismissThresholdPx) onDismiss()
-                                    dragAccumPx = 0f
-                                },
-                                onVerticalDrag = { _, dragAmount ->
-                                    if (dragAmount > 0f && scrollState.value == 0) {
-                                        dragAccumPx += dragAmount
-                                    }
-                                }
-                            )
+                .pointerInput(activeSheet, dismissThresholdPx, dismissVelocityThreshold) {
+                    val velocityTracker = VelocityTracker()
+                    detectVerticalDragGestures(
+                        onDragStart = { velocityTracker.resetTracking() },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            val next = (offsetY.value + dragAmount).coerceAtLeast(0f)
+                            scope.launch { offsetY.snapTo(next) }
+                        },
+                        onDragCancel = { settleAfterDrag(0f) },
+                        onDragEnd = {
+                            val vy = velocityTracker.calculateVelocity().y
+                            settleAfterDrag(vy)
                         }
-                    } else Modifier
-                )
+                    )
+                }
                 .windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
                 .padding(start = hPad, end = hPad, top = topPad, bottom = bottomPad)
         ) {
@@ -269,7 +367,7 @@ internal fun PlayerSheetHost(
                         .width(handleW)
                         .height(handleH)
                         .clip(RoundedCornerShape(50))
-                        .background(SurfaceBorder)
+                        .background(Color.White.copy(alpha = 0.22f))
                 )
             }
 
@@ -295,24 +393,24 @@ internal fun PlayerSheetHost(
                     ActivePlayerSheet.AUDIO -> AudioSheetContent(
                         tracks = playbackState.tracks.filter { it.type == "audio" },
                         audioDelaySec = playbackState.audioDelaySec,
-                        mpvVolume = playbackState.mpvVolume,
-                        volumeBoostEnabled = settings.volumeBoostEnabled,
-                        maxVolumeLimit = settings.maxVolumeLimit,
                         accentColor = accentColor,
                         onSelectTrack = onSelectAudioTrack,
                         onAudioDelayChange = onAudioDelayChange,
-                        onMpvVolumeChange = onMpvVolumeChange,
-                        onOpenEqualizer = { onOpenSheet(ActivePlayerSheet.EQUALIZER) },
-                        onResetSync = { onAudioDelayChange(0.0) }
+                        onAddExternalAudio = onAddExternalAudio,
+                        onOpenEqualizer = { onOpenSheet(ActivePlayerSheet.EQUALIZER) }
                     )
                     ActivePlayerSheet.EQUALIZER -> EqualizerSheetContent(
                         enabled = eqEnabled,
                         preampDb = eqPreampDb,
                         bandsDb = eqBandsDb,
+                        mpvVolume = playbackState.mpvVolume,
+                        volumeBoostEnabled = settings.volumeBoostEnabled,
+                        maxVolumeLimit = settings.maxVolumeLimit,
                         accentColor = accentColor,
                         onEnabledChange = onEqEnabledChange,
                         onPreampChange = onEqPreampChange,
                         onBandChange = onEqBandChange,
+                        onMpvVolumeChange = onMpvVolumeChange,
                         onPresetApply = onEqPresetApply
                     )
                     ActivePlayerSheet.SUBTITLES -> SubtitleSheetContent(
@@ -463,10 +561,10 @@ internal fun OverlaySheetTitle(
     Text(
         text = title,
         style = MaterialTheme.typography.titleSmall.copy(
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold
+            fontSize = 15.5.sp,
+            fontWeight = FontWeight.Medium
         ),
-        color = InkSecondary,
+        color = Color(0xFF9C9CA2),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier
@@ -517,17 +615,17 @@ internal fun OverlayRadioRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 42.dp)
+            .heightIn(min = 48.dp)
             .clickable(onClick = onClick)
-            .padding(vertical = 6.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(20.dp)
+                .size(22.dp)
                 .border(
                     width = 2.dp,
-                    color = if (selected) accentColor else InkSecondary.copy(alpha = 0.65f),
+                    color = if (selected) accentColor else InkSecondary.copy(alpha = 0.72f),
                     shape = CircleShape
                 ),
             contentAlignment = Alignment.Center
@@ -535,20 +633,20 @@ internal fun OverlayRadioRow(
             if (selected) {
                 Box(
                     modifier = Modifier
-                        .size(10.dp)
+                        .size(11.dp)
                         .clip(CircleShape)
                         .background(accentColor)
                 )
             }
         }
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(16.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = 14.5.sp,
+                fontSize = 15.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
             ),
-            color = if (selected) InkPrimary else InkPrimary.copy(alpha = 0.84f),
+            color = if (selected) Color.White else Color.White.copy(alpha = 0.88f),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
@@ -586,20 +684,20 @@ internal fun OverlayStepperRow(
         )
         Box(
             modifier = Modifier
-                .size(40.dp)
+                .size(48.dp)
                 .clickable(onClick = onMinus),
             contentAlignment = Alignment.Center
         ) {
             Box(
                 modifier = Modifier
-                    .size(24.dp)
+                    .size(26.dp)
                     .clip(CircleShape)
                     .background(Color.White),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "−",
-                    fontSize = 15.5.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.Black,
                     lineHeight = 16.sp
@@ -608,20 +706,19 @@ internal fun OverlayStepperRow(
         }
         Box(
             modifier = Modifier
-                .widthIn(min = 68.dp)
+                .widthIn(min = 60.dp)
                 .clip(RoundedCornerShape(6.dp))
                 .clickable(onClick = onReset)
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                .padding(horizontal = 4.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = valueText,
                 style = MaterialTheme.typography.labelLarge.copy(
-                    fontFamily = JetBrainsMonoFamily,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
                 ),
-                color = InkPrimary,
+                color = Color.White,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 softWrap = false
@@ -629,20 +726,20 @@ internal fun OverlayStepperRow(
         }
         Box(
             modifier = Modifier
-                .size(40.dp)
+                .size(48.dp)
                 .clickable(onClick = onPlus),
             contentAlignment = Alignment.Center
         ) {
             Box(
                 modifier = Modifier
-                    .size(24.dp)
+                    .size(26.dp)
                     .clip(CircleShape)
                     .background(Color.White),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "+",
-                    fontSize = 15.5.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.Black,
                     lineHeight = 16.sp
@@ -661,14 +758,14 @@ internal fun OverlayFooterLinks(
     onRightClick: () -> Unit
 ) {
     Spacer(modifier = Modifier.height(14.dp))
-    HorizontalDivider(color = SurfaceBorder, thickness = 1.dp)
+    HorizontalDivider(color = Color.White.copy(alpha = 0.10f), thickness = 1.dp)
     Spacer(modifier = Modifier.height(10.dp))
     Row(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = leftLabel,
             style = MaterialTheme.typography.labelLarge.copy(
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
             ),
             color = accentColor,
             textAlign = TextAlign.Start,
@@ -680,8 +777,8 @@ internal fun OverlayFooterLinks(
         Text(
             text = rightLabel,
             style = MaterialTheme.typography.labelLarge.copy(
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
             ),
             color = accentColor,
             textAlign = TextAlign.End,

@@ -21,6 +21,7 @@ import androidx.activity.viewModels
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,13 +37,17 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,6 +68,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -120,6 +126,7 @@ class MainActivity : FragmentActivity() {
             navigationBarStyle = SystemBarStyle.auto(Color.Transparent.toArgb(), Color.Transparent.toArgb())
         )
         handleIncomingIntent(intent)
+        com.example.player.KinoXMpvView.prewarmAssets(applicationContext)
 
         setContent {
             val context = LocalContext.current
@@ -244,9 +251,16 @@ class MainActivity : FragmentActivity() {
                 val palette = NexaTheme.colors
                 // Apply Light/Dark system bars for outer app; keep dark inside PlayerScreen
                 SideEffect {
-                    val useDarkBars = playbackQueue != null || isDark
-                    val barBg = if (playbackQueue != null) ObsidianBg else palette.bgPlain
+                    val isPlayerFullscreen = playbackQueue != null && playbackQueue?.isBackgroundMinimized == false
+                    val useDarkBars = isPlayerFullscreen || isDark
+                    val barBg = if (isPlayerFullscreen) ObsidianBg else palette.bgPlain
                     window.setBackgroundDrawable(ColorDrawable(barBg.toArgb()))
+                    window.statusBarColor = android.graphics.Color.TRANSPARENT
+                    window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        window.isNavigationBarContrastEnforced = false
+                        window.isStatusBarContrastEnforced = false
+                    }
                     val controller = WindowInsetsControllerCompat(window, window.decorView)
                     controller.isAppearanceLightStatusBars = !useDarkBars
                     controller.isAppearanceLightNavigationBars = !useDarkBars
@@ -328,12 +342,69 @@ class MainActivity : FragmentActivity() {
                             onGetSavedAudioTrackId = viewModel::getSavedAudioTrackId,
                             onSaveSubtitleTrackId = viewModel::saveSubtitleTrackId,
                             onGetSavedSubtitleTrackId = viewModel::getSavedSubtitleTrackId,
+                            isMinimized = activeQueue.isBackgroundMinimized,
                             onOpenSettings = {
                                 viewModel.closePlayer()
                                 pendingOpenSettings = true
                             },
+                            onMinimizeToBackground = { viewModel.minimizePlayerToBackground() },
                             onExitPlayer = { viewModel.closePlayer() }
                         )
+                    }
+
+                    // Compact mini bar when user pressed Back with Background Play armed
+                    if (activeQueue != null && activeQueue.isBackgroundMinimized) {
+                        val bgVideo = activeQueue.currentVideo
+                        if (bgVideo != null) {
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .windowInsetsPadding(WindowInsets.navigationBars)
+                                    .padding(horizontal = 12.dp, vertical = 68.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(palette.surfaceElevated)
+                                    .border(1.dp, palette.borderPopover, RoundedCornerShape(16.dp))
+                                    .clickable { viewModel.restorePlayerFromBackground() }
+                                    .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
+                                    .testTag("background_audio_mini_bar"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Headphones,
+                                    contentDescription = "Playing in background",
+                                    tint = accentColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = bgVideo.title,
+                                        fontFamily = InterFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                        color = palette.inkPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "Playing in background · Tap to open",
+                                        fontFamily = InterFamily,
+                                        fontSize = 11.sp,
+                                        color = palette.inkSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                                IconButton(onClick = { viewModel.closePlayer() }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Stop background playback",
+                                        tint = palette.inkSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

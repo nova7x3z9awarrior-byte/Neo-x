@@ -125,20 +125,16 @@ internal fun SpeedSheetContent(
 internal fun AudioSheetContent(
     tracks: List<TrackItem>,
     audioDelaySec: Double,
-    mpvVolume: Int,
-    volumeBoostEnabled: Boolean,
-    maxVolumeLimit: Int = 200,
     accentColor: Color,
     onSelectTrack: (Int) -> Unit,
     onAudioDelayChange: (Double) -> Unit,
-    onMpvVolumeChange: (Int) -> Unit,
-    onOpenEqualizer: () -> Unit,
-    onResetSync: () -> Unit
+    onAddExternalAudio: () -> Unit,
+    onOpenEqualizer: () -> Unit
 ) {
-    OverlaySheetTitle(title = "Audio")
+    OverlaySheetTitle(title = "Audio", bottomSpacing = 14.dp)
 
     OverlayRadioRow(
-        label = "Disable audio",
+        label = "Disable",
         selected = tracks.none { it.isSelected },
         accentColor = accentColor,
         onClick = { onSelectTrack(-1) }
@@ -152,53 +148,24 @@ internal fun AudioSheetContent(
         )
     }
 
-    Spacer(modifier = Modifier.height(6.dp))
+    Spacer(modifier = Modifier.height(14.dp))
 
     OverlayStepperRow(
-        label = "Audio sync",
-        valueText = String.format(Locale.US, "%+.2fs", audioDelaySec),
+        label = "Synchronization",
+        valueText = String.format(Locale.US, "%.2fs", audioDelaySec).let {
+            if (audioDelaySec > 0.005) "+$it" else it
+        },
         onMinus = { onAudioDelayChange(audioDelaySec - 0.1) },
         onReset = { onAudioDelayChange(0.0) },
         onPlus = { onAudioDelayChange(audioDelaySec + 0.1) }
     )
 
-    Spacer(modifier = Modifier.height(6.dp))
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = "Volume boost",
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
-            color = InkPrimary
-        )
-        Text(
-            text = "$mpvVolume%",
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontFamily = JetBrainsMonoFamily,
-                fontWeight = FontWeight.Bold
-            ),
-            color = if (mpvVolume > 100) SignalCoral else accentColor
-        )
-    }
-    val maxAllowed = if (volumeBoostEnabled && maxVolumeLimit > 100) {
-        maxVolumeLimit.coerceIn(100, 200).toFloat()
-    } else 100f
-    KinoXThinSlider(
-        value = mpvVolume.toFloat().coerceIn(0f, maxAllowed),
-        valueRange = 0f..maxAllowed,
-        accentColor = accentColor,
-        onValueChange = { onMpvVolumeChange(it.roundToInt()) },
-        modifier = Modifier.fillMaxWidth()
-    )
-
     OverlayFooterLinks(
-        leftLabel = "Equalizer",
-        rightLabel = "Reset sync",
+        leftLabel = "Open audio file",
+        rightLabel = "Equalizer & Boost",
         accentColor = accentColor,
-        onLeftClick = onOpenEqualizer,
-        onRightClick = onResetSync
+        onLeftClick = onAddExternalAudio,
+        onRightClick = onOpenEqualizer
     )
 }
 
@@ -207,10 +174,14 @@ internal fun EqualizerSheetContent(
     enabled: Boolean,
     preampDb: Float,
     bandsDb: List<Float>,
+    mpvVolume: Int,
+    volumeBoostEnabled: Boolean,
+    maxVolumeLimit: Int = 200,
     accentColor: Color,
     onEnabledChange: (Boolean) -> Unit,
     onPreampChange: (Float) -> Unit,
     onBandChange: (Int, Float) -> Unit,
+    onMpvVolumeChange: (Int) -> Unit,
     onPresetApply: (Float, List<Float>) -> Unit
 ) {
     val freqLabels = remember {
@@ -262,6 +233,38 @@ internal fun EqualizerSheetContent(
     }
 
     Spacer(modifier = Modifier.height(8.dp))
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Volume boost",
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+            color = InkPrimary
+        )
+        Text(
+            text = "$mpvVolume%",
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.Bold
+            ),
+            color = if (mpvVolume > 100) SignalCoral else accentColor
+        )
+    }
+    val maxAllowed = if (volumeBoostEnabled && maxVolumeLimit > 100) {
+        maxVolumeLimit.coerceIn(100, 200).toFloat()
+    } else 100f
+    KinoXThinSlider(
+        value = mpvVolume.toFloat().coerceIn(0f, maxAllowed),
+        valueRange = 0f..maxAllowed,
+        accentColor = accentColor,
+        onValueChange = { onMpvVolumeChange(it.roundToInt()) },
+        modifier = Modifier.fillMaxWidth()
+    )
+
+    Spacer(modifier = Modifier.height(4.dp))
 
     EqSliderRow(
         label = "Preamp",
@@ -333,10 +336,10 @@ internal fun SubtitleSheetContent(
     onSubSpeedChange: (Int) -> Unit,
     onOpenStyleSheet: () -> Unit
 ) {
-    OverlaySheetTitle(title = "Subtitle")
+    OverlaySheetTitle(title = "Subtitle", bottomSpacing = 14.dp)
 
     OverlayRadioRow(
-        label = "Disable subtitles",
+        label = "Disable",
         selected = tracks.none { it.isSelected },
         accentColor = accentColor,
         onClick = { onSelectTrack(-1) }
@@ -350,18 +353,22 @@ internal fun SubtitleSheetContent(
         )
     }
 
-    Spacer(modifier = Modifier.height(6.dp))
+    Spacer(modifier = Modifier.height(14.dp))
 
     OverlayStepperRow(
-        label = "Subtitle sync",
-        valueText = String.format(Locale.US, "%+.2fs", subDelaySec),
+        label = "Synchronization",
+        valueText = String.format(Locale.US, "%.2fs", subDelaySec).let {
+            if (subDelaySec > 0.005) "+$it" else it
+        },
         onMinus = { onSubDelayChange(subDelaySec - 0.1) },
         onReset = { onSubDelayChange(0.0) },
         onPlus = { onSubDelayChange(subDelaySec + 0.1) }
     )
 
+    Spacer(modifier = Modifier.height(4.dp))
+
     OverlayStepperRow(
-        label = "Subtitle speed",
+        label = "Subtitle Speed",
         valueText = "$subSpeedPercent%",
         onMinus = { onSubSpeedChange((subSpeedPercent - 1).coerceIn(50, 200)) },
         onReset = { onSubSpeedChange(100) },

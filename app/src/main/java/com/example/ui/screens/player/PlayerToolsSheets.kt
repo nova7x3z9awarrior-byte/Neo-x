@@ -20,20 +20,20 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.Flip
-import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -53,7 +53,6 @@ import com.example.ui.theme.InkOnAccent
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.SignalCoral
-import com.example.ui.theme.SurfaceBorder
 import com.example.ui.theme.SurfaceElevated
 import java.util.Locale
 
@@ -66,9 +65,9 @@ private data class ToolGridItem(
 )
 
 /**
- * 4-column Playback Tools grid matching exact spec:
- * 4dp H / 8dp V cell padding, 48dp circular icon badge (1dp stroke, 13dp inner icon pad),
- * 6dp gap above 11sp centered label (max 2 lines).
+ * 4-column Playback Tools grid matching screenshot proportions:
+ * Top 2 rows show the exact 8 primary tools with 54.dp flat circles, 24.dp crisp white icons,
+ * and evenly aligned 2-line centered labels. Additional tools remain scrollable below.
  */
 @Composable
 internal fun ToolsGridSheetContent(
@@ -94,22 +93,23 @@ internal fun ToolsGridSheetContent(
     val abActive = playbackState.abRepeatA != null
 
     val items = listOf(
-        ToolGridItem(Icons.Rounded.Memory, "Decoder\n${playbackState.decoderMode.label}") {
+        ToolGridItem(Icons.Rounded.Memory, "Decoder\n(${playbackState.decoderMode.label})") {
             onOpenSheet(ActivePlayerSheet.DECODER)
         },
-        ToolGridItem(Icons.Rounded.GraphicEq, "Audio &\nBoost", active = playbackState.mpvVolume > 100) {
-            onOpenSheet(ActivePlayerSheet.AUDIO)
-        },
-        ToolGridItem(Icons.Rounded.Equalizer, "10-Band\nEqualizer", active = eqEnabled) {
+        ToolGridItem(
+            Icons.Rounded.Equalizer,
+            "Equalizer\n& Boost",
+            active = eqEnabled || playbackState.mpvVolume > 100
+        ) {
             onOpenSheet(ActivePlayerSheet.EQUALIZER)
         },
-        ToolGridItem(Icons.Rounded.AspectRatio, "Aspect &\nZoom") {
+        ToolGridItem(Icons.Rounded.FitScreen, "Aspect &\nZoom") {
             onOpenSheet(ActivePlayerSheet.ASPECT_ZOOM)
         },
-        ToolGridItem(Icons.Rounded.ScreenRotation, "Picture &\nRotate") {
+        ToolGridItem(Icons.Rounded.Tune, "Picture\n& Rotate") {
             onOpenSheet(ActivePlayerSheet.PICTURE_ROTATE)
         },
-        ToolGridItem(Icons.Rounded.Palette, "Subtitle\nStyle") {
+        ToolGridItem(Icons.Rounded.ClosedCaption, "Subtitle\nStyle") {
             onOpenSheet(ActivePlayerSheet.SUBTITLE_STYLE)
         },
         ToolGridItem(
@@ -121,6 +121,7 @@ internal fun ToolsGridSheetContent(
         },
         ToolGridItem(Icons.Rounded.Bedtime, "Night\nMode", active = nightMode, onClick = onToggleNightMode),
         ToolGridItem(Icons.Rounded.Flip, "Mirror\nFlip", active = mirrorFlip, onClick = onToggleMirrorFlip),
+        // Scrollable extra tools below the primary 2×4 grid
         ToolGridItem(Icons.Rounded.Repeat, "A–B\nRepeat", active = abActive) {
             onOpenSheet(ActivePlayerSheet.AB_REPEAT)
         },
@@ -129,7 +130,7 @@ internal fun ToolsGridSheetContent(
         },
         ToolGridItem(
             Icons.Rounded.Headphones,
-            if (audioOnly) "Show\nVideo" else "Audio\nOnly",
+            if (audioOnly) "Bg Play\nOn" else "Bg\nPlay",
             active = audioOnly,
             onClick = onToggleAudioOnly
         ),
@@ -154,53 +155,57 @@ internal fun ToolsGridSheetContent(
         ToolGridItem(Icons.Rounded.Settings, "Settings", onClick = onOpenSettings)
     )
 
-    OverlaySheetTitle(title = "Playback tools", bottomSpacing = 12.dp)
+    OverlaySheetTitle(title = "Playback tools", bottomSpacing = 18.dp)
 
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
         items.chunked(4).forEach { rowItems ->
-            Row(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
                 rowItems.forEach { item ->
-                    val badgeBg = if (item.active) accentColor else SurfaceElevated
-                    val strokeCol = if (item.active) accentColor else SurfaceBorder
+                    val badgeBg = if (item.active) accentColor else Color.White.copy(alpha = 0.06f)
                     val iconTint = when {
                         item.tintOverride != null && !item.active -> item.tintOverride
                         item.active -> InkOnAccent
-                        else -> InkPrimary
+                        else -> Color.White
                     }
                     Column(
                         modifier = Modifier
                             .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable(onClick = item.onClick)
-                            .padding(horizontal = 4.dp, vertical = 8.dp),
+                            .padding(horizontal = 2.dp, vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(54.dp)
                                 .clip(CircleShape)
-                                .background(badgeBg)
-                                .border(1.dp, strokeCol, CircleShape)
-                                .padding(13.dp),
+                                .background(badgeBg),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = item.icon,
                                 contentDescription = item.label.replace('\n', ' '),
                                 tint = iconTint,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(24.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(9.dp))
                         Text(
                             text = item.label,
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
-                                fontWeight = if (item.active) FontWeight.Bold else FontWeight.Medium
+                                fontSize = 12.sp,
+                                lineHeight = 15.sp,
+                                fontWeight = if (item.active) FontWeight.SemiBold else FontWeight.Normal
                             ),
-                            color = if (item.active) accentColor else InkPrimary,
+                            color = if (item.active) accentColor else Color.White.copy(alpha = 0.92f),
                             textAlign = TextAlign.Center,
                             maxLines = 2,
-                            lineHeight = 13.sp,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -211,6 +216,7 @@ internal fun ToolsGridSheetContent(
             }
         }
     }
+    Spacer(modifier = Modifier.height(8.dp))
 }
 
 @Composable

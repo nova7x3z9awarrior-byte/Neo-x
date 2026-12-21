@@ -50,7 +50,8 @@ import kotlinx.coroutines.launch
 data class ActivePlaybackQueue(
     val items: List<VideoEntity> = emptyList(),
     val currentIndex: Int = 0,
-    val startAudioOnly: Boolean = false
+    val startAudioOnly: Boolean = false,
+    val isBackgroundMinimized: Boolean = false
 ) {
     val currentVideo: VideoEntity? get() = items.getOrNull(currentIndex)
     val hasNext: Boolean get() = currentIndex in 0 until (items.size - 1)
@@ -957,6 +958,14 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteBookmark(id: Long) {
         viewModelScope.launch { repository.deleteBookmark(id) }
+    }
+
+    fun minimizePlayerToBackground() {
+        _playbackQueue.value = _playbackQueue.value?.copy(isBackgroundMinimized = true)
+    }
+
+    fun restorePlayerFromBackground() {
+        _playbackQueue.value = _playbackQueue.value?.copy(isBackgroundMinimized = false)
     }
 
     fun closePlayer() {

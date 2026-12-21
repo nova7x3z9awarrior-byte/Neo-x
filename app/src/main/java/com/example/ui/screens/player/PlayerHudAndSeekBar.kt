@@ -131,26 +131,30 @@ internal fun LongPress2xPill(
     modifier: Modifier = Modifier
 ) {
     if (!visible) return
-    val speedStr = remember(speed) { String.format(java.util.Locale.US, "%.2gx", speed) }
-    Row(
+    val speedStr = remember(speed) {
+        val rounded = if (speed % 1f == 0f) {
+            String.format(java.util.Locale.US, "%.1f", speed)
+        } else {
+            String.format(java.util.Locale.US, "%.2f", speed).trimEnd('0').trimEnd('.')
+        }
+        "${rounded}x"
+    }
+    Box(
         modifier = modifier
             .clip(RoundedCornerShape(50))
-            .background(SurfaceCarbon)
-            .border(1.5.dp, accentColor, RoundedCornerShape(50))
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .background(Color(0xFF1F1F23).copy(alpha = 0.56f))
+            .padding(horizontal = 16.dp, vertical = 7.dp)
+            .testTag("long_press_2x_pill"),
+        contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = Icons.Rounded.FastForward,
-            contentDescription = null,
-            tint = accentColor,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(modifier = Modifier.width(6.dp))
         Text(
-            text = "$speedStr  SPEED BOOST",
-            style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily),
-            color = accentColor,
+            text = "$speedStr Fast Play",
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.1.sp
+            ),
+            color = Color.White,
             maxLines = 1,
             softWrap = false
         )
@@ -281,35 +285,25 @@ internal fun DoubleTapSidePill(
     accentColor: Color,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(SurfaceCarbon.copy(alpha = 0.9f))
-            .border(1.dp, SurfaceBorder, RoundedCornerShape(50))
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        if (!isForward) {
-            Icon(Icons.Rounded.FastRewind, contentDescription = null, tint = accentColor, modifier = Modifier.size(18.dp))
-            Text(
-                text = "-${seconds}s",
-                style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
-                color = InkPrimary,
-                maxLines = 1,
-                softWrap = false
-            )
-        } else {
-            Text(
-                text = "+${seconds}s",
-                style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold),
-                color = InkPrimary,
-                maxLines = 1,
-                softWrap = false
-            )
-            Icon(Icons.Rounded.FastForward, contentDescription = null, tint = accentColor, modifier = Modifier.size(18.dp))
-        }
+    val textShadow = remember {
+        Shadow(
+            color = Color.Black.copy(alpha = 0.85f),
+            offset = Offset(0f, 2f),
+            blurRadius = 10f
+        )
     }
+    Text(
+        text = if (isForward) "+${seconds}s" else "-${seconds}s",
+        style = MaterialTheme.typography.titleLarge.copy(
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
+            shadow = textShadow
+        ),
+        color = Color.White,
+        maxLines = 1,
+        softWrap = false,
+        modifier = modifier.testTag(if (isForward) "double_tap_fwd_label" else "double_tap_rew_label")
+    )
 }
 
 /**
@@ -463,59 +457,48 @@ internal fun CenterGestureHud(
         return
     }
 
+    if (hudType == GestureHudType.DOUBLE_TAP_REW || hudType == GestureHudType.DOUBLE_TAP_FWD) {
+        val textShadow = remember {
+            Shadow(
+                color = Color.Black.copy(alpha = 0.85f),
+                offset = Offset(0f, 2f),
+                blurRadius = 10f
+            )
+        }
+        Text(
+            text = if (hudType == GestureHudType.DOUBLE_TAP_FWD) "+${intValue}s" else "-${intValue}s",
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                shadow = textShadow
+            ),
+            color = Color.White,
+            maxLines = 1,
+            softWrap = false,
+            modifier = modifier
+        )
+        return
+    }
+
+    // Translucent dark neutral center toast matching screenshot ("Background Play: ON")
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
-            .background(SurfaceCarbon)
-            .border(1.dp, SurfaceBorder, RoundedCornerShape(22.dp))
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF1E1E22).copy(alpha = 0.56f))
+            .padding(horizontal = 18.dp, vertical = 9.dp)
+            .testTag("center_hud_toast"),
         contentAlignment = Alignment.Center
     ) {
         when (hudType) {
-            GestureHudType.DOUBLE_TAP_REW -> {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Rounded.FastRewind, contentDescription = null, tint = accentColor, modifier = Modifier.size(26.dp))
-                    Text(
-                        text = "-${intValue}s",
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontFamily = JetBrainsMonoFamily,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = InkPrimary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-            GestureHudType.DOUBLE_TAP_FWD -> {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "+${intValue}s",
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontFamily = JetBrainsMonoFamily,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = InkPrimary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Icon(Icons.Rounded.FastForward, contentDescription = null, tint = accentColor, modifier = Modifier.size(26.dp))
-                }
-            }
             GestureHudType.ZOOM -> {
                 Text(
-                    text = "ZOOM $intValue%",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontFamily = JetBrainsMonoFamily,
-                        fontWeight = FontWeight.Bold
+                    text = "Zoom: $intValue%",
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.1.sp
                     ),
-                    color = accentColor,
+                    color = Color.White,
                     maxLines = 1,
                     softWrap = false
                 )
@@ -523,11 +506,12 @@ internal fun CenterGestureHud(
             GestureHudType.DECODER -> {
                 Text(
                     text = badgeText,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontFamily = JetBrainsMonoFamily,
-                        fontWeight = FontWeight.Bold
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.1.sp
                     ),
-                    color = accentColor,
+                    color = Color.White,
                     maxLines = 1,
                     softWrap = false
                 )

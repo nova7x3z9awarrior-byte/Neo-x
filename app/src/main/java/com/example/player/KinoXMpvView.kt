@@ -39,6 +39,7 @@ class KinoXMpvView @JvmOverloads constructor(
     private var activeVideoPfd: ParcelFileDescriptor? = null
     private var pendingClosePfd: ParcelFileDescriptor? = null
     private val externalSubPfds = mutableListOf<ParcelFileDescriptor>()
+    private val externalAudioPfds = mutableListOf<ParcelFileDescriptor>()
     private var pendingStartSec: Double = 0.0
     private var initialDecoder: DecoderMode = DecoderMode.HW
     private var initialSpeed: Float = 1.0f
@@ -55,6 +56,8 @@ class KinoXMpvView @JvmOverloads constructor(
     @Volatile
     private var isDestroyed: Boolean = false
     private var isSurfaceAttached: Boolean = false
+    private var lastSurfaceWidth: Int = 0
+    private var lastSurfaceHeight: Int = 0
     private var pendingFilePath: String? = null
 
     // Throttle timestamps to prevent JNI & Compose recomposition storms during playback
@@ -232,9 +235,17 @@ class KinoXMpvView @JvmOverloads constructor(
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
         if (!isEngineInitialized || isDestroyed || width <= 0 || height <= 0 || !holder.surface.isValid) return
         if (!isSurfaceAttached) {
+            lastSurfaceWidth = width
+            lastSurfaceHeight = height
             attachSurfaceWithSize(holder, width, height)
-        } else {
-            withMpv { mpv.setPropertyString("android-surface-size", "${width}x${height}") }
+        } else if (width != lastSurfaceWidth || height != lastSurfaceHeight) {
+            lastSurfaceWidth = width
+            lastSurfaceHeight = height
+            // Post off the immediate rotation layout pass so WindowManager animation never stalls
+            post {
+                if (!isEngineInitialized || isDestroyed || !isSurfaceAttached) return@post
+                withMpv { mpv.setPropertyString("android-surface-size", "${lastSurfaceWidth}x${lastSurfaceHeight}") }
+            }
         }
     }
 
@@ -565,6 +576,20 @@ class KinoXMpvView @JvmOverloads constructor(
         val ok = synchronized(mpvLock) {
             if (!isEngineInitialized || isDestroyed) return@synchronized false
             runCatching { mpv.command("sub-add", "fd://${pfd.fd}", "select") }.isSuccess
+        }
+        if (ok) refreshTracks()
+        return ok
+    }
+
+    fun addExternalAudio(uri: Uri): Boolean {
+        if (!isEngineInitialized || isDestroyed) return false
+        val pfd = runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")
+        }.getOrNull() ?: return false
+        externalAudioPfds.add(pfd)
+        val ok = synchronized(mpvLock) {
+            if (!isEngineInitialized || isDestroyed) return@synchronized false
+            runCatching { mpv.command("audio-add", "fd://${pfd.fd}", "select") }.isSuccess
         }
         if (ok) refreshTracks()
         return ok
@@ -946,6 +971,8 @@ class KinoXMpvView @JvmOverloads constructor(
     private fun closeExternalSubPfds() {
         externalSubPfds.forEach { pfd -> runCatching { pfd.close() } }
         externalSubPfds.clear()
+        externalAudioPfds.forEach { pfd -> runCatching { pfd.close() } }
+        externalAudioPfds.clear()
     }
 
     companion object {
@@ -955,5 +982,25 @@ class KinoXMpvView @JvmOverloads constructor(
         private const val POS_UPDATE_DELTA_SEC = 0.20
         private const val SEEK_PREVIEW_THROTTLE_MS = 85L
         private const val SEEK_LOCK_WINDOW_MS = 220L
+
+        fun prewarmAssets(context: Context) {
+            if (assetsCopied) return
+            val appCtx = context.applicationContext
+            Thread {
+                if (!assetsCopied) {
+                    synchronized(KinoXMpvView::class.java) {
+                        if (!assetsCopied) {
+                            if (runCatching { Utils.copyAssets(appCtx) }.isSuccess) {
+                                assetsCopied = true
+                            }
+                        }
+                    }
+                }
+            }.apply {
+                name = "kinox-mpv-assets"
+                isDaemon = true
+                start()
+            }
+        }
     }
 }

@@ -251,7 +251,7 @@ internal fun NexaBottomSheetDialog(
                         start = horizontalPadding,
                         end = horizontalPadding,
                         top = topPadding,
-                        bottom = safeBottomInset + bottomPadding
+                        bottom = if (safeBottomInset > 0.dp) safeBottomInset + 6.dp else bottomPadding
                     )
                     .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
                 content = content

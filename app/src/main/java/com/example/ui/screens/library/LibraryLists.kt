@@ -141,8 +141,9 @@ internal fun FoldersContent(
 
     val isSelectionMode = selectedFolderUris.isNotEmpty()
 
-    key(scrollKey) {
-        val initialScroll = remember(scrollKey) { onGetSavedScroll(scrollKey) }
+    key(scrollKey, sortOrder) {
+        val sortScopedKey = "${scrollKey}_${sortOrder.name}"
+        val initialScroll = remember(sortScopedKey) { onGetSavedScroll(sortScopedKey) }
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isWide = maxWidth >= 600.dp
             when (viewSize) {
@@ -151,17 +152,18 @@ internal fun FoldersContent(
                         initialFirstVisibleItemIndex = initialScroll.first,
                         initialFirstVisibleItemScrollOffset = initialScroll.second
                     )
-                    var lastSortOrder by remember(scrollKey) { mutableStateOf(sortOrder) }
-                    LaunchedEffect(sortOrder) {
-                        if (sortOrder != lastSortOrder) {
-                            lastSortOrder = sortOrder
-                            onSaveScroll(scrollKey, 0, 0)
+                    var resetPending by remember(sortScopedKey) {
+                        mutableStateOf(initialScroll.first == 0 && initialScroll.second == 0)
+                    }
+                    LaunchedEffect(sortScopedKey, folders) {
+                        if (resetPending && folders.isNotEmpty()) {
                             listState.scrollToItem(0, 0)
+                            resetPending = false
                         }
                     }
-                    LaunchedEffect(scrollKey, listState) {
+                    LaunchedEffect(sortScopedKey, listState) {
                         snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-                            .collect { (idx, off) -> onSaveScroll(scrollKey, idx, off) }
+                            .collect { (idx, off) -> onSaveScroll(sortScopedKey, idx, off) }
                     }
                     Box(modifier = Modifier.fillMaxSize()) {
                         LazyColumn(
@@ -210,17 +212,18 @@ internal fun FoldersContent(
                         initialFirstVisibleItemIndex = initialScroll.first,
                         initialFirstVisibleItemScrollOffset = initialScroll.second
                     )
-                    var lastSortOrder by remember(scrollKey) { mutableStateOf(sortOrder) }
-                    LaunchedEffect(sortOrder) {
-                        if (sortOrder != lastSortOrder) {
-                            lastSortOrder = sortOrder
-                            onSaveScroll(scrollKey, 0, 0)
+                    var resetPending by remember(sortScopedKey) {
+                        mutableStateOf(initialScroll.first == 0 && initialScroll.second == 0)
+                    }
+                    LaunchedEffect(sortScopedKey, folders) {
+                        if (resetPending && folders.isNotEmpty()) {
                             gridState.scrollToItem(0, 0)
+                            resetPending = false
                         }
                     }
-                    LaunchedEffect(scrollKey, gridState) {
+                    LaunchedEffect(sortScopedKey, gridState) {
                         snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
-                            .collect { (idx, off) -> onSaveScroll(scrollKey, idx, off) }
+                            .collect { (idx, off) -> onSaveScroll(sortScopedKey, idx, off) }
                     }
                     LazyVerticalGrid(
                         state = gridState,
@@ -431,23 +434,25 @@ internal fun VideoFlatList(
     }
     val isSelectionMode = selectedVideoUris.isNotEmpty()
 
-    key(scrollKey) {
-        val initialScroll = remember(scrollKey) { onGetSavedScroll(scrollKey) }
+    key(scrollKey, sortOrder) {
+        val sortScopedKey = "${scrollKey}_${sortOrder.name}"
+        val initialScroll = remember(sortScopedKey) { onGetSavedScroll(sortScopedKey) }
         val listState = rememberLazyListState(
             initialFirstVisibleItemIndex = initialScroll.first,
             initialFirstVisibleItemScrollOffset = initialScroll.second
         )
-        var lastSortOrder by remember(scrollKey) { mutableStateOf(sortOrder) }
-        LaunchedEffect(sortOrder) {
-            if (sortOrder != lastSortOrder) {
-                lastSortOrder = sortOrder
-                onSaveScroll(scrollKey, 0, 0)
+        var resetPending by remember(sortScopedKey) {
+            mutableStateOf(initialScroll.first == 0 && initialScroll.second == 0)
+        }
+        LaunchedEffect(sortScopedKey, videos) {
+            if (resetPending && videos.isNotEmpty()) {
                 listState.scrollToItem(0, 0)
+                resetPending = false
             }
         }
-        LaunchedEffect(scrollKey, listState) {
+        LaunchedEffect(sortScopedKey, listState) {
             snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-                .collect { (idx, off) -> onSaveScroll(scrollKey, idx, off) }
+                .collect { (idx, off) -> onSaveScroll(sortScopedKey, idx, off) }
         }
 
         Box(modifier = Modifier.fillMaxSize()) {

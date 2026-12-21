@@ -35,7 +35,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.CameraAlt
@@ -207,12 +207,12 @@ internal fun PlayerOsdOverlay(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isLandscape = maxWidth >= maxHeight
         val isCompactWidth = maxWidth < 360.dp
-        val hPadding = if (isLandscape) 22.dp else 14.dp
-        val bottomPadding = if (isLandscape) 12.dp else 14.dp
-        val topPadding = if (isLandscape) 12.dp else 10.dp
-        val transportGap = if (isLandscape) 32.dp else 18.dp
-        val iconClusterGap = if (isLandscape) 8.dp else 2.dp
-        val edgeInsetHorizontal = if (isLandscape) 42.dp else 0.dp
+        val hPadding = if (isLandscape) 18.dp else 12.dp
+        val bottomPadding = if (isLandscape) 10.dp else 14.dp
+        val topPadding = if (isLandscape) 10.dp else 8.dp
+        val transportGap = if (isLandscape) 34.dp else 18.dp
+        val iconClusterGap = if (isLandscape) 6.dp else 2.dp
+        val edgeInsetHorizontal = if (isLandscape) 20.dp else 4.dp
 
         if (showMainControls) {
             // Contrast Scrims matching HTML reference
@@ -236,13 +236,13 @@ internal fun PlayerOsdOverlay(
                     .background(bottomScrim)
             )
 
-            // --- TOP BAR (Single Header Row) ---
+            // --- TOP BAR (Single Header Row matching screenshot proportions) ---
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .windowInsetsPadding(topBarInsets)
-                    .padding(start = hPadding - 6.dp, end = hPadding, top = topPadding),
+                    .padding(start = hPadding - 4.dp, end = hPadding, top = topPadding),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
@@ -250,10 +250,10 @@ internal fun PlayerOsdOverlay(
                     modifier = Modifier.testTag("player_back_button")
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "Back",
                         tint = InkPrimary,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(23.dp)
                     )
                 }
 
@@ -405,7 +405,7 @@ internal fun PlayerOsdOverlay(
                 Row(
                     modifier = toolsRowModifier.padding(horizontal = edgeInsetHorizontal),
                     horizontalArrangement = Arrangement.spacedBy(
-                        space = if (isLandscape) 0.dp else (-4).dp,
+                        space = if (isLandscape) 6.dp else 0.dp,
                         alignment = Alignment.End
                     ),
                     verticalAlignment = Alignment.CenterVertically
@@ -414,26 +414,15 @@ internal fun PlayerOsdOverlay(
                         onClick = { onOpenSheet(ActivePlayerSheet.AUDIO) },
                         modifier = Modifier.testTag("audio_track_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MusicNote,
-                            contentDescription = "Audio track",
-                            tint = InkPrimary,
-                            modifier = Modifier.size(21.dp)
-                        )
+                        ModernAudioTrackIcon(tint = InkPrimary)
                     }
                     IconButton(
                         onClick = { onOpenSheet(ActivePlayerSheet.SUBTITLES) },
                         modifier = Modifier.testTag("subtitle_track_button")
                     ) {
-                        Icon(
-                            imageVector = if (hasActiveSubtitle) {
-                                Icons.Rounded.ClosedCaption
-                            } else {
-                                Icons.Outlined.ClosedCaption
-                            },
-                            contentDescription = "Subtitles (CC)",
-                            tint = if (hasActiveSubtitle) accentColor else InkPrimary,
-                            modifier = Modifier.size(21.dp)
+                        ModernCcBadgeIcon(
+                            active = hasActiveSubtitle,
+                            tint = if (hasActiveSubtitle) accentColor else InkPrimary
                         )
                     }
                     IconButton(
@@ -448,7 +437,7 @@ internal fun PlayerOsdOverlay(
                             },
                             contentDescription = if (audioOnly) "Background play on" else "Background play",
                             tint = if (audioOnly) accentColor else InkPrimary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                     IconButton(
@@ -459,7 +448,7 @@ internal fun PlayerOsdOverlay(
                             imageVector = Icons.Rounded.PictureInPictureAlt,
                             contentDescription = "Picture-in-Picture",
                             tint = InkPrimary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                     // Playback Speed with compact accent pill chip when != 1.0x
@@ -497,7 +486,7 @@ internal fun PlayerOsdOverlay(
                             }
                         }
                     }
-                    // Playback Tools (3 horizontal sliders)
+                    // Playback Tools (play-circle with small gear badge matching screenshot)
                     IconButton(
                         onClick = { onOpenSheet(ActivePlayerSheet.TOOLS) },
                         modifier = Modifier
@@ -604,80 +593,139 @@ private fun ModernRotateIcon(tint: Color) {
 }
 
 @Composable
-private fun ModernSpeedIcon(tint: Color) {
-    Canvas(modifier = Modifier.size(21.dp)) {
+private fun ModernAudioTrackIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(22.dp)) {
         val sx = size.width / 24f
         val sy = size.height / 24f
-        val strokePx = 2.05f * sx
+        val strokePx = 1.9f * sx
         val strokeStyle = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-        // Subtle outer completion arc
-        drawArc(
-            color = tint.copy(alpha = 0.35f),
-            startAngle = 0f,
-            sweepAngle = 270f,
-            useCenter = false,
-            topLeft = Offset(3f * sx, 3f * sy),
-            size = Size(18f * sx, 18f * sy),
-            style = strokeStyle
-        )
-        // Bright gauge speedometer arc (5.64,18.36 -> top -> 18.36,5.64)
-        drawArc(
+        // Subtle stacked equalizer/bars accent behind music note (matching screenshot)
+        drawLine(tint, Offset(4.5f * sx, 8.5f * sy), Offset(9.5f * sx, 8.5f * sy), strokeWidth = 1.6f * sx, cap = StrokeCap.Round)
+        drawLine(tint, Offset(4.5f * sx, 12.2f * sy), Offset(8.5f * sx, 12.2f * sy), strokeWidth = 1.6f * sx, cap = StrokeCap.Round)
+        drawLine(tint, Offset(4.5f * sx, 15.9f * sy), Offset(7.5f * sx, 15.9f * sy), strokeWidth = 1.6f * sx, cap = StrokeCap.Round)
+
+        // Music note stem & flag
+        val notePath = Path().apply {
+            moveTo(14.0f * sx, 16.8f * sy)
+            lineTo(14.0f * sx, 5.2f * sy)
+            lineTo(19.6f * sx, 6.8f * sy)
+            lineTo(19.6f * sx, 9.6f * sy)
+            lineTo(14.0f * sx, 8.2f * sy)
+        }
+        drawPath(notePath, color = tint, style = strokeStyle)
+        // Note head
+        drawCircle(color = tint, radius = 2.6f * sx, center = Offset(11.8f * sx, 17.2f * sy))
+    }
+}
+
+@Composable
+private fun ModernCcBadgeIcon(active: Boolean, tint: Color) {
+    Box(
+        modifier = Modifier
+            .size(width = 23.dp, height = 18.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(if (active) tint.copy(alpha = 0.22f) else Color.Transparent)
+            .border(1.75.dp, tint, RoundedCornerShape(4.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "CC",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 9.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.2).sp,
+                lineHeight = 9.sp
+            ),
             color = tint,
-            startAngle = 135f,
-            sweepAngle = 180f,
-            useCenter = false,
-            topLeft = Offset(3f * sx, 3f * sy),
-            size = Size(18f * sx, 18f * sy),
-            style = strokeStyle
-        )
-        // Needle pointing fast upper-right
-        drawLine(
-            color = tint,
-            start = Offset(12f * sx, 12f * sy),
-            end = Offset(16.8f * sx, 7.2f * sy),
-            strokeWidth = strokePx,
-            cap = StrokeCap.Round
-        )
-        // Center hub
-        drawCircle(
-            color = tint,
-            radius = 2.2f * sx,
-            center = Offset(12f * sx, 12f * sy)
-        )
-        // Bottom dial tick
-        drawLine(
-            color = tint.copy(alpha = 0.55f),
-            start = Offset(12f * sx, 19f * sy),
-            end = Offset(12f * sx, 20.5f * sy),
-            strokeWidth = strokePx,
-            cap = StrokeCap.Round
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
 
 @Composable
-private fun ModernPlaybackToolsIcon(tint: Color) {
-    Canvas(modifier = Modifier.size(21.dp)) {
+private fun ModernSpeedIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(22.dp)) {
         val sx = size.width / 24f
         val sy = size.height / 24f
         val strokePx = 1.95f * sx
         val strokeStyle = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-        // Row 1 (knob center at x=12, y=6)
-        drawLine(tint, Offset(4f * sx, 6f * sy), Offset(9.8f * sx, 6f * sy), strokeWidth = strokePx, cap = StrokeCap.Round)
-        drawLine(tint, Offset(14.2f * sx, 6f * sy), Offset(20f * sx, 6f * sy), strokeWidth = strokePx, cap = StrokeCap.Round)
-        drawCircle(tint, radius = 2.0f * sx, center = Offset(12f * sx, 6f * sy), style = strokeStyle)
+        // Speedometer gauge arch matching screenshot (210-degree wide arc)
+        drawArc(
+            color = tint,
+            startAngle = 155f,
+            sweepAngle = 230f,
+            useCenter = false,
+            topLeft = Offset(2.6f * sx, 4.0f * sy),
+            size = Size(18.8f * sx, 18.8f * sy),
+            style = strokeStyle
+        )
+        // Center pivot dot
+        drawCircle(
+            color = tint,
+            radius = 2.0f * sx,
+            center = Offset(12f * sx, 14.5f * sy)
+        )
+        // Needle pointing upper-right
+        drawLine(
+            color = tint,
+            start = Offset(12f * sx, 14.5f * sy),
+            end = Offset(16.6f * sx, 9.6f * sy),
+            strokeWidth = strokePx,
+            cap = StrokeCap.Round
+        )
+        // Subtle inner dial ticks
+        drawLine(tint.copy(alpha = 0.65f), Offset(6.8f * sx, 13.8f * sy), Offset(5.4f * sx, 13.8f * sy), strokeWidth = 1.4f * sx, cap = StrokeCap.Round)
+        drawLine(tint.copy(alpha = 0.65f), Offset(12f * sx, 8.2f * sy), Offset(12f * sx, 6.8f * sy), strokeWidth = 1.4f * sx, cap = StrokeCap.Round)
+    }
+}
 
-        // Row 2 (knob center at x=8, y=12)
-        drawLine(tint, Offset(4f * sx, 12f * sy), Offset(5.8f * sx, 12f * sy), strokeWidth = strokePx, cap = StrokeCap.Round)
-        drawLine(tint, Offset(10.2f * sx, 12f * sy), Offset(20f * sx, 12f * sy), strokeWidth = strokePx, cap = StrokeCap.Round)
-        drawCircle(tint, radius = 2.0f * sx, center = Offset(8f * sx, 12f * sy), style = strokeStyle)
+@Composable
+private fun ModernPlaybackToolsIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(22.dp)) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val strokePx = 1.85f * sx
+        val strokeStyle = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-        // Row 3 (knob center at x=16, y=18)
-        drawLine(tint, Offset(4f * sx, 18f * sy), Offset(13.8f * sx, 18f * sy), strokeWidth = strokePx, cap = StrokeCap.Round)
-        drawLine(tint, Offset(18.2f * sx, 18f * sy), Offset(20f * sx, 18f * sy), strokeWidth = strokePx, cap = StrokeCap.Round)
-        drawCircle(tint, radius = 2.0f * sx, center = Offset(16f * sx, 18f * sy), style = strokeStyle)
+        // Outer play circle with gap at bottom-right for mini gear badge (matching screenshot)
+        drawArc(
+            color = tint,
+            startAngle = 108f,
+            sweepAngle = 248f,
+            useCenter = false,
+            topLeft = Offset(2.6f * sx, 2.6f * sy),
+            size = Size(17.6f * sx, 17.6f * sy),
+            style = strokeStyle
+        )
+        // Play triangle inside circle
+        val playPath = Path().apply {
+            moveTo(9.4f * sx, 7.8f * sy)
+            lineTo(15.2f * sx, 11.4f * sy)
+            lineTo(9.4f * sx, 15.0f * sy)
+            close()
+        }
+        drawPath(playPath, color = tint, style = androidx.compose.ui.graphics.drawscope.Fill)
+
+        // Mini gear badge at bottom-right (17.5, 17.5)
+        val gx = 17.6f * sx
+        val gy = 17.6f * sy
+        drawCircle(color = tint, radius = 2.8f * sx, center = Offset(gx, gy), style = Stroke(width = 1.55f * sx))
+        drawCircle(color = tint, radius = 1.0f * sx, center = Offset(gx, gy))
+        for (i in 0 until 6) {
+            val angle = Math.toRadians(i * 60.0)
+            val cos = kotlin.math.cos(angle).toFloat()
+            val sin = kotlin.math.sin(angle).toFloat()
+            drawLine(
+                color = tint,
+                start = Offset(gx + 2.8f * cos * sx, gy + 2.8f * sin * sy),
+                end = Offset(gx + 4.3f * cos * sx, gy + 4.3f * sin * sy),
+                strokeWidth = 1.45f * sx,
+                cap = StrokeCap.Round
+            )
+        }
     }
 }
 
@@ -782,14 +830,14 @@ private fun PlayerSeekAndTransportSection(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 4.dp)
+        verticalArrangement = Arrangement.spacedBy(if (isLandscape) 2.dp else 2.dp)
     ) {
-        // Row 2: Full-width pure white seekbar (no inline timestamps beside it)
+        // Row 2: Full-width pure white seekbar matching screenshot span & thickness
         if (showMainControls) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = edgeInsetHorizontal + 10.dp)
+                    .padding(horizontal = edgeInsetHorizontal)
             ) {
                 KinoXDotSeekBar(
                     progress = if (durationSec > 0.0) (shownPosSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f,
@@ -813,7 +861,7 @@ private fun PlayerSeekAndTransportSection(
             }
         }
 
-        // Row 3 (below-bar-row): Elapsed above Lock (left) + Prev / Play-Pause / Next (center) + Remaining above Aspect Ratio (right)
+        // Row 3 (below-bar-row): Elapsed aligned flush under bar left above Lock + white Prev / Play-Pause / Next + Remaining flush under bar right above Aspect Ratio
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -824,8 +872,8 @@ private fun PlayerSeekAndTransportSection(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .widthIn(min = 48.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                horizontalAlignment = Alignment.Start,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (showMainControls) {
                     Text(
@@ -952,8 +1000,8 @@ private fun PlayerSeekAndTransportSection(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .widthIn(min = 48.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
                         text = if (showRemainingTime && durationSec > 0.0) {
