@@ -26,6 +26,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Spacer
@@ -187,6 +188,7 @@ fun PlayerScreen(
     val playbackState by mpvView.playbackState.collectAsStateWithLifecycle()
 
     var osdVisible by remember { mutableStateOf(false) }
+    var keepOsdOnNextVideoChange by remember { mutableStateOf(false) }
     var isLocked by remember { mutableStateOf(false) }
     var isKidsLock by remember { mutableStateOf(false) }
     var showUnlockButton by remember { mutableStateOf(false) }
@@ -546,6 +548,12 @@ fun PlayerScreen(
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             return@LaunchedEffect
         }
+        if (settings.rememberBrightness &&
+            settings.savedBrightness in 0.01f..1.0f &&
+            window.attributes.screenBrightness < 0f
+        ) {
+            applyWindowBrightness(currentBrightness)
+        }
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -613,7 +621,13 @@ fun PlayerScreen(
         videoScale = 1f
         videoOffset = Offset.Zero
         mpvView.loadMedia(currentVideo.uri, startPositionSec = startAtSec)
-        osdVisible = false
+        if (keepOsdOnNextVideoChange) {
+            keepOsdOnNextVideoChange = false
+            osdVisible = true
+            bumpInteraction()
+        } else {
+            osdVisible = false
+        }
     }
 
     LaunchedEffect(settings.resumeMode) {
@@ -807,6 +821,8 @@ fun PlayerScreen(
             return@LaunchedEffect
         }
         if ((playbackState.loopMode == LoopMode.ALL || settings.autoPlayNextEnabled) && queue.hasNext) {
+            keepOsdOnNextVideoChange = false
+            osdVisible = false
             saveCurrentProgress(force = true)
             onNextVideo()
         }
@@ -859,7 +875,8 @@ fun PlayerScreen(
         return
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        val isLandscapeScreen = maxWidth >= maxHeight
         AndroidView(
             factory = { mpvView },
             modifier = Modifier
@@ -902,10 +919,6 @@ fun PlayerScreen(
                         osdVisible = !osdVisible
                         if (osdVisible) bumpInteraction()
                     }
-                },
-                onBumpInteraction = {
-                    osdVisible = true
-                    bumpInteraction()
                 },
                 onBrightnessChange = ::applyWindowBrightness,
                 onSaveBrightness = onSaveBrightness,
@@ -959,14 +972,30 @@ fun PlayerScreen(
             )
         }
 
+        val activeTransportOffsetX = if (isCustomizingHud) {
+            draftHudLayout.transport.offsetXDp
+        } else {
+            settings.hudLayout.transport.offsetXDp
+        }
+
         LongPress2xPill(
             visible = isLongPress2xActive && !isInPipMode,
             accentColor = accentColor,
             speed = settings.longPressFastSpeed,
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout))
-                .padding(top = 52.dp)
+                .windowInsetsPadding(
+                    WindowInsets.navigationBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+                        .only(WindowInsetsSides.Horizontal)
+                )
+                .windowInsetsPadding(
+                    WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+                        .only(WindowInsetsSides.Top)
+                )
+                .padding(top = 42.dp)
+                .graphicsLayer {
+                    translationX = with(density) { activeTransportOffsetX.dp.toPx() }
+                }
         )
 
         if (!isInPipMode) {
@@ -980,11 +1009,6 @@ fun PlayerScreen(
                     .padding(top = 92.dp)
             )
 
-            val activeTransportOffsetX = if (isCustomizingHud) {
-                draftHudLayout.transport.offsetXDp
-            } else {
-                settings.hudLayout.transport.offsetXDp
-            }
             GestureOverlayHost(
                 hudState = hudState,
                 durationSec = playbackState.durationSec,
@@ -1072,6 +1096,7 @@ fun PlayerScreen(
                 bumpInteraction()
             },
             onPrevious = {
+                keepOsdOnNextVideoChange = true
                 saveCurrentProgress(force = true)
                 onPreviousVideo()
                 bumpInteraction()
@@ -1081,6 +1106,7 @@ fun PlayerScreen(
                 bumpInteraction()
             },
             onNext = {
+                keepOsdOnNextVideoChange = true
                 saveCurrentProgress(force = true)
                 onNextVideo()
                 bumpInteraction()
@@ -1098,7 +1124,16 @@ fun PlayerScreen(
         val activeHudLayout = if (isCustomizingHud) draftHudLayout else settings.hudLayout
         val startOverT = activeHudLayout.startOver
         val isResumePrompt = settings.resumeMode == ResumeMode.ASK
-        val effectiveStartOverTranslationYDp = if (isOsdShowing) startOverT.offsetYDp else minOf(startOverT.offsetYDp, 6f)
+        val effectiveStartOverTranslationXDp = if (isLandscapeScreen) {
+            startOverT.offsetXDp
+        } else {
+            startOverT.offsetXDp.coerceIn(-4f, 8f)
+        }
+        val effectiveStartOverTranslationYDp = when {
+            !isOsdShowing -> minOf(startOverT.offsetYDp, 6f)
+            isLandscapeScreen -> startOverT.offsetYDp
+            else -> minOf(startOverT.offsetYDp, 12f)
+        }
         val showStartOverNow = !isLocked && !isInPipMode && (
             (showStartOverPill && activeSheet == ActivePlayerSheet.NONE) || isCustomizingHud
         )
@@ -1141,7 +1176,7 @@ fun PlayerScreen(
                 .graphicsLayer {
                     scaleX = startOverT.scale
                     scaleY = startOverT.scale
-                    translationX = with(density) { startOverT.offsetXDp.dp.toPx() }
+                    translationX = with(density) { effectiveStartOverTranslationXDp.dp.toPx() }
                     translationY = with(density) { effectiveStartOverTranslationYDp.dp.toPx() }
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 1f)
                 }

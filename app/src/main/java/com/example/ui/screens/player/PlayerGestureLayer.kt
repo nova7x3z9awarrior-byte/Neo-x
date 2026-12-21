@@ -40,7 +40,6 @@ internal fun PlayerGestureLayer(
     videoOffset: Offset,
     hudState: GestureHudState,
     onToggleTap: () -> Unit,
-    onBumpInteraction: () -> Unit,
     onBrightnessChange: (Float) -> Unit,
     onSaveBrightness: (Float) -> Unit,
     onScaleOffsetChange: (Float, Offset) -> Unit,
@@ -77,7 +76,6 @@ internal fun PlayerGestureLayer(
                             }
                             else -> {
                                 mpvView.togglePlayPause()
-                                onBumpInteraction()
                             }
                         }
                     },

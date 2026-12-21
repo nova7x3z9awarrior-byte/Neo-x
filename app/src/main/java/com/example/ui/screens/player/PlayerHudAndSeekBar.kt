@@ -140,18 +140,25 @@ internal fun LongPress2xPill(
         }
         "${rounded}x"
     }
-    Box(
+    Row(
         modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(Color(0xFF1F1F23).copy(alpha = 0.56f))
-            .padding(horizontal = 16.dp, vertical = 7.dp)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
             .testTag("long_press_2x_pill"),
-        contentAlignment = Alignment.Center
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
+        Icon(
+            imageVector = Icons.Rounded.FastForward,
+            contentDescription = "Fast play $speedStr",
+            tint = Color.White,
+            modifier = Modifier.size(14.dp)
+        )
         Text(
-            text = "$speedStr Fast Play",
+            text = speedStr,
             style = MaterialTheme.typography.labelLarge.copy(
-                fontSize = 14.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 0.1.sp
             ),

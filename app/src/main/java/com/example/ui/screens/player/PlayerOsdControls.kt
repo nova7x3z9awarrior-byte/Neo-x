@@ -439,14 +439,25 @@ internal fun PlayerOsdOverlay(
                 }
                 val toolDensity = LocalDensity.current
                 val toolsTransform = hudLayout.toolRow
+                val effectiveToolScale = if (isLandscape) toolsTransform.scale else minOf(toolsTransform.scale, 0.88f)
+                val effectiveToolOffsetX = if (isLandscape) {
+                    toolsTransform.offsetXDp
+                } else {
+                    (toolsTransform.offsetXDp - 39f).coerceIn(-16f, 0f)
+                }
+                val effectiveToolOffsetY = if (isLandscape) {
+                    toolsTransform.offsetYDp
+                } else {
+                    (toolsTransform.offsetYDp * 0.72f).coerceIn(-24f, 26f)
+                }
                 Row(
                     modifier = toolsRowModifier
                         .padding(horizontal = edgeInsetHorizontal)
                         .graphicsLayer {
-                            scaleX = toolsTransform.scale
-                            scaleY = toolsTransform.scale
-                            translationX = with(toolDensity) { toolsTransform.offsetXDp.dp.toPx() }
-                            translationY = with(toolDensity) { toolsTransform.offsetYDp.dp.toPx() }
+                            scaleX = effectiveToolScale
+                            scaleY = effectiveToolScale
+                            translationX = with(toolDensity) { effectiveToolOffsetX.dp.toPx() }
+                            translationY = with(toolDensity) { effectiveToolOffsetY.dp.toPx() }
                             transformOrigin = TransformOrigin(1f, 0.5f)
                         },
                     horizontalArrangement = Arrangement.spacedBy(
@@ -837,14 +848,25 @@ private fun PlayerSeekAndTransportSection(
                 contentAlignment = Alignment.Center
             ) {
                 val baseBarWidth = (maxWidth - edgeInsetHorizontal * 2).coerceAtLeast(120.dp)
-                val barWidth = baseBarWidth * progressT.widthFactor.coerceIn(0.40f, 1.08f)
+                val effectiveBarWidthFactor = if (isLandscape) {
+                    progressT.widthFactor.coerceIn(0.40f, 1.08f)
+                } else {
+                    (progressT.widthFactor * 0.85f).coerceIn(0.40f, 0.94f)
+                }
+                val effectiveBarOffsetX = if (isLandscape) progressT.offsetXDp else progressT.offsetXDp.coerceIn(-12f, 12f)
+                val effectiveBarOffsetY = if (isLandscape) {
+                    progressT.offsetYDp
+                } else {
+                    (progressT.offsetYDp * 0.70f).coerceIn(-24f, 14f)
+                }
+                val barWidth = baseBarWidth * effectiveBarWidthFactor
 
                 Column(
                     modifier = Modifier
                         .requiredWidth(barWidth)
                         .graphicsLayer {
-                            translationX = with(density) { progressT.offsetXDp.dp.toPx() }
-                            translationY = with(density) { progressT.offsetYDp.dp.toPx() }
+                            translationX = with(density) { effectiveBarOffsetX.dp.toPx() }
+                            translationY = with(density) { effectiveBarOffsetY.dp.toPx() }
                         }
                 ) {
                     KinoXDotSeekBar(
@@ -926,6 +948,7 @@ private fun PlayerSeekAndTransportSection(
                 isLocked -> Color.White.copy(alpha = 0.25f)
                 else -> Color.Transparent
             }
+            val effectiveLockOffsetX = if (isLandscape) lockT.offsetXDp else lockT.offsetXDp.coerceIn(-4f, 6f)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -933,7 +956,7 @@ private fun PlayerSeekAndTransportSection(
                     .graphicsLayer {
                         scaleX = lockT.scale
                         scaleY = lockT.scale
-                        translationX = with(density) { lockT.offsetXDp.dp.toPx() }
+                        translationX = with(density) { effectiveLockOffsetX.dp.toPx() }
                         translationY = with(density) { lockT.offsetYDp.dp.toPx() }
                         transformOrigin = TransformOrigin(0f, 1f)
                     }
@@ -969,6 +992,7 @@ private fun PlayerSeekAndTransportSection(
 
             if (showMainControls) {
                 // Center: Pure white Prev / Play-Pause / Next (independently customizable)
+                val effectiveTransportOffsetX = if (isLandscape) transportT.offsetXDp else transportT.offsetXDp.coerceIn(-12f, 12f)
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -976,7 +1000,7 @@ private fun PlayerSeekAndTransportSection(
                         .graphicsLayer {
                             scaleX = transportT.scale
                             scaleY = transportT.scale
-                            translationX = with(density) { transportT.offsetXDp.dp.toPx() }
+                            translationX = with(density) { effectiveTransportOffsetX.dp.toPx() }
                             translationY = with(density) { transportT.offsetYDp.dp.toPx() }
                         },
                     verticalAlignment = Alignment.CenterVertically,
@@ -1036,6 +1060,7 @@ private fun PlayerSeekAndTransportSection(
                 }
 
                 // Right: Aspect Ratio button (independently customizable)
+                val effectiveAspectOffsetX = if (isLandscape) aspectT.offsetXDp else aspectT.offsetXDp.coerceIn(-6f, 4f)
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -1043,7 +1068,7 @@ private fun PlayerSeekAndTransportSection(
                         .graphicsLayer {
                             scaleX = aspectT.scale
                             scaleY = aspectT.scale
-                            translationX = with(density) { aspectT.offsetXDp.dp.toPx() }
+                            translationX = with(density) { effectiveAspectOffsetX.dp.toPx() }
                             translationY = with(density) { aspectT.offsetYDp.dp.toPx() }
                             transformOrigin = TransformOrigin(1f, 1f)
                         }

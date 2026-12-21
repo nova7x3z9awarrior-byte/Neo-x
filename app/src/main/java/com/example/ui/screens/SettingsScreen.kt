@@ -842,7 +842,8 @@ fun SettingsScreen(
                             subtitle = "Keep last player brightness level",
                             checked = settings.rememberBrightness,
                             accentColor = accentColor,
-                            onCheckedChange = viewModel::updateRememberBrightness
+                            onCheckedChange = viewModel::updateRememberBrightness,
+                            testTag = "setting_remember_brightness_toggle"
                         )
                     }
                 }
