@@ -66,6 +66,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.fragment.app.FragmentActivity
 import com.example.data.preferences.PlayerSettings
 import com.example.data.vault.BiometricHelper
@@ -75,6 +78,7 @@ import com.example.player.SleepTimerAction
 import com.example.player.SubtitleFont
 import com.example.player.VideoOrientationMode
 import com.example.ui.KinoXViewModel
+import com.example.ui.screens.player.hasOsPipPermission
 import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaBackChevronIcon
@@ -535,11 +539,31 @@ fun SettingsScreen(
                         SettingsItemDivider()
                         SettingsToggleRow(
                             icon = Icons.Rounded.DisplaySettings,
-                            title = "Auto Picture-in-Picture",
-                            subtitle = "Float playing videos automatically when pressing Home",
+                            title = "Picture-in-Picture",
+                            subtitle = "Allow floating PiP window & auto-PiP on Home",
                             checked = settings.pipAutoEnabled,
                             accentColor = accentColor,
-                            onCheckedChange = viewModel::updatePipAutoEnabled,
+                            onCheckedChange = { wantOn ->
+                                viewModel.updatePipAutoEnabled(wantOn)
+                                if (wantOn && !hasOsPipPermission(context)) {
+                                    val pipIntent = Intent(
+                                        "android.settings.PICTURE_IN_PICTURE_SETTINGS",
+                                        Uri.parse("package:${context.packageName}")
+                                    )
+                                    val fallbackIntent = Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:${context.packageName}")
+                                    )
+                                    runCatching { context.startActivity(pipIntent) }
+                                        .onFailure {
+                                            runCatching { context.startActivity(fallbackIntent) }
+                                                .onFailure {
+                                                    statusMessage = "Enable Picture-in-Picture in device Settings."
+                                                    isStatusError = true
+                                                }
+                                        }
+                                }
+                            },
                             testTag = "setting_auto_pip_toggle"
                         )
                     }

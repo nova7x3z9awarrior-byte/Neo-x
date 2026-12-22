@@ -47,7 +47,7 @@ data class PlayerSettings(
     val hasAppLockPin: Boolean = false,
     val vaultBiometricEnabled: Boolean = false,
     val hasRecoverySecret: Boolean = false,
-    val pipAutoEnabled: Boolean = true,
+    val pipAutoEnabled: Boolean = false,
     val pipPermissionPromptHandled: Boolean = false,
     val vaultSortOrder: SortOrder = SortOrder.DATE_DESC,
     val homeShowAllVideos: Boolean = false,
@@ -220,7 +220,7 @@ class PlayerPreferencesRepository(private val context: Context) {
             hasAppLockPin = !prefs[Keys.APP_LOCK_PIN_HASH].isNullOrBlank(),
             vaultBiometricEnabled = prefs[Keys.VAULT_BIO_ENABLED] ?: false,
             hasRecoverySecret = !prefs[Keys.VAULT_RECOVERY_HASH].isNullOrBlank(),
-            pipAutoEnabled = prefs[Keys.PIP_AUTO_ENABLED] ?: true,
+            pipAutoEnabled = prefs[Keys.PIP_AUTO_ENABLED] ?: false,
             pipPermissionPromptHandled = prefs[Keys.PIP_PERMISSION_PROMPT_HANDLED] ?: false,
             vaultSortOrder = prefs[Keys.VAULT_SORT_ORDER]?.let { runCatching { SortOrder.valueOf(it) }.getOrNull() } ?: SortOrder.DATE_DESC,
             homeShowAllVideos = prefs[Keys.HOME_SHOW_ALL_VIDEOS] ?: false,
@@ -459,6 +459,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         it[Keys.DETAILED_VIDEO_BADGES] = false
         it[Keys.SHOW_REMAINING_TIME] = true
         it[Keys.BACKGROUND_AUDIO] = false
+        it[Keys.PIP_AUTO_ENABLED] = false
         it[Keys.PAUSE_ON_UNPLUG] = true
         it[Keys.SLEEP_TIMER_DEFAULT] = SleepTimerAction.PAUSE.name
         it[Keys.AUTO_LOAD_SUBTITLES] = true

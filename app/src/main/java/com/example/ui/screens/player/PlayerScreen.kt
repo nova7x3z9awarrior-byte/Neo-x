@@ -3,7 +3,6 @@ package com.example.ui.screens.player
 import android.Manifest
 import android.app.Activity
 import android.app.AppOpsManager
-import android.app.PictureInPictureParams
 import android.content.BroadcastReceiver
 import android.content.ContentValues
 import android.content.Context
@@ -22,7 +21,6 @@ import android.os.Process
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
-import android.util.Rational
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -101,6 +99,7 @@ import com.example.player.KinoXMpvView
 import com.example.player.KinoXPlaybackService
 import com.example.player.LoopMode
 import com.example.player.MediaNotificationState
+import com.example.player.PipHelper
 import com.example.player.PlaybackServiceBridge
 import com.example.player.PlaybackServiceCallbacks
 import com.example.player.ResumeMode
@@ -425,14 +424,21 @@ fun PlayerScreen(
     fun launchOsPipNow() {
         activeSheet = ActivePlayerSheet.NONE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
-            val rawW = playbackState.stats.width.takeIf { it > 0 } ?: 16
-            val rawH = playbackState.stats.height.takeIf { it > 0 } ?: 9
-            val ratio = (rawW.toFloat() / rawH.toFloat()).coerceIn(0.42f, 2.38f)
-            val safeRatio = Rational((ratio * 1000).toInt(), 1000)
+            val rawW = playbackState.stats.width.takeIf { it > 0 } ?: currentVideo.width.takeIf { it > 0 } ?: 16
+            val rawH = playbackState.stats.height.takeIf { it > 0 } ?: currentVideo.height.takeIf { it > 0 } ?: 9
             runCatching {
-                val params = PictureInPictureParams.Builder()
-                    .setAspectRatio(safeRatio)
-                    .build()
+                val params = PipHelper.buildPipParams(
+                    context = context,
+                    width = rawW,
+                    height = rawH,
+                    isPlaying = !playbackState.isPaused && !playbackState.isCompleted,
+                    hasPrevious = queue.hasPrevious,
+                    hasNext = queue.hasNext,
+                    autoEnterEnabled = settings.pipPermissionPromptHandled &&
+                        settings.pipAutoEnabled &&
+                        !isVaultItem &&
+                        !isMinimized
+                )
                 activity.enterPictureInPictureMode(params)
             }.onFailure {
                 hudState.showBadge("Picture-in-Picture unavailable")
@@ -454,9 +460,16 @@ fun PlayerScreen(
             showPipPermissionDialog = true
             return
         }
-        if (!hasOsPipPermission(context)) {
-            hudState.showBadge("Picture-in-Picture disabled in Settings")
+        if (!settings.pipAutoEnabled) {
+            hudState.showBadge("Picture-in-Picture is off · Enable in Settings")
             return
+        }
+        if (!hasOsPipPermission(context)) {
+            hudState.showBadge("Picture-in-Picture disabled in device Settings")
+            return
+        }
+        if (audioOnly) {
+            audioOnly = false
         }
         launchOsPipNow()
     }
@@ -537,6 +550,7 @@ fun PlayerScreen(
                 win.attributes = lp
             }
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            PipHelper.disableAutoPipIfSupported(activity)
             if (latestRememberBrightness) latestOnSaveBrightness(latestBrightness)
             if (!isVaultItem && activeWatchSeconds >= 30) {
                 latestOnLogWatchMinutes(1)
@@ -578,7 +592,35 @@ fun PlayerScreen(
             }
         }
         PlaybackServiceBridge.callbacks = bridgeCallbacks
+
+        val pipReceiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    PipHelper.ACTION_PIP_PLAY_PAUSE -> mpvView.togglePlayPause()
+                    PipHelper.ACTION_PIP_PREV -> {
+                        saveCurrentProgress(force = true)
+                        latestOnPreviousVideo()
+                    }
+                    PipHelper.ACTION_PIP_NEXT -> {
+                        saveCurrentProgress(force = true)
+                        latestOnNextVideo()
+                    }
+                    PipHelper.ACTION_PIP_REWIND -> mpvView.seekBy(-10.0)
+                    PipHelper.ACTION_PIP_FORWARD -> mpvView.seekBy(10.0)
+                }
+            }
+        }
+        val pipFilter = IntentFilter().apply {
+            addAction(PipHelper.ACTION_PIP_PLAY_PAUSE)
+            addAction(PipHelper.ACTION_PIP_PREV)
+            addAction(PipHelper.ACTION_PIP_NEXT)
+            addAction(PipHelper.ACTION_PIP_REWIND)
+            addAction(PipHelper.ACTION_PIP_FORWARD)
+        }
+        ContextCompat.registerReceiver(context, pipReceiver, pipFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
+
         onDispose {
+            runCatching { context.unregisterReceiver(pipReceiver) }
             if (PlaybackServiceBridge.callbacks === bridgeCallbacks) {
                 PlaybackServiceBridge.callbacks = null
             }
@@ -706,21 +748,38 @@ fun PlayerScreen(
         playbackState.isFileLoaded &&
         !playbackState.isPaused &&
         !playbackState.isCompleted &&
+        settings.pipPermissionPromptHandled &&
         settings.pipAutoEnabled &&
         hasOsPipPermission(context)
 
-    LaunchedEffect(shouldAutoPip, activeVideoWidth, activeVideoHeight, activity) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && activity != null) {
-            val rawW = activeVideoWidth.takeIf { it > 0 } ?: 16
-            val rawH = activeVideoHeight.takeIf { it > 0 } ?: 9
-            val ratio = (rawW.toFloat() / rawH.toFloat()).coerceIn(0.42f, 2.38f)
-            val safeRatio = Rational((ratio * 1000).toInt(), 1000)
-            runCatching {
-                val params = PictureInPictureParams.Builder()
-                    .setAspectRatio(safeRatio)
-                    .setAutoEnterEnabled(shouldAutoPip)
-                    .build()
-                activity.setPictureInPictureParams(params)
+    LaunchedEffect(
+        shouldAutoPip,
+        activeVideoWidth,
+        activeVideoHeight,
+        playbackState.isPaused,
+        playbackState.isCompleted,
+        queue.hasPrevious,
+        queue.hasNext,
+        isMinimized,
+        isVaultItem,
+        activity
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
+            if (isVaultItem || isMinimized) {
+                PipHelper.disableAutoPipIfSupported(activity)
+            } else {
+                runCatching {
+                    val params = PipHelper.buildPipParams(
+                        context = context,
+                        width = activeVideoWidth,
+                        height = activeVideoHeight,
+                        isPlaying = !playbackState.isPaused && !playbackState.isCompleted,
+                        hasPrevious = queue.hasPrevious,
+                        hasNext = queue.hasNext,
+                        autoEnterEnabled = shouldAutoPip
+                    )
+                    activity.setPictureInPictureParams(params)
+                }
             }
         }
     }
@@ -859,9 +918,27 @@ fun PlayerScreen(
         playbackState.stats.width,
         playbackState.stats.height,
         hasManualOrientationOverride,
+        isLandscapeForced,
         isMinimized
     ) {
-        if (isMinimized || hasManualOrientationOverride || activity == null) return@LaunchedEffect
+        if (activity == null) return@LaunchedEffect
+        if (isMinimized) {
+            lastAppliedLandscape = null
+            return@LaunchedEffect
+        }
+        if (hasManualOrientationOverride) {
+            if (lastAppliedLandscape != isLandscapeForced) {
+                lastAppliedLandscape = isLandscapeForced
+                runCatching {
+                    activity.requestedOrientation = if (isLandscapeForced) {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                    }
+                }
+            }
+            return@LaunchedEffect
+        }
         when (settings.orientationMode) {
             VideoOrientationMode.AUTO -> {
                 activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -1088,12 +1165,18 @@ fun PlayerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    if (!isMinimized) {
+                    if (!isMinimized && !isInPipMode) {
                         scaleX = videoScale * (if (mirrorFlip) -1f else 1f)
                         scaleY = videoScale
                         rotationZ = videoRotationDeg.toFloat()
                         translationX = videoOffset.x
                         translationY = videoOffset.y
+                    } else {
+                        scaleX = 1f
+                        scaleY = 1f
+                        rotationZ = 0f
+                        translationX = 0f
+                        translationY = 0f
                     }
                 }
         )
@@ -1156,6 +1239,7 @@ fun PlayerScreen(
             hudVisible = isOsdShowing,
             bottomControlsHeightPx = bottomControlsHeightPx,
             isLocked = isLocked || isInPipMode,
+            isInPipMode = isInPipMode,
             previewText = if (activeSheet == ActivePlayerSheet.SUBTITLE_STYLE) {
                 "Sample subtitle preview"
             } else null,
@@ -1674,7 +1758,7 @@ fun PlayerScreen(
                         onClick = {
                             showPipPermissionDialog = false
                             onPipPermissionChoice(false)
-                            hudState.showBadge("Auto Picture-in-Picture denied")
+                            hudState.showBadge("Picture-in-Picture off · Enable in Settings")
                         },
                         modifier = Modifier.testTag("pip_permission_deny_button")
                     ) {

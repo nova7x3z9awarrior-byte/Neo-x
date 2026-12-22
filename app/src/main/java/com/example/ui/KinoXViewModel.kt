@@ -1278,7 +1278,12 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         preferences.setHomeShowAllVideos(showAll)
     }
     fun updateBackgroundAudio(enabled: Boolean) = viewModelScope.launch { preferences.setBackgroundAudio(enabled) }
-    fun updatePipAutoEnabled(enabled: Boolean) = viewModelScope.launch { preferences.setPipAutoEnabled(enabled) }
+    fun updatePipAutoEnabled(enabled: Boolean) = viewModelScope.launch {
+        if (enabled) {
+            preferences.setPipPermissionPromptHandled(true)
+        }
+        preferences.setPipAutoEnabled(enabled)
+    }
     fun markPipPermissionPromptHandled(allowAutoPip: Boolean) = viewModelScope.launch {
         preferences.setPipPermissionPromptHandled(true)
         preferences.setPipAutoEnabled(allowAutoPip)

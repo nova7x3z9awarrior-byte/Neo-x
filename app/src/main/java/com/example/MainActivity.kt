@@ -2,7 +2,6 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
-import android.app.PictureInPictureParams
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -17,7 +16,6 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.PowerManager
 import android.provider.Settings
-import android.util.Rational
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -108,6 +106,8 @@ import coil.memory.MemoryCache
 import com.example.data.local.VideoEntity
 import com.example.data.preferences.PlayerSettings
 import com.example.data.vault.BiometricHelper
+import com.example.player.PipHelper
+import com.example.player.PlaybackServiceBridge
 import com.example.player.VideoOrientationMode
 import com.example.ui.KinoXViewModel
 import com.example.ui.PendingDeletePrompt
@@ -138,6 +138,8 @@ private object KinoXRoutes {
 class MainActivity : FragmentActivity() {
 
     private val viewModel: KinoXViewModel by viewModels()
+    private var appUnlocked by mutableStateOf(false)
+    private var pipDismissCheckPending = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -161,9 +163,10 @@ class MainActivity : FragmentActivity() {
             var isBottomBarVisible by remember { mutableStateOf(true) }
 
             val appLockLockoutRemainingMs by viewModel.appLockLockoutRemainingMs.collectAsStateWithLifecycle()
+            val isPlayerActivelyPlaying by viewModel.isPlayerActivelyPlaying.collectAsStateWithLifecycle()
             val isPlayerAudioOnly by viewModel.isPlayerAudioOnly.collectAsStateWithLifecycle()
+            val activeVideoDimensions by viewModel.activeVideoDimensions.collectAsStateWithLifecycle()
 
-            var appUnlocked by remember { mutableStateOf(false) }
             var appLockError by remember { mutableStateOf<String?>(null) }
             var startedCount by remember { mutableIntStateOf(0) }
             var suppressNextAutoLock by remember { mutableStateOf(false) }
@@ -240,22 +243,29 @@ class MainActivity : FragmentActivity() {
                             startedCount++
                         }
                         Lifecycle.Event.ON_RESUME -> {
+                            pipDismissCheckPending = false
                             suppressNextAutoLock = false
                             biometricAvailable = BiometricHelper.canUseBiometricWeak(context)
                             deviceCredentialAvailable = BiometricHelper.canUseDeviceCredential(context)
                         }
                         Lifecycle.Event.ON_STOP -> {
                             startedCount = (startedCount - 1).coerceAtLeast(0)
-                            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-                            val screenOff = pm?.isInteractive == false
-                            if (!latestIsInPip && (screenOff || (!suppressNextAutoLock && startedCount == 0))) {
-                                suppressNextAutoLock = false
-                                viewModel.lockVault()
-                                if (latestIsVaultPlaying) {
-                                    viewModel.closePlayer()
-                                }
-                                if (latestAppLockEnabled) {
-                                    appUnlocked = false
+                            if (pipDismissCheckPending) {
+                                handlePipDismissedCleanup()
+                            } else {
+                                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                                val screenOff = pm?.isInteractive == false
+                                if (!latestIsInPip && !this@MainActivity.isInPictureInPictureMode &&
+                                    (screenOff || (!suppressNextAutoLock && startedCount == 0))
+                                ) {
+                                    suppressNextAutoLock = false
+                                    viewModel.lockVault()
+                                    if (latestIsVaultPlaying) {
+                                        viewModel.closePlayer()
+                                    }
+                                    if (latestAppLockEnabled) {
+                                        appUnlocked = false
+                                    }
                                 }
                             }
                         }
@@ -292,6 +302,32 @@ class MainActivity : FragmentActivity() {
             }
 
             val needsAppGate = settings.appLockEnabled && !appUnlocked
+
+            LaunchedEffect(
+                playbackQueue,
+                playbackQueue?.isBackgroundMinimized,
+                latestIsVaultPlaying,
+                needsAppGate,
+                isPlayerActivelyPlaying,
+                isPlayerAudioOnly,
+                settings.pipPermissionPromptHandled,
+                settings.pipAutoEnabled
+            ) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val canAutoPip = playbackQueue != null &&
+                        playbackQueue?.isBackgroundMinimized == false &&
+                        !latestIsVaultPlaying &&
+                        !needsAppGate &&
+                        isPlayerActivelyPlaying &&
+                        !isPlayerAudioOnly &&
+                        settings.pipPermissionPromptHandled &&
+                        settings.pipAutoEnabled &&
+                        hasOsPipPermission(context)
+                    if (!canAutoPip) {
+                        PipHelper.disableAutoPipIfSupported(this@MainActivity)
+                    }
+                }
+            }
 
             LaunchedEffect(needsAppGate, biometricAvailable) {
                 if (needsAppGate) {
@@ -445,7 +481,14 @@ class MainActivity : FragmentActivity() {
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(palette.surfaceElevated)
                                     .border(1.dp, palette.borderPopover, RoundedCornerShape(16.dp))
-                                    .clickable { viewModel.restorePlayerFromBackground() }
+                                    .clickable {
+                                        val effectiveVideo = bgVideo.copy(
+                                            width = bgVideo.width.takeIf { it > 0 } ?: activeVideoDimensions.first,
+                                            height = bgVideo.height.takeIf { it > 0 } ?: activeVideoDimensions.second
+                                        )
+                                        applyInitialVideoOrientation(this@MainActivity, effectiveVideo, settings)
+                                        viewModel.restorePlayerFromBackground()
+                                    }
                                     .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp)
                                     .testTag("background_audio_mini_bar"),
                                 verticalAlignment = Alignment.CenterVertically
@@ -572,22 +615,27 @@ class MainActivity : FragmentActivity() {
             val uri = q.currentVideo?.uri.orEmpty()
             val isVault = uri.contains("/vault_play/") || uri.contains(".vault/")
             val settings = viewModel.settings.value
+            val needsGate = settings.appLockEnabled && !appUnlocked
             if (!q.isBackgroundMinimized &&
                 !isVault &&
+                !needsGate &&
                 viewModel.isPlayerActivelyPlaying.value &&
                 !viewModel.isPlayerAudioOnly.value &&
+                settings.pipPermissionPromptHandled &&
                 settings.pipAutoEnabled &&
                 hasOsPipPermission(this)
             ) {
                 val (rawW, rawH) = viewModel.activeVideoDimensions.value
-                val w = rawW.takeIf { it > 0 } ?: 16
-                val h = rawH.takeIf { it > 0 } ?: 9
-                val ratio = (w.toFloat() / h.toFloat()).coerceIn(0.42f, 2.38f)
-                val safeRatio = Rational((ratio * 1000).toInt(), 1000)
                 runCatching {
-                    val params = PictureInPictureParams.Builder()
-                        .setAspectRatio(safeRatio)
-                        .build()
+                    val params = PipHelper.buildPipParams(
+                        context = this,
+                        width = rawW,
+                        height = rawH,
+                        isPlaying = true,
+                        hasPrevious = q.hasPrevious,
+                        hasNext = q.hasNext,
+                        autoEnterEnabled = true
+                    )
                     enterPictureInPictureMode(params)
                 }
             }
@@ -600,6 +648,25 @@ class MainActivity : FragmentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         viewModel.setPipMode(isInPictureInPictureMode)
+        if (isInPictureInPictureMode) {
+            pipDismissCheckPending = false
+        } else {
+            if (lifecycle.currentState == Lifecycle.State.CREATED) {
+                handlePipDismissedCleanup()
+            } else {
+                pipDismissCheckPending = true
+            }
+        }
+    }
+
+    private fun handlePipDismissedCleanup() {
+        pipDismissCheckPending = false
+        viewModel.closePlayer()
+        PlaybackServiceBridge.stop(this)
+        viewModel.lockVault()
+        if (viewModel.settings.value.appLockEnabled) {
+            appUnlocked = false
+        }
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -1054,7 +1121,6 @@ private fun MainShell(
                         viewModel.startPlayback(video, queue)
                     },
                     onPlayInBackground = { video: VideoEntity, queue: List<VideoEntity> ->
-                        applyInitialVideoOrientation(activity, video, settings)
                         viewModel.startPlayback(video, queue, audioOnly = true)
                     },
                     onToggleFavorite = viewModel::toggleFavorite,
@@ -1134,6 +1200,7 @@ private fun MainShell(
                     isBusy = isVaultBusy,
                     vaultError = vaultError,
                     accentColor = accentColor,
+                    videoImageLoader = sharedVideoImageLoader,
                     loadThumbnail = viewModel::loadVaultThumbnail,
                     onSetupPin = viewModel::setupVaultPin,
                     onUnlockPin = viewModel::unlockVault,

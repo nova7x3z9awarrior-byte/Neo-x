@@ -82,6 +82,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.fragment.app.FragmentActivity
+import coil.ImageLoader
 import com.example.data.local.FolderEntity
 import com.example.data.local.VaultVideoEntity
 import com.example.data.local.VideoEntity
@@ -116,6 +117,7 @@ fun PrivateVaultScreen(
     isBusy: Boolean,
     vaultError: String?,
     accentColor: Color,
+    videoImageLoader: ImageLoader? = null,
     loadThumbnail: suspend (VaultVideoEntity) -> Bitmap?,
     onSetupPin: (String, String?) -> Unit,
     onUnlockPin: (String) -> Unit,
@@ -171,16 +173,17 @@ fun PrivateVaultScreen(
     var confirmBulkDelete by remember { mutableStateOf(false) }
     var autoPromptedBio by remember { mutableStateOf(false) }
 
-    when {
-        actionItem != null -> BackHandler { actionItem = null }
-        showLibraryPickerSheet -> BackHandler { showLibraryPickerSheet = false }
-        showSortSheet -> BackHandler { showSortSheet = false }
-        isSelectionMode -> BackHandler { selectedIds = emptySet() }
-        searchExpanded -> BackHandler {
-            searchExpanded = false
-            onSearchQueryChange("")
+    if (!showLibraryPickerSheet) {
+        when {
+            actionItem != null -> BackHandler { actionItem = null }
+            showSortSheet -> BackHandler { showSortSheet = false }
+            isSelectionMode -> BackHandler { selectedIds = emptySet() }
+            searchExpanded -> BackHandler {
+                searchExpanded = false
+                onSearchQueryChange("")
+            }
+            else -> BackHandler { onBack() }
         }
-        else -> BackHandler { onBack() }
     }
 
     // Auto-prompt biometric when opening locked Vault with biometric enabled
@@ -670,13 +673,14 @@ fun PrivateVaultScreen(
             }
         }
 
-        // Direct Themed Folder Picker Bottom Sheet
+        // Full-Screen Library-Style Folder & Video Picker
         if (showLibraryPickerSheet) {
-            VaultFolderPickerSheet(
+            VaultFolderPickerScreen(
                 folders = libraryFolders,
                 videos = libraryVideos,
                 folderSizesBytes = folderSizesBytes,
                 accentColor = accentColor,
+                imageLoader = videoImageLoader,
                 onConfirm = { chosen ->
                     showLibraryPickerSheet = false
                     if (chosen.isNotEmpty()) onImportLibraryVideos(chosen)

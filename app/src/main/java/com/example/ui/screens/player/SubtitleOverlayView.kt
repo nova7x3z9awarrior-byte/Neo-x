@@ -74,6 +74,7 @@ internal fun SubtitleOverlay(
     hudVisible: Boolean,
     bottomControlsHeightPx: Int,
     isLocked: Boolean,
+    isInPipMode: Boolean = false,
     previewText: String? = null,
     onSaveOffset: (xFrac: Float, yFrac: Float) -> Unit,
     onSaveFontSize: (Int) -> Unit,
@@ -114,10 +115,13 @@ internal fun SubtitleOverlay(
             )
         } else null
     }
-    val strokePx = with(density) { settings.subtitleOutlineDp.dp.toPx() }
-    val bottomMarginPx = with(density) { settings.subtitleBottomMarginDp.dp.toPx() }
+    val rawStrokePx = with(density) { settings.subtitleOutlineDp.dp.toPx() }
+    val strokePx = if (isInPipMode) rawStrokePx * 0.45f else rawStrokePx
+    val bottomMarginPx = with(density) {
+        (if (isInPipMode) 6.dp else settings.subtitleBottomMarginDp.dp).toPx()
+    }
     val liftGapPx = with(density) { settings.subtitleHudLiftGapDp.dp.toPx() }
-    val sideMarginPx = with(density) { 20.dp.toPx() }
+    val sideMarginPx = with(density) { (if (isInPipMode) 6.dp else 20.dp).toPx() }
 
     var captionWidthPx by remember { mutableIntStateOf(0) }
     var captionHeightPx by remember { mutableIntStateOf(0) }
@@ -141,16 +145,22 @@ internal fun SubtitleOverlay(
     val latestSettings by rememberUpdatedState(settings)
 
     val displayedXFrac = when {
+        isInPipMode -> 0.5f
         isDragging -> liveXFrac
         pendingDropX != null -> pendingDropX!!
         else -> settings.subtitleOffsetXFrac
     }
     val displayedYFrac = when {
+        isInPipMode -> -1f
         isDragging -> liveYFrac
         pendingDropY != null -> pendingDropY!!
         else -> settings.subtitleOffsetYFrac
     }
-    val displayedSizeSp = if (isPinching) liveFontSizeSp else settings.subtitleFontSize.toFloat()
+    val displayedSizeSp = when {
+        isInPipMode -> (settings.subtitleFontSize * 0.44f).coerceIn(8.5f, 12.5f)
+        isPinching -> liveFontSizeSp
+        else -> settings.subtitleFontSize.toFloat()
+    }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val containerW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
@@ -162,7 +172,7 @@ internal fun SubtitleOverlay(
         val targetLeftPx = (containerW * displayedXFrac - capW / 2f)
             .coerceIn(sideMarginPx.coerceAtMost(maxLeft), maxLeft)
 
-        val minBottomPx = minOf(capH + 12f, containerH)
+        val minBottomPx = minOf(capH + if (isInPipMode) 4f else 12f, containerH)
         val restingBottomY = if (displayedYFrac < 0f) {
             (containerH - bottomMarginPx).coerceIn(minBottomPx, containerH)
         } else {
@@ -171,7 +181,7 @@ internal fun SubtitleOverlay(
 
         // Lift ONLY when controls are visible AND resting bottom edge would overlap the real top of the 6 tool icons.
         // Because capH is measured dynamically, multi-line cues (1, 2, 3+ lines) automatically rise just enough to stay clear.
-        val effectiveBottomY = if (!isDragging && hudVisible && bottomControlsHeightPx > 0) {
+        val effectiveBottomY = if (!isInPipMode && !isDragging && hudVisible && bottomControlsHeightPx > 0) {
             val safeBottomLimit = containerH - bottomControlsHeightPx - liftGapPx
             minOf(restingBottomY, safeBottomLimit).coerceAtLeast(minBottomPx)
         } else {
@@ -179,7 +189,7 @@ internal fun SubtitleOverlay(
         }
         val latestEffectiveBottomY by rememberUpdatedState(effectiveBottomY)
         val latestDisplayedXFrac by rememberUpdatedState(displayedXFrac)
-        val targetTopPx = (effectiveBottomY - capH).coerceAtLeast(8f)
+        val targetTopPx = (effectiveBottomY - capH).coerceAtLeast(if (isInPipMode) 2f else 8f)
 
         val textStyle = TextStyle(
             fontFamily = fontFamily,
@@ -200,7 +210,13 @@ internal fun SubtitleOverlay(
         Box(
             modifier = Modifier
                 .offset { IntOffset(targetLeftPx.roundToInt(), targetTopPx.roundToInt()) }
-                .widthIn(max = (maxWidth - 40.dp).coerceAtLeast(120.dp))
+                .widthIn(
+                    max = if (isInPipMode) {
+                        (maxWidth - 12.dp).coerceAtLeast(60.dp)
+                    } else {
+                        (maxWidth - 40.dp).coerceAtLeast(120.dp)
+                    }
+                )
                 .onSizeChanged {
                     captionWidthPx = it.width
                     captionHeightPx = it.height
@@ -273,11 +289,11 @@ internal fun SubtitleOverlay(
                         }
                     }
                 }
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(if (isInPipMode) 3.dp else 6.dp))
                 .background(boxColor)
                 .padding(
-                    horizontal = if (settings.subtitleBoxOpacity > 0.01f) 10.dp else 4.dp,
-                    vertical = if (settings.subtitleBoxOpacity > 0.01f) 4.dp else 2.dp
+                    horizontal = if (isInPipMode) 4.dp else if (settings.subtitleBoxOpacity > 0.01f) 10.dp else 4.dp,
+                    vertical = if (isInPipMode) 1.dp else if (settings.subtitleBoxOpacity > 0.01f) 4.dp else 2.dp
                 )
                 .testTag("subtitle_overlay_caption")
         ) {
