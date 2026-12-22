@@ -5,6 +5,15 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,7 +43,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -46,6 +54,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -53,10 +64,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -65,6 +82,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.content.FileProvider
 import coil.ImageLoader
 import com.example.data.local.FolderEntity
@@ -77,6 +95,7 @@ import com.example.player.SortOrder
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaFolderLockIcon
 import com.example.ui.theme.NexaPlayTriangleIcon
+import com.example.ui.theme.NexaSearchIcon
 import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.NexaTrashIcon
 import com.example.ui.theme.onAccentColor
@@ -132,7 +151,6 @@ fun LibraryScreen(
     onRemoveVideo: (VideoEntity) -> Unit,
     onHideVideos: (List<VideoEntity>) -> Unit = {},
     onDeleteVideosBatch: (List<VideoEntity>) -> Unit,
-    onSelectFolderViewSize: (FolderViewSize) -> Unit,
     onChangeHomeShowAllVideos: (Boolean) -> Unit,
     onChangeSortOrder: (SortOrder) -> Unit,
     onOpenSettings: () -> Unit,
@@ -152,11 +170,52 @@ fun LibraryScreen(
     var propertiesTarget by remember { mutableStateOf<PropertiesDialogTarget?>(null) }
     var playlistTargetUris by remember { mutableStateOf<List<String>?>(null) }
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
-    var deleteConfirmAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var confirmDialogState by remember { mutableStateOf<LibraryConfirmState?>(null) }
     var vaultConfirmVideos by remember { mutableStateOf<List<VideoEntity>?>(null) }
 
     var selectedFolderUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedVideoUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var sortResetNonce by remember { mutableIntStateOf(0) }
+    var isScrollControlsVisible by remember { mutableStateOf(true) }
+    var accumulatedScrollDelta by remember { mutableFloatStateOf(0f) }
+    var lastToggleTimeMs by remember { mutableLongStateOf(0L) }
+    var isListAtTop by remember { mutableStateOf(true) }
+
+    val density = LocalDensity.current
+    val hideThresholdPx = with(density) { 28.dp.toPx() }
+    val showThresholdPx = with(density) { 18.dp.toPx() }
+
+    val controlsNestedScrollConnection = remember(hideThresholdPx, showThresholdPx) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                val dy = consumed.y
+                if (dy == 0f || source != NestedScrollSource.UserInput) return Offset.Zero
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastToggleTimeMs < 240L) return Offset.Zero
+
+                if (dy < 0f) {
+                    accumulatedScrollDelta = if (accumulatedScrollDelta < 0f) accumulatedScrollDelta + dy else dy
+                    if (isScrollControlsVisible && !isListAtTop && accumulatedScrollDelta < -hideThresholdPx) {
+                        isScrollControlsVisible = false
+                        accumulatedScrollDelta = 0f
+                        lastToggleTimeMs = now
+                    }
+                } else {
+                    accumulatedScrollDelta = if (accumulatedScrollDelta > 0f) accumulatedScrollDelta + dy else dy
+                    if (!isScrollControlsVisible && accumulatedScrollDelta > showThresholdPx) {
+                        isScrollControlsVisible = true
+                        accumulatedScrollDelta = 0f
+                        lastToggleTimeMs = now
+                    }
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     val searchFocusRequester = remember { FocusRequester() }
     val folderNamesByUri = remember(folders) { folders.associate { it.treeUri to it.name } }
@@ -250,9 +309,19 @@ fun LibraryScreen(
     LaunchedEffect(selectedFolder?.treeUri, selectedPlaylist?.id, activeQuickFilter, showAllVideos) {
         selectedFolderUris = emptySet()
         selectedVideoUris = emptySet()
+        isScrollControlsVisible = true
+        isListAtTop = true
+        accumulatedScrollDelta = 0f
         if (searchExpanded || searchQuery.isNotEmpty()) {
             searchExpanded = false
             onSearchQueryChange("")
+        }
+    }
+
+    LaunchedEffect(isListAtTop) {
+        if (isListAtTop && !isScrollControlsVisible) {
+            isScrollControlsVisible = true
+            accumulatedScrollDelta = 0f
         }
     }
 
@@ -262,11 +331,12 @@ fun LibraryScreen(
             .background(palette.bgPlain)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // --- TOP HEADER OR SELECTION TOOLBAR ---
+            // --- TOP HEADER OR SELECTION TOOLBAR (STICKY) ---
             if (isAnySelectionMode) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .zIndex(2f)
                         .background(palette.bgPlain)
                         .padding(start = 6.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)
                         .heightIn(min = 48.dp)
@@ -314,25 +384,42 @@ fun LibraryScreen(
                             if (isFolderSelectionMode) {
                                 val targets = folders.filter { it.treeUri in selectedFolderUris }
                                 val totalFiles = targets.sumOf { it.videoCount }
-                                deleteConfirmAction = "$totalFiles video(s) will be removed from your KinoX library (device files stay untouched)." to {
-                                    onDeleteFoldersBatch(targets)
-                                    selectedFolderUris = emptySet()
-                                }
+                                confirmDialogState = LibraryConfirmState(
+                                    title = "Delete permanently",
+                                    message = "$totalFiles video(s) from ${targets.size} selected folder(s) will be permanently deleted from your device.",
+                                    confirmLabel = "Delete",
+                                    isDestructive = true,
+                                    onConfirm = {
+                                        onDeleteFoldersBatch(targets)
+                                        selectedFolderUris = emptySet()
+                                    }
+                                )
                             } else if (selectedPlaylist != null) {
                                 val targets = currentVisibleVideos.filter { it.uri in selectedVideoUris }
-                                val msg = "Remove ${targets.size} video(s) from \"${selectedPlaylist.name}\"?"
-                                deleteConfirmAction = msg to {
-                                    targets.forEach { onRemoveVideoFromPlaylist(selectedPlaylist.id, it.uri) }
-                                    selectedVideoUris = emptySet()
-                                }
+                                confirmDialogState = LibraryConfirmState(
+                                    title = "Remove from playlist",
+                                    message = "Remove ${targets.size} video(s) from \"${selectedPlaylist.name}\"?",
+                                    confirmLabel = "Remove",
+                                    isDestructive = true,
+                                    onConfirm = {
+                                        targets.forEach { onRemoveVideoFromPlaylist(selectedPlaylist.id, it.uri) }
+                                        selectedVideoUris = emptySet()
+                                    }
+                                )
                             } else {
                                 val targets = currentVisibleVideos.filter { it.uri in selectedVideoUris }
-                                val msg = if (targets.size == 1) "1 video will be removed from your KinoX library (device file stays untouched)."
-                                else "${targets.size} videos will be removed from your KinoX library (device files stay untouched)."
-                                deleteConfirmAction = msg to {
-                                    onDeleteVideosBatch(targets)
-                                    selectedVideoUris = emptySet()
-                                }
+                                val msg = if (targets.size == 1) "1 video will be permanently deleted from your device."
+                                else "${targets.size} videos will be permanently deleted from your device."
+                                confirmDialogState = LibraryConfirmState(
+                                    title = "Delete permanently",
+                                    message = msg,
+                                    confirmLabel = "Delete",
+                                    isDestructive = true,
+                                    onConfirm = {
+                                        onDeleteVideosBatch(targets)
+                                        selectedVideoUris = emptySet()
+                                    }
+                                )
                             }
                         },
                         modifier = Modifier
@@ -356,6 +443,30 @@ fun LibraryScreen(
                             onDismissRequest = { selectionOverflowExpanded = false },
                             containerColor = palette.surfaceElevated
                         ) {
+                            val allSelectedNow = if (isFolderSelectionMode) {
+                                folders.isNotEmpty() && selectedFolderUris.size >= folders.size
+                            } else {
+                                currentVisibleVideos.isNotEmpty() && selectedVideoUris.size >= currentVisibleVideos.size
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (allSelectedNow) "Deselect all" else "Select all",
+                                        fontFamily = InterFamily,
+                                        color = palette.inkPrimary
+                                    )
+                                },
+                                onClick = {
+                                    selectionOverflowExpanded = false
+                                    if (isFolderSelectionMode) {
+                                        selectedFolderUris = if (allSelectedNow) emptySet()
+                                        else folders.map { it.treeUri }.toSet()
+                                    } else {
+                                        selectedVideoUris = if (allSelectedNow) emptySet()
+                                        else currentVisibleVideos.map { it.uri }.toSet()
+                                    }
+                                }
+                            )
                             DropdownMenuItem(
                                 text = { Text("Play in background", fontFamily = InterFamily, color = palette.inkPrimary) },
                                 onClick = {
@@ -376,12 +487,30 @@ fun LibraryScreen(
                                     selectionOverflowExpanded = false
                                     if (isFolderSelectionMode) {
                                         val targets = folders.filter { it.treeUri in selectedFolderUris }
-                                        selectedFolderUris = emptySet()
-                                        onHideFolders(targets)
+                                        confirmDialogState = LibraryConfirmState(
+                                            title = "Hide folder${if (targets.size > 1) "s" else ""}",
+                                            message = if (targets.size == 1) "Hide \"${targets.first().name}\" from KinoX? You can unhide it anytime in Settings."
+                                            else "Hide ${targets.size} selected folders from KinoX? You can unhide them anytime in Settings.",
+                                            confirmLabel = "Hide",
+                                            isDestructive = false,
+                                            onConfirm = {
+                                                selectedFolderUris = emptySet()
+                                                onHideFolders(targets)
+                                            }
+                                        )
                                     } else {
                                         val targets = currentVisibleVideos.filter { it.uri in selectedVideoUris }
-                                        selectedVideoUris = emptySet()
-                                        onHideVideos(targets)
+                                        confirmDialogState = LibraryConfirmState(
+                                            title = "Hide video${if (targets.size > 1) "s" else ""}",
+                                            message = if (targets.size == 1) "Hide \"${targets.first().title}\" from KinoX? You can unhide it anytime in Settings."
+                                            else "Hide ${targets.size} selected videos from KinoX? You can unhide them anytime in Settings.",
+                                            confirmLabel = "Hide",
+                                            isDestructive = false,
+                                            onConfirm = {
+                                                selectedVideoUris = emptySet()
+                                                onHideVideos(targets)
+                                            }
+                                        )
                                     }
                                 }
                             )
@@ -449,6 +578,8 @@ fun LibraryScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .zIndex(2f)
+                        .background(palette.bgPlain)
                         .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)
                 ) {
                     Row(
@@ -531,6 +662,7 @@ fun LibraryScreen(
                                     fontFamily = InterFamily,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 22.sp,
+                                    letterSpacing = (-0.55).sp,
                                     color = palette.inkPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -550,11 +682,20 @@ fun LibraryScreen(
                             },
                             modifier = Modifier.testTag("header_search_button")
                         ) {
-                            Icon(
-                                imageVector = if (searchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
-                                contentDescription = "Search folders and videos",
-                                tint = if (searchExpanded) accentColor else palette.inkSilver
-                            )
+                            if (searchExpanded) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Close search",
+                                    tint = accentColor
+                                )
+                            } else {
+                                NexaSearchIcon(
+                                    tint = palette.inkSilver,
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .semantics { contentDescription = "Search folders and videos" }
+                                )
+                            }
                         }
 
                         Box {
@@ -599,7 +740,13 @@ fun LibraryScreen(
                                         text = { Text("Hide Folder", fontFamily = InterFamily, color = palette.inkSecondary) },
                                         onClick = {
                                             topMenuExpanded = false
-                                            onHideFolder(selectedFolder)
+                                            confirmDialogState = LibraryConfirmState(
+                                                title = "Hide folder",
+                                                message = "Hide \"${selectedFolder.name}\" from KinoX? You can unhide it anytime in Settings.",
+                                                confirmLabel = "Hide",
+                                                isDestructive = false,
+                                                onConfirm = { onHideFolder(selectedFolder) }
+                                            )
                                         }
                                     )
                                 } else {
@@ -627,24 +774,6 @@ fun LibraryScreen(
                                             onRescanAll()
                                         }
                                     )
-                                    if (isHomeDefault && !showAllVideos) {
-                                        FolderViewSize.entries.forEach { size ->
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        text = "Folder Layout: ${size.label}",
-                                                        fontFamily = InterFamily,
-                                                        color = if (settings.folderViewSize == size) accentColor else palette.inkSilver,
-                                                        fontWeight = if (settings.folderViewSize == size) FontWeight.SemiBold else FontWeight.Normal
-                                                    )
-                                                },
-                                                onClick = {
-                                                    topMenuExpanded = false
-                                                    onSelectFolderViewSize(size)
-                                                }
-                                            )
-                                        }
-                                    }
                                     DropdownMenuItem(
                                         leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null, tint = palette.inkSilver) },
                                         text = { Text("Player Settings", fontFamily = InterFamily, color = palette.inkPrimary) },
@@ -678,31 +807,63 @@ fun LibraryScreen(
             }
 
             if (selectedFolder != null || selectedPlaylist != null) {
-                HorizontalDivider(color = palette.lineSubtle, thickness = 0.8.dp)
-            }
-
-            // --- HORIZONTAL QUICK-ACTION PILLS (Home root) ---
-            if (isHomeRoot) {
-                Spacer(modifier = Modifier.height(6.dp))
-                QuickFilterStrip(
-                    activeFilter = activeQuickFilter,
-                    accentColor = accentColor,
-                    onSelect = { filter ->
-                        if (filter == HomeQuickFilter.PRIVATE_VAULT) onOpenVault()
-                        else onSelectQuickFilter(filter)
-                    }
+                HorizontalDivider(
+                    color = palette.lineSubtle,
+                    thickness = 0.8.dp,
+                    modifier = Modifier.zIndex(2f)
                 )
             }
 
-            // --- SUB-HEADER ROW (Left Folders / All Videos toggle | Right Sort button) ---
-            if (activeQuickFilter != HomeQuickFilter.PLAYLISTS && selectedPlaylist == null) {
-                Row(
+            // --- COLLAPSIBLE SUB-HEADER (Quick-Filter Pills + Folders/All Videos toggle & Sort row) ---
+            val hasCollapsibleHeader = isHomeRoot || (activeQuickFilter != HomeQuickFilter.PLAYLISTS && selectedPlaylist == null)
+            val showSubHeader = isScrollControlsVisible || searchExpanded || isAnySelectionMode || browseDropdownExpanded
+            if (hasCollapsibleHeader) {
+                AnimatedVisibility(
+                    visible = showSubHeader,
+                    enter = expandVertically(
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                        expandFrom = Alignment.Top
+                    ) + slideInVertically(
+                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                        initialOffsetY = { -it / 2 }
+                    ) + fadeIn(animationSpec = tween(durationMillis = 180)),
+                    exit = shrinkVertically(
+                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                        shrinkTowards = Alignment.Top
+                    ) + slideOutVertically(
+                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                        targetOffsetY = { -it / 2 }
+                    ) + fadeOut(animationSpec = tween(durationMillis = 150)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .zIndex(1f)
+                        .clipToBounds()
                 ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(palette.bgPlain)
+                    ) {
+                        if (isHomeRoot) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            QuickFilterStrip(
+                                activeFilter = activeQuickFilter,
+                                accentColor = accentColor,
+                                onSelect = { filter ->
+                                    if (filter == HomeQuickFilter.PRIVATE_VAULT) onOpenVault()
+                                    else onSelectQuickFilter(filter)
+                                }
+                            )
+                        }
+
+                        if (activeQuickFilter != HomeQuickFilter.PLAYLISTS && selectedPlaylist == null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
                     if (isHomeRoot) {
                         Box {
                             Row(
@@ -841,6 +1002,9 @@ fun LibraryScreen(
                     }
                 }
             }
+                    }
+                }
+            }
 
             if (isHomeRoot && activeQuickFilter != null) {
                 Row(
@@ -877,6 +1041,7 @@ fun LibraryScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .nestedScroll(controlsNestedScrollConnection)
             ) {
                 when {
                     selectedFolder != null -> VideoFlatList(
@@ -887,9 +1052,11 @@ fun LibraryScreen(
                         imageLoader = videoImageLoader,
                         accentColor = accentColor,
                         sortOrder = settings.sortOrder,
+                        sortResetNonce = sortResetNonce,
                         scrollKey = "folder_${selectedFolder.treeUri}",
                         onGetSavedScroll = onGetSavedScroll,
                         onSaveScroll = onSaveScroll,
+                        onAtTopChanged = { isListAtTop = it },
                         emptyTitle = "Folder Is Empty",
                         emptySubtitle = "No matching videos found in this folder.",
                         emptyActionLabel = "Rescan",
@@ -943,9 +1110,11 @@ fun LibraryScreen(
                             imageLoader = videoImageLoader,
                             accentColor = accentColor,
                             sortOrder = settings.sortOrder,
+                            sortResetNonce = sortResetNonce,
                             scrollKey = "playlist_${selectedPlaylist.id}",
                             onGetSavedScroll = onGetSavedScroll,
                             onSaveScroll = onSaveScroll,
+                            onAtTopChanged = { isListAtTop = it },
                             emptyTitle = "Playlist Is Empty",
                             emptySubtitle = "Open any video's menu and choose Add to Playlist.",
                             emptyActionLabel = "Browse Folders",
@@ -975,9 +1144,11 @@ fun LibraryScreen(
                         imageLoader = videoImageLoader,
                         accentColor = accentColor,
                         sortOrder = settings.sortOrder,
+                        sortResetNonce = sortResetNonce,
                         scrollKey = "filter_RECENTLY_PLAYED",
                         onGetSavedScroll = onGetSavedScroll,
                         onSaveScroll = onSaveScroll,
+                        onAtTopChanged = { isListAtTop = it },
                         emptyTitle = "No Recently Played Videos",
                         emptySubtitle = "Play any video from your library and it will appear here.",
                         emptyActionLabel = "View All Folders",
@@ -1000,9 +1171,11 @@ fun LibraryScreen(
                         imageLoader = videoImageLoader,
                         accentColor = accentColor,
                         sortOrder = settings.sortOrder,
+                        sortResetNonce = sortResetNonce,
                         scrollKey = "filter_RECENTLY_ADDED",
                         onGetSavedScroll = onGetSavedScroll,
                         onSaveScroll = onSaveScroll,
+                        onAtTopChanged = { isListAtTop = it },
                         emptyTitle = "No Videos Found",
                         emptySubtitle = "Rescan device folders to load videos.",
                         emptyActionLabel = "Rescan Folders",
@@ -1025,9 +1198,11 @@ fun LibraryScreen(
                         imageLoader = videoImageLoader,
                         accentColor = accentColor,
                         sortOrder = settings.sortOrder,
+                        sortResetNonce = sortResetNonce,
                         scrollKey = "filter_FAVORITES",
                         onGetSavedScroll = onGetSavedScroll,
                         onSaveScroll = onSaveScroll,
+                        onAtTopChanged = { isListAtTop = it },
                         emptyTitle = "No Favorites Yet",
                         emptySubtitle = "Open any video menu and tap Add to Favorites.",
                         emptyActionLabel = "Browse Folders",
@@ -1050,9 +1225,11 @@ fun LibraryScreen(
                         imageLoader = videoImageLoader,
                         accentColor = accentColor,
                         sortOrder = settings.sortOrder,
+                        sortResetNonce = sortResetNonce,
                         scrollKey = "filter_CONTINUE_PLAY",
                         onGetSavedScroll = onGetSavedScroll,
                         onSaveScroll = onSaveScroll,
+                        onAtTopChanged = { isListAtTop = it },
                         emptyTitle = "Nothing in Progress",
                         emptySubtitle = "Videos you pause partway through will appear here to resume.",
                         emptyActionLabel = "View All Folders",
@@ -1073,6 +1250,7 @@ fun LibraryScreen(
                         scrollKey = "playlists_root",
                         onGetSavedScroll = onGetSavedScroll,
                         onSaveScroll = onSaveScroll,
+                        onAtTopChanged = { isListAtTop = it },
                         onCreateNewClick = { showNewPlaylistDialog = true },
                         onOpenPlaylist = onOpenPlaylist,
                         onDeletePlaylist = onDeletePlaylist
@@ -1085,9 +1263,11 @@ fun LibraryScreen(
                         imageLoader = videoImageLoader,
                         accentColor = accentColor,
                         sortOrder = settings.sortOrder,
+                        sortResetNonce = sortResetNonce,
                         scrollKey = "all_videos",
                         onGetSavedScroll = onGetSavedScroll,
                         onSaveScroll = onSaveScroll,
+                        onAtTopChanged = { isListAtTop = it },
                         emptyTitle = "No Videos Found",
                         emptySubtitle = "No matching videos were found on your device.",
                         emptyActionLabel = "Rescan Folders",
@@ -1106,15 +1286,17 @@ fun LibraryScreen(
                         folders = folders,
                         folderSizesBytes = folderSizesBytes,
                         newVideoCountsByFolder = newVideoCountsByFolder,
-                        viewSize = settings.folderViewSize,
+                        viewSize = FolderViewSize.LIST,
                         sortOrder = settings.sortOrder,
+                        sortResetNonce = sortResetNonce,
                         hasMediaPermission = hasMediaPermission,
                         isScanning = isScanning,
                         selectedFolderUris = selectedFolderUris,
                         accentColor = accentColor,
-                        scrollKey = "folders_${settings.folderViewSize.name}",
+                        scrollKey = "folders_list",
                         onGetSavedScroll = onGetSavedScroll,
                         onSaveScroll = onSaveScroll,
+                        onAtTopChanged = { isListAtTop = it },
                         onOpenFolder = { onOpenFolder(it) },
                         onToggleSelectFolder = { f ->
                             selectedFolderUris = if (f.treeUri in selectedFolderUris) selectedFolderUris - f.treeUri
@@ -1131,33 +1313,53 @@ fun LibraryScreen(
             }
         }
 
-        // --- FLOATING RESUME FAB (Exact HTML 52dp rounded-16dp square play triangle icon) ---
-        if (resumeCandidate != null && !searchExpanded && !sortSheetOpen && actionTarget == null && !isAnySelectionMode) {
-            val (video, queueList) = resumeCandidate
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .then(
-                        if (selectedFolder != null || selectedPlaylist != null) {
-                            Modifier.windowInsetsPadding(WindowInsets.navigationBars)
-                        } else Modifier
-                    )
-                    .padding(end = 20.dp, bottom = 16.dp)
-                    .shadow(elevation = 10.dp, shape = RoundedCornerShape(16.dp))
-                    .size(52.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(accentColor)
-                    .clickable { onPlayVideo(video, queueList) }
-                    .semantics { contentDescription = "Resume ${video.title}" }
-                    .testTag("floating_resume_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                NexaPlayTriangleIcon(
-                    tint = onAccentColor(accentColor),
-                    modifier = Modifier
-                        .size(20.dp)
-                        .offset(x = 1.5.dp)
+        // --- FLOATING RESUME FAB (Slides down out of view on scroll) ---
+        val showResumeFab = resumeCandidate != null &&
+            isScrollControlsVisible &&
+            !searchExpanded &&
+            !sortSheetOpen &&
+            actionTarget == null &&
+            !isAnySelectionMode
+        AnimatedVisibility(
+            visible = showResumeFab,
+            enter = slideInVertically(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                initialOffsetY = { it + 64 }
+            ) + fadeIn(animationSpec = tween(durationMillis = 180)),
+            exit = slideOutVertically(
+                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                targetOffsetY = { it + 64 }
+            ) + fadeOut(animationSpec = tween(durationMillis = 160)),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .then(
+                    if (selectedFolder != null || selectedPlaylist != null) {
+                        Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                    } else Modifier
                 )
+                .padding(end = 20.dp, bottom = 16.dp)
+        ) {
+            val candidate = resumeCandidate
+            if (candidate != null) {
+                val (video, queueList) = candidate
+                Box(
+                    modifier = Modifier
+                        .shadow(elevation = 10.dp, shape = RoundedCornerShape(16.dp))
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(accentColor)
+                        .clickable { onPlayVideo(video, queueList) }
+                        .semantics { contentDescription = "Resume ${video.title}" }
+                        .testTag("floating_resume_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    NexaPlayTriangleIcon(
+                        tint = onAccentColor(accentColor),
+                        modifier = Modifier
+                            .size(20.dp)
+                            .offset(x = 1.5.dp)
+                    )
+                }
             }
         }
 
@@ -1167,6 +1369,10 @@ fun LibraryScreen(
                 currentOrder = settings.sortOrder,
                 accentColor = accentColor,
                 onSelectOrder = { order ->
+                    sortResetNonce++
+                    isScrollControlsVisible = true
+                    isListAtTop = true
+                    accumulatedScrollDelta = 0f
                     onChangeSortOrder(order)
                     sortSheetOpen = false
                 },
@@ -1214,34 +1420,69 @@ fun LibraryScreen(
                 },
                 onHide = {
                     when (target) {
-                        is ActionSheetTarget.FolderTarget -> onHideFolder(target.folder)
+                        is ActionSheetTarget.FolderTarget -> {
+                            confirmDialogState = LibraryConfirmState(
+                                title = "Hide folder",
+                                message = "Hide \"${target.folder.name}\" from KinoX? You can unhide it anytime in Settings.",
+                                confirmLabel = "Hide",
+                                isDestructive = false,
+                                onConfirm = { onHideFolder(target.folder) }
+                            )
+                        }
                         is ActionSheetTarget.VideoTarget -> {
-                            if (selectedPlaylist != null) onRemoveVideoFromPlaylist(selectedPlaylist.id, target.video.uri)
-                            else onHideVideos(listOf(target.video))
+                            if (selectedPlaylist != null) {
+                                confirmDialogState = LibraryConfirmState(
+                                    title = "Remove from playlist",
+                                    message = "Remove \"${target.video.title}\" from \"${selectedPlaylist.name}\"?",
+                                    confirmLabel = "Remove",
+                                    isDestructive = false,
+                                    onConfirm = { onRemoveVideoFromPlaylist(selectedPlaylist.id, target.video.uri) }
+                                )
+                            } else {
+                                confirmDialogState = LibraryConfirmState(
+                                    title = "Hide video",
+                                    message = "Hide \"${target.video.title}\" from KinoX? You can unhide it anytime in Settings.",
+                                    confirmLabel = "Hide",
+                                    isDestructive = false,
+                                    onConfirm = { onHideVideos(listOf(target.video)) }
+                                )
+                            }
                         }
                     }
                 },
                 deleteLabel = if (selectedPlaylist != null && target is ActionSheetTarget.VideoTarget) {
                     "Remove from playlist"
                 } else {
-                    "Remove from library"
+                    "Delete permanently"
                 },
                 onDelete = {
                     when (target) {
                         is ActionSheetTarget.FolderTarget -> {
-                            deleteConfirmAction = "${target.folder.videoCount} video(s) from ${target.folder.name} will be removed from your KinoX library (device files stay untouched)." to {
-                                onRemoveFolder(target.folder)
-                            }
+                            confirmDialogState = LibraryConfirmState(
+                                title = "Delete permanently",
+                                message = "${target.folder.videoCount} video(s) from \"${target.folder.name}\" will be permanently deleted from your device.",
+                                confirmLabel = "Delete",
+                                isDestructive = true,
+                                onConfirm = { onRemoveFolder(target.folder) }
+                            )
                         }
                         is ActionSheetTarget.VideoTarget -> {
                             if (selectedPlaylist != null) {
-                                deleteConfirmAction = "Remove \"${target.video.title}\" from \"${selectedPlaylist.name}\"?" to {
-                                    onRemoveVideoFromPlaylist(selectedPlaylist.id, target.video.uri)
-                                }
+                                confirmDialogState = LibraryConfirmState(
+                                    title = "Remove from playlist",
+                                    message = "Remove \"${target.video.title}\" from \"${selectedPlaylist.name}\"?",
+                                    confirmLabel = "Remove",
+                                    isDestructive = true,
+                                    onConfirm = { onRemoveVideoFromPlaylist(selectedPlaylist.id, target.video.uri) }
+                                )
                             } else {
-                                deleteConfirmAction = "\"${target.video.title}\" will be removed from your KinoX library (device file stays untouched)." to {
-                                    onRemoveVideo(target.video)
-                                }
+                                confirmDialogState = LibraryConfirmState(
+                                    title = "Delete permanently",
+                                    message = "\"${target.video.title}\" will be permanently deleted from your device.",
+                                    confirmLabel = "Delete",
+                                    isDestructive = true,
+                                    onConfirm = { onRemoveVideo(target.video) }
+                                )
                             }
                         }
                     }
@@ -1277,11 +1518,14 @@ fun LibraryScreen(
         )
     }
 
-    deleteConfirmAction?.let { (message, action) ->
+    confirmDialogState?.let { state ->
         DeleteConfirmDialog(
-            message = message,
-            onConfirm = action,
-            onDismiss = { deleteConfirmAction = null }
+            title = state.title,
+            message = state.message,
+            confirmLabel = state.confirmLabel,
+            confirmColor = if (state.isDestructive) null else accentColor,
+            onConfirm = state.onConfirm,
+            onDismiss = { confirmDialogState = null }
         )
     }
 
@@ -1317,6 +1561,14 @@ fun LibraryScreen(
         )
     }
 }
+
+private data class LibraryConfirmState(
+    val title: String,
+    val message: String,
+    val confirmLabel: String,
+    val isDestructive: Boolean,
+    val onConfirm: () -> Unit
+)
 
 private fun shareSelectedVideos(context: Context, videos: List<VideoEntity>) {
     val shareUris = videos.mapNotNull { video ->

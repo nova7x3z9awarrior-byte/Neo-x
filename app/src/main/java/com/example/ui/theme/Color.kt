@@ -38,16 +38,9 @@ val InkOnAccent = Color(0xFF0A0A0A)
 fun onAccentColor(accent: Color): Color =
     if (accent.luminance() > 0.45f) Color(0xFF0A0A0A) else Color(0xFFFFFFFF)
 
-// Curated HTML folder tab gradient pairs (primary, secondary)
+// Curated HTML folder tab gradient pair (primary, secondary)
 val FolderGradientPairs: List<Pair<Color, Color>> = listOf(
-    Color(0xFFC7FF2E) to Color(0xFF98CC14),
-    Color(0xFFC9D0D6) to Color(0xFF8B949E),
-    Color(0xFFC7FF2E) to Color(0xFF6F7780),
-    Color(0xFFC9D0D6) to Color(0xFF6F7780),
-    Color(0xFF6F7780) to Color(0xFF484F58),
-    Color(0xFFC7FF2E) to Color(0xFFA3D91E),
-    Color(0xFFC9D0D6) to Color(0xFF575E66),
-    Color(0xFF6F7780) to Color(0xFF3B4048)
+    Color(0xFFC9D0D6) to Color(0xFF8B949E)
 )
 
 // Backwards-compatible swatch list
@@ -65,5 +58,17 @@ enum class AccentPreset(val label: String, val color: Color) {
     ELECTRIC_BLUE("Electric Blue", Color(0xFF2E8BFF)),
     CYAN("Cyan", Color(0xFF06B6D4)),
     VIOLET("Violet", Color(0xFF8B5CFF)),
-    ROSE("Rose", Color(0xFFFF3E5E))
+    ROSE("Rose", Color(0xFFFF3E5E)),
+    EMERALD("Emerald", Color(0xFF10B981)),
+    MINT("Mint", Color(0xFF2DD4BF)),
+    SKY_BLUE("Sky Blue", Color(0xFF38BDF8)),
+    INDIGO("Indigo", Color(0xFF6366F1)),
+    AMETHYST("Amethyst", Color(0xFFA855F7)),
+    MAGENTA("Magenta", Color(0xFFEC4899)),
+    CRIMSON("Crimson", Color(0xFFEF4444)),
+    CORAL("Coral", Color(0xFFFF6B6B)),
+    AMBER("Amber", Color(0xFFF59E0B)),
+    GOLD("Gold", Color(0xFFEAB308)),
+    SUNSET("Sunset", Color(0xFFFB923C)),
+    SILVER("Silver", Color(0xFFC9D0D6))
 }

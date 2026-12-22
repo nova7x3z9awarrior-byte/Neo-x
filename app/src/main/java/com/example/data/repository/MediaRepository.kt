@@ -99,8 +99,15 @@ class MediaRepository(
             runCatching {
                 context.contentResolver.takePersistableUriPermission(
                     treeUri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 )
+            }.onFailure {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
             }
             val uriStr = treeUri.toString()
             val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return@withContext null
@@ -257,6 +264,88 @@ class MediaRepository(
         data object Failed : VaultBatchMoveOutcome()
     }
 
+    sealed class PermanentDeleteOutcome {
+        data class Deleted(val count: Int) : PermanentDeleteOutcome()
+        data class PendingPermission(
+            val intentSender: android.content.IntentSender,
+            val videoUris: List<String>,
+            val folderTreeUris: List<String>
+        ) : PermanentDeleteOutcome()
+        data object Failed : PermanentDeleteOutcome()
+    }
+
+    suspend fun permanentlyDeleteVideos(videos: List<VideoEntity>): PermanentDeleteOutcome =
+        withContext(Dispatchers.IO) {
+            if (videos.isEmpty()) return@withContext PermanentDeleteOutcome.Deleted(0)
+            val videoUris = videos.map { it.uri }
+            val parsedUris = videoUris.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
+            when (val res = vaultManager.deletePermanentRequestOrExecute(parsedUris)) {
+                is com.example.data.vault.DeleteOriginalResult.Deleted -> {
+                    finalizePermanentDeleteDb(videoUris, emptyList())
+                    PermanentDeleteOutcome.Deleted(videoUris.size)
+                }
+                is com.example.data.vault.DeleteOriginalResult.PendingPermission -> {
+                    PermanentDeleteOutcome.PendingPermission(res.intentSender, videoUris, emptyList())
+                }
+                is com.example.data.vault.DeleteOriginalResult.Unavailable -> {
+                    finalizePermanentDeleteDb(videoUris, emptyList())
+                    PermanentDeleteOutcome.Failed
+                }
+            }
+        }
+
+    suspend fun permanentlyDeleteFolders(folders: List<FolderEntity>): PermanentDeleteOutcome =
+        withContext(Dispatchers.IO) {
+            if (folders.isEmpty()) return@withContext PermanentDeleteOutcome.Deleted(0)
+            val folderTreeUris = folders.map { it.treeUri }
+            val allVideos = dao.getAllVideosOnce().filter { it.folderUri in folderTreeUris }
+            val videoUris = allVideos.map { it.uri }
+            val parsedUris = videoUris.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
+            when (val res = vaultManager.deletePermanentRequestOrExecute(parsedUris)) {
+                is com.example.data.vault.DeleteOriginalResult.Deleted -> {
+                    finalizePermanentDeleteDb(videoUris, folderTreeUris)
+                    PermanentDeleteOutcome.Deleted(videoUris.size)
+                }
+                is com.example.data.vault.DeleteOriginalResult.PendingPermission -> {
+                    PermanentDeleteOutcome.PendingPermission(res.intentSender, videoUris, folderTreeUris)
+                }
+                is com.example.data.vault.DeleteOriginalResult.Unavailable -> {
+                    finalizePermanentDeleteDb(videoUris, folderTreeUris)
+                    PermanentDeleteOutcome.Failed
+                }
+            }
+        }
+
+    suspend fun finalizeApprovedPermanentDelete(
+        videoUris: List<String>,
+        folderTreeUris: List<String>
+    ) = withContext(Dispatchers.IO) {
+        val parsedUris = videoUris.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
+        vaultManager.finalizePermanentLocalDeletes(parsedUris)
+        finalizePermanentDeleteDb(videoUris, folderTreeUris)
+    }
+
+    private suspend fun finalizePermanentDeleteDb(
+        videoUris: List<String>,
+        folderTreeUris: List<String>
+    ) {
+        val affectedFolders = mutableSetOf<String>()
+        videoUris.forEach { uri ->
+            dao.getVideoByUri(uri)?.folderUri?.let { affectedFolders.add(it) }
+            dao.removeVideoFromAllPlaylists(uri)
+            dao.deleteVideo(uri)
+        }
+        folderTreeUris.forEach { treeUri ->
+            if (treeUri.startsWith("demo://")) {
+                preferences.setDemoDismissed(true)
+            }
+            dao.deleteVideosInFolder(treeUri)
+            dao.deleteFolder(treeUri)
+            affectedFolders.remove(treeUri)
+        }
+        affectedFolders.forEach { refreshFolderCount(it) }
+    }
+
     suspend fun clearWatchHistory() = withContext(Dispatchers.IO) {
         dao.clearAllPlaybackProgress()
         preferences.clearWatchHistoryPrefs()
@@ -285,7 +374,8 @@ class MediaRepository(
                 durationMs = video.durationMs,
                 sizeBytes = video.sizeBytes,
                 width = video.width,
-                height = video.height
+                height = video.height,
+                allowWhenLocked = true
             ) ?: return@runCatching VaultMoveOutcome.Failed
 
             when (val del = vaultManager.deleteOriginalAfterVaultMove(uri)) {
@@ -324,7 +414,8 @@ class MediaRepository(
                         durationMs = video.durationMs,
                         sizeBytes = video.sizeBytes,
                         width = video.width,
-                        height = video.height
+                        height = video.height,
+                        allowWhenLocked = true
                     )
                 }.getOrNull()
                 if (encrypted != null) {

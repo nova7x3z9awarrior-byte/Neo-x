@@ -368,9 +368,10 @@ class PrivateVaultManager(
         durationMs: Long,
         sizeBytes: Long,
         width: Int,
-        height: Int
+        height: Int,
+        allowWhenLocked: Boolean = false
     ): VaultVideoEntity? = withContext(Dispatchers.IO) {
-        if (!unlocked) return@withContext null
+        if (!unlocked && !allowWhenLocked) return@withContext null
         val masterKey = getOrCreateMasterKey(MASTER_KEY_ALIAS_V2) ?: return@withContext null
         val itemId = UUID.randomUUID().toString()
         val encVideoFile = safeChild(vaultDir, "v_${itemId}.nexa") ?: return@withContext null
@@ -413,7 +414,11 @@ class PrivateVaultManager(
                 val baos = ByteArrayOutputStream()
                 frame.compress(Bitmap.CompressFormat.JPEG, 82, baos)
                 thumbBytes = baos.toByteArray()
-                thumbCache.put(itemId, frame)
+                if (unlocked) {
+                    thumbCache.put(itemId, frame)
+                } else {
+                    frame.recycle()
+                }
             }
         }
         runCatching { retriever.release() }
@@ -639,6 +644,86 @@ class PrivateVaultManager(
         }
         if (deletedCount == mediaStoreUris.size && !anyFileFailed) DeleteOriginalResult.Deleted else DeleteOriginalResult.Unavailable
     }
+
+    /**
+     * Permanently deletes device video files atomically with respect to Scoped Storage prompts:
+     * On API 30+, if any MediaStore URIs require user confirmation, launches ONE batched
+     * createDeleteRequest BEFORE deleting local file:// items so Cancel never causes partial deletes.
+     */
+    suspend fun deletePermanentRequestOrExecute(sourceUris: List<Uri>): DeleteOriginalResult =
+        withContext(Dispatchers.IO) {
+            val realUris = sourceUris.filter { uri ->
+                val scheme = uri.scheme?.lowercase()
+                scheme == "file" || scheme == "content"
+            }
+            if (realUris.isEmpty()) return@withContext DeleteOriginalResult.Deleted
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val mediaStoreUris = realUris.filter { uri ->
+                    uri.scheme?.lowercase() == "content" && uri.authority == MediaStore.AUTHORITY
+                }
+                if (mediaStoreUris.isNotEmpty()) {
+                    val sender = runCatching {
+                        MediaStore.createDeleteRequest(context.contentResolver, mediaStoreUris).intentSender
+                    }.getOrNull()
+                    if (sender != null) {
+                        return@withContext DeleteOriginalResult.PendingPermission(sender)
+                    }
+                }
+            }
+            finalizePermanentLocalDeletes(realUris)
+        }
+
+    /**
+     * Deletes file:// and SAF/legacy content:// URIs after any required MediaStore confirmation finishes.
+     */
+    suspend fun finalizePermanentLocalDeletes(sourceUris: List<Uri>): DeleteOriginalResult =
+        withContext(Dispatchers.IO) {
+            var anyFailed = false
+            for (uri in sourceUris) {
+                when (uri.scheme?.lowercase()) {
+                    "file" -> {
+                        val path = uri.path
+                        if (!path.isNullOrBlank()) {
+                            val file = File(path)
+                            if (file.exists()) {
+                                val deleted = runCatching { file.delete() }.getOrDefault(false)
+                                if (deleted) {
+                                    runCatching { MediaScannerConnection.scanFile(context, arrayOf(path), null, null) }
+                                } else {
+                                    anyFailed = true
+                                }
+                            }
+                        }
+                    }
+                    "content" -> {
+                        val safDeleted = runCatching {
+                            val doc = DocumentFile.fromSingleUri(context, uri)
+                            doc != null && doc.exists() && doc.delete()
+                        }.getOrDefault(false)
+                        if (safDeleted) continue
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && uri.authority == MediaStore.AUTHORITY) {
+                            // Already deleted by the user-approved MediaStore.createDeleteRequest
+                            continue
+                        }
+                        try {
+                            val rows = context.contentResolver.delete(uri, null, null)
+                            if (rows <= 0) anyFailed = true
+                        } catch (secEx: SecurityException) {
+                            if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && secEx is RecoverableSecurityException) {
+                                return@withContext DeleteOriginalResult.PendingPermission(
+                                    secEx.userAction.actionIntent.intentSender
+                                )
+                            }
+                            anyFailed = true
+                        } catch (_: Throwable) {
+                            anyFailed = true
+                        }
+                    }
+                }
+            }
+            if (anyFailed) DeleteOriginalResult.Unavailable else DeleteOriginalResult.Deleted
+        }
 
     suspend fun getDecryptedThumbnail(item: VaultVideoEntity): Bitmap? = withContext(Dispatchers.IO) {
         thumbCache.get(item.id)?.let { return@withContext it }

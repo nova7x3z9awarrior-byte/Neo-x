@@ -47,6 +47,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -88,6 +89,7 @@ internal fun FoldersContent(
     newVideoCountsByFolder: Map<String, Int> = emptyMap(),
     viewSize: FolderViewSize,
     sortOrder: SortOrder = SortOrder.NAME_ASC,
+    sortResetNonce: Int = 0,
     hasMediaPermission: Boolean,
     isScanning: Boolean,
     selectedFolderUris: Set<String>,
@@ -95,6 +97,7 @@ internal fun FoldersContent(
     scrollKey: String = "folders_${viewSize.name}",
     onGetSavedScroll: (String) -> Pair<Int, Int> = { 0 to 0 },
     onSaveScroll: (String, Int, Int) -> Unit = { _, _, _ -> },
+    onAtTopChanged: (Boolean) -> Unit = {},
     onOpenFolder: (FolderEntity) -> Unit,
     onToggleSelectFolder: (FolderEntity) -> Unit,
     onLongPressFolder: (FolderEntity) -> Unit,
@@ -142,9 +145,15 @@ internal fun FoldersContent(
 
     val isSelectionMode = selectedFolderUris.isNotEmpty()
 
+    val folderOrderSignature = remember(folders) {
+        "${folders.size}|${folders.firstOrNull()?.treeUri.orEmpty()}|${folders.getOrNull(1)?.treeUri.orEmpty()}|${folders.lastOrNull()?.treeUri.orEmpty()}"
+    }
+
     key(scrollKey, sortOrder) {
         val sortScopedKey = "${scrollKey}_${sortOrder.name}"
-        val initialScroll = remember(sortScopedKey) { onGetSavedScroll(sortScopedKey) }
+        val initialScroll = remember(sortScopedKey, sortResetNonce) {
+            if (sortResetNonce > 0) 0 to 0 else onGetSavedScroll(sortScopedKey)
+        }
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isWide = maxWidth >= 600.dp
             when (viewSize) {
@@ -153,18 +162,33 @@ internal fun FoldersContent(
                         initialFirstVisibleItemIndex = initialScroll.first,
                         initialFirstVisibleItemScrollOffset = initialScroll.second
                     )
-                    var resetPending by remember(sortScopedKey) {
-                        mutableStateOf(initialScroll.first == 0 && initialScroll.second == 0)
+                    var resetPending by remember(sortScopedKey, sortResetNonce) {
+                        mutableStateOf(sortResetNonce > 0 || (initialScroll.first == 0 && initialScroll.second == 0))
                     }
-                    LaunchedEffect(sortScopedKey, folders) {
+                    LaunchedEffect(sortScopedKey, sortResetNonce) {
+                        if (sortResetNonce > 0) {
+                            resetPending = true
+                            listState.scrollToItem(0, 0)
+                            onSaveScroll(sortScopedKey, 0, 0)
+                        }
+                    }
+                    LaunchedEffect(sortScopedKey, sortResetNonce, folderOrderSignature) {
                         if (resetPending && folders.isNotEmpty()) {
+                            listState.scrollToItem(0, 0)
+                            onSaveScroll(sortScopedKey, 0, 0)
+                            delay(220L)
                             listState.scrollToItem(0, 0)
                             resetPending = false
                         }
                     }
                     LaunchedEffect(sortScopedKey, listState) {
                         snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-                            .collect { (idx, off) -> onSaveScroll(sortScopedKey, idx, off) }
+                            .collect { (idx, off) ->
+                                onAtTopChanged(idx == 0 && off <= 4)
+                                if (!resetPending) {
+                                    onSaveScroll(sortScopedKey, idx, off)
+                                }
+                            }
                     }
                     Box(modifier = Modifier.fillMaxSize()) {
                         LazyColumn(
@@ -213,18 +237,33 @@ internal fun FoldersContent(
                         initialFirstVisibleItemIndex = initialScroll.first,
                         initialFirstVisibleItemScrollOffset = initialScroll.second
                     )
-                    var resetPending by remember(sortScopedKey) {
-                        mutableStateOf(initialScroll.first == 0 && initialScroll.second == 0)
+                    var resetPending by remember(sortScopedKey, sortResetNonce) {
+                        mutableStateOf(sortResetNonce > 0 || (initialScroll.first == 0 && initialScroll.second == 0))
                     }
-                    LaunchedEffect(sortScopedKey, folders) {
+                    LaunchedEffect(sortScopedKey, sortResetNonce) {
+                        if (sortResetNonce > 0) {
+                            resetPending = true
+                            gridState.scrollToItem(0, 0)
+                            onSaveScroll(sortScopedKey, 0, 0)
+                        }
+                    }
+                    LaunchedEffect(sortScopedKey, sortResetNonce, folderOrderSignature) {
                         if (resetPending && folders.isNotEmpty()) {
+                            gridState.scrollToItem(0, 0)
+                            onSaveScroll(sortScopedKey, 0, 0)
+                            delay(220L)
                             gridState.scrollToItem(0, 0)
                             resetPending = false
                         }
                     }
                     LaunchedEffect(sortScopedKey, gridState) {
                         snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
-                            .collect { (idx, off) -> onSaveScroll(sortScopedKey, idx, off) }
+                            .collect { (idx, off) ->
+                                onAtTopChanged(idx == 0 && off <= 4)
+                                if (!resetPending) {
+                                    onSaveScroll(sortScopedKey, idx, off)
+                                }
+                            }
                     }
                     LazyVerticalGrid(
                         state = gridState,
@@ -269,6 +308,7 @@ internal fun PlaylistsContent(
     scrollKey: String = "playlists_root",
     onGetSavedScroll: (String) -> Pair<Int, Int> = { 0 to 0 },
     onSaveScroll: (String, Int, Int) -> Unit = { _, _, _ -> },
+    onAtTopChanged: (Boolean) -> Unit = {},
     onCreateNewClick: () -> Unit,
     onOpenPlaylist: (PlaylistWithCount) -> Unit,
     onDeletePlaylist: (PlaylistWithCount) -> Unit
@@ -282,7 +322,10 @@ internal fun PlaylistsContent(
         )
         LaunchedEffect(scrollKey, listState) {
             snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-                .collect { (idx, off) -> onSaveScroll(scrollKey, idx, off) }
+                .collect { (idx, off) ->
+                    onAtTopChanged(idx == 0 && off <= 4)
+                    onSaveScroll(scrollKey, idx, off)
+                }
         }
         LazyColumn(
             state = listState,
@@ -406,9 +449,11 @@ internal fun VideoFlatList(
     imageLoader: ImageLoader,
     accentColor: Color,
     sortOrder: SortOrder = SortOrder.NAME_ASC,
+    sortResetNonce: Int = 0,
     scrollKey: String = "videos",
     onGetSavedScroll: (String) -> Pair<Int, Int> = { 0 to 0 },
     onSaveScroll: (String, Int, Int) -> Unit = { _, _, _ -> },
+    onAtTopChanged: (Boolean) -> Unit = {},
     emptyTitle: String,
     emptySubtitle: String,
     emptyActionLabel: String,
@@ -435,25 +480,46 @@ internal fun VideoFlatList(
     }
     val isSelectionMode = selectedVideoUris.isNotEmpty()
 
+    val videoOrderSignature = remember(videos) {
+        "${videos.size}|${videos.firstOrNull()?.uri.orEmpty()}|${videos.getOrNull(1)?.uri.orEmpty()}|${videos.lastOrNull()?.uri.orEmpty()}"
+    }
+
     key(scrollKey, sortOrder) {
         val sortScopedKey = "${scrollKey}_${sortOrder.name}"
-        val initialScroll = remember(sortScopedKey) { onGetSavedScroll(sortScopedKey) }
+        val initialScroll = remember(sortScopedKey, sortResetNonce) {
+            if (sortResetNonce > 0) 0 to 0 else onGetSavedScroll(sortScopedKey)
+        }
         val listState = rememberLazyListState(
             initialFirstVisibleItemIndex = initialScroll.first,
             initialFirstVisibleItemScrollOffset = initialScroll.second
         )
-        var resetPending by remember(sortScopedKey) {
-            mutableStateOf(initialScroll.first == 0 && initialScroll.second == 0)
+        var resetPending by remember(sortScopedKey, sortResetNonce) {
+            mutableStateOf(sortResetNonce > 0 || (initialScroll.first == 0 && initialScroll.second == 0))
         }
-        LaunchedEffect(sortScopedKey, videos) {
+        LaunchedEffect(sortScopedKey, sortResetNonce) {
+            if (sortResetNonce > 0) {
+                resetPending = true
+                listState.scrollToItem(0, 0)
+                onSaveScroll(sortScopedKey, 0, 0)
+            }
+        }
+        LaunchedEffect(sortScopedKey, sortResetNonce, videoOrderSignature) {
             if (resetPending && videos.isNotEmpty()) {
+                listState.scrollToItem(0, 0)
+                onSaveScroll(sortScopedKey, 0, 0)
+                delay(220L)
                 listState.scrollToItem(0, 0)
                 resetPending = false
             }
         }
         LaunchedEffect(sortScopedKey, listState) {
             snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-                .collect { (idx, off) -> onSaveScroll(sortScopedKey, idx, off) }
+                .collect { (idx, off) ->
+                    onAtTopChanged(idx == 0 && off <= 4)
+                    if (!resetPending) {
+                        onSaveScroll(sortScopedKey, idx, off)
+                    }
+                }
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
@@ -479,11 +545,6 @@ internal fun VideoFlatList(
                         },
                         onLongClick = { onLongPressVideo(video) },
                         onMoreClick = { onMoreClick(video) }
-                    )
-                    HorizontalDivider(
-                        color = palette.lineSubtle,
-                        thickness = 0.8.dp,
-                        modifier = Modifier.padding(horizontal = 20.dp)
                     )
                 }
             }

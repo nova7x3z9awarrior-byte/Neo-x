@@ -58,11 +58,21 @@ data class ActivePlaybackQueue(
     val hasPrevious: Boolean get() = currentIndex > 0
 }
 
-data class PendingDeletePrompt(
-    val intentSender: IntentSender,
-    val vaultItems: List<VaultVideoEntity>,
-    val originalVideos: List<VideoEntity>
-)
+sealed class PendingDeletePrompt {
+    abstract val intentSender: IntentSender
+
+    data class VaultMove(
+        override val intentSender: IntentSender,
+        val vaultItems: List<VaultVideoEntity>,
+        val originalVideos: List<VideoEntity>
+    ) : PendingDeletePrompt()
+
+    data class PermanentDelete(
+        override val intentSender: IntentSender,
+        val videoUris: List<String>,
+        val folderTreeUris: List<String>
+    ) : PendingDeletePrompt()
+}
 
 class KinoXViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -103,6 +113,9 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _pendingDeletePrompt = MutableStateFlow<PendingDeletePrompt?>(null)
     val pendingDeletePrompt: StateFlow<PendingDeletePrompt?> = _pendingDeletePrompt.asStateFlow()
+
+    private val _uiMessage = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val uiMessage: kotlinx.coroutines.flow.SharedFlow<String> = _uiMessage
 
     private val _playbackQueue = MutableStateFlow<ActivePlaybackQueue?>(null)
     val playbackQueue: StateFlow<ActivePlaybackQueue?> = _playbackQueue.asStateFlow()
@@ -419,12 +432,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun removeFolder(folder: FolderEntity) {
-        viewModelScope.launch {
-            runCatching { repository.removeFolder(folder.treeUri) }
-            if (_selectedFolder.value?.treeUri == folder.treeUri) {
-                _selectedFolder.value = null
-            }
-        }
+        deleteFoldersBatch(listOf(folder))
     }
 
     fun hideFolder(folder: FolderEntity) {
@@ -433,6 +441,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
             if (_selectedFolder.value?.treeUri == folder.treeUri) {
                 _selectedFolder.value = null
             }
+            _uiMessage.tryEmit("Folder hidden")
         }
     }
 
@@ -446,6 +455,10 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
             if (current != null && foldersToHide.any { it.treeUri == current }) {
                 _selectedFolder.value = null
             }
+            _uiMessage.tryEmit(
+                if (foldersToHide.size == 1) "Folder hidden"
+                else "${foldersToHide.size} folders hidden"
+            )
         }
     }
 
@@ -461,6 +474,10 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         val uris = videos.map { it.uri }
         viewModelScope.launch {
             runCatching { repository.hideVideos(uris) }
+            _uiMessage.tryEmit(
+                if (videos.size == 1) "Video hidden"
+                else "${videos.size} videos hidden"
+            )
         }
     }
 
@@ -535,17 +552,57 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteVideosBatch(videos: List<VideoEntity>) {
         if (videos.isEmpty()) return
         viewModelScope.launch {
-            videos.forEach { runCatching { repository.removeVideo(it.uri) } }
+            when (val res = runCatching { repository.permanentlyDeleteVideos(videos) }
+                .getOrDefault(MediaRepository.PermanentDeleteOutcome.Failed)) {
+                is MediaRepository.PermanentDeleteOutcome.Deleted -> {
+                    _uiMessage.tryEmit(
+                        if (res.count == 1) "Video permanently deleted"
+                        else "${res.count} videos permanently deleted"
+                    )
+                }
+                is MediaRepository.PermanentDeleteOutcome.PendingPermission -> {
+                    _pendingDeletePrompt.value = PendingDeletePrompt.PermanentDelete(
+                        intentSender = res.intentSender,
+                        videoUris = res.videoUris,
+                        folderTreeUris = res.folderTreeUris
+                    )
+                }
+                is MediaRepository.PermanentDeleteOutcome.Failed -> {
+                    _uiMessage.tryEmit("Some files could not be deleted from storage")
+                }
+            }
         }
     }
 
     fun deleteFoldersBatch(foldersToDelete: List<FolderEntity>) {
         if (foldersToDelete.isEmpty()) return
         viewModelScope.launch {
-            foldersToDelete.forEach { runCatching { repository.removeFolder(it.treeUri) } }
-            val current = _selectedFolder.value?.treeUri
-            if (current != null && foldersToDelete.any { it.treeUri == current }) {
-                _selectedFolder.value = null
+            when (val res = runCatching { repository.permanentlyDeleteFolders(foldersToDelete) }
+                .getOrDefault(MediaRepository.PermanentDeleteOutcome.Failed)) {
+                is MediaRepository.PermanentDeleteOutcome.Deleted -> {
+                    val current = _selectedFolder.value?.treeUri
+                    if (current != null && foldersToDelete.any { it.treeUri == current }) {
+                        _selectedFolder.value = null
+                    }
+                    _uiMessage.tryEmit(
+                        if (foldersToDelete.size == 1) "Folder permanently deleted"
+                        else "${foldersToDelete.size} folders permanently deleted"
+                    )
+                }
+                is MediaRepository.PermanentDeleteOutcome.PendingPermission -> {
+                    _pendingDeletePrompt.value = PendingDeletePrompt.PermanentDelete(
+                        intentSender = res.intentSender,
+                        videoUris = res.videoUris,
+                        folderTreeUris = res.folderTreeUris
+                    )
+                }
+                is MediaRepository.PermanentDeleteOutcome.Failed -> {
+                    val current = _selectedFolder.value?.treeUri
+                    if (current != null && foldersToDelete.any { it.treeUri == current }) {
+                        _selectedFolder.value = null
+                    }
+                    _uiMessage.tryEmit("Some files could not be deleted from storage")
+                }
             }
         }
     }
@@ -631,19 +688,29 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
             when (val outcome = runCatching { repository.moveVideosToVaultBatch(videos) }
                 .getOrDefault(MediaRepository.VaultBatchMoveOutcome.Failed)) {
                 is MediaRepository.VaultBatchMoveOutcome.Success -> {
-                    _vaultError.value = if (!outcome.originalDeleted) {
-                        "Encrypted ${outcome.movedCount} video(s) into Vault; original file(s) could not be deleted from device."
-                    } else null
+                    if (!outcome.originalDeleted) {
+                        val msg = "Encrypted ${outcome.movedCount} video(s) into Vault; original file(s) could not be deleted from device."
+                        _vaultError.value = msg
+                        _uiMessage.tryEmit(msg)
+                    } else {
+                        _vaultError.value = null
+                        _uiMessage.tryEmit(
+                            if (outcome.movedCount == 1) "Moved 1 video to Private Vault"
+                            else "Moved ${outcome.movedCount} videos to Private Vault"
+                        )
+                    }
                 }
                 is MediaRepository.VaultBatchMoveOutcome.PendingDelete -> {
-                    _pendingDeletePrompt.value = PendingDeletePrompt(
+                    _pendingDeletePrompt.value = PendingDeletePrompt.VaultMove(
                         intentSender = outcome.intentSender,
                         vaultItems = outcome.vaultItems,
                         originalVideos = outcome.originalVideos
                     )
                 }
                 is MediaRepository.VaultBatchMoveOutcome.Failed -> {
-                    _vaultError.value = "Unable to encrypt selected video(s) into the vault."
+                    val msg = "Unable to encrypt selected video(s) into the vault."
+                    _vaultError.value = msg
+                    _uiMessage.tryEmit(msg)
                 }
             }
         } finally {
@@ -834,30 +901,63 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { moveVideosToVaultBatchSuspend(videos) }
     }
 
-    fun confirmPendingVaultMove(prompt: PendingDeletePrompt) {
+    fun confirmPendingVaultMove(prompt: PendingDeletePrompt.VaultMove) {
         _pendingDeletePrompt.value = null
         viewModelScope.launch {
             _isVaultBusy.value = true
             try {
                 runCatching { repository.finalizePendingBatchVaultMove(prompt.vaultItems, prompt.originalVideos) }
                 _vaultError.value = null
+                _uiMessage.tryEmit(
+                    if (prompt.vaultItems.size == 1) "Moved 1 video to Private Vault"
+                    else "Moved ${prompt.vaultItems.size} videos to Private Vault"
+                )
             } finally {
                 _isVaultBusy.value = false
             }
         }
     }
 
-    fun rollbackPendingVaultMove(prompt: PendingDeletePrompt) {
+    fun rollbackPendingVaultMove(prompt: PendingDeletePrompt.VaultMove) {
         _pendingDeletePrompt.value = null
         viewModelScope.launch {
             _isVaultBusy.value = true
             try {
                 runCatching { repository.rollbackPendingBatchVaultMove(prompt.vaultItems) }
-                _vaultError.value = "Move to Vault cancelled. Encrypted copy removed."
+                val msg = "Move to Vault cancelled. Encrypted copy removed."
+                _vaultError.value = msg
+                _uiMessage.tryEmit(msg)
             } finally {
                 _isVaultBusy.value = false
             }
         }
+    }
+
+    fun confirmPendingPermanentDelete(prompt: PendingDeletePrompt.PermanentDelete) {
+        _pendingDeletePrompt.value = null
+        viewModelScope.launch {
+            runCatching {
+                repository.finalizeApprovedPermanentDelete(prompt.videoUris, prompt.folderTreeUris)
+            }
+            val current = _selectedFolder.value?.treeUri
+            if (current != null && prompt.folderTreeUris.any { it == current }) {
+                _selectedFolder.value = null
+            }
+            _uiMessage.tryEmit(
+                when {
+                    prompt.folderTreeUris.isNotEmpty() ->
+                        if (prompt.folderTreeUris.size == 1) "Folder permanently deleted"
+                        else "${prompt.folderTreeUris.size} folders permanently deleted"
+                    prompt.videoUris.size == 1 -> "Video permanently deleted"
+                    else -> "${prompt.videoUris.size} videos permanently deleted"
+                }
+            )
+        }
+    }
+
+    fun cancelPendingPermanentDelete() {
+        _pendingDeletePrompt.value = null
+        _uiMessage.tryEmit("Delete cancelled")
     }
 
     fun importPickedVideosToVault(uris: List<Uri>) {
@@ -908,6 +1008,9 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
                 items.forEach { item ->
                     val res = runCatching { repository.restoreVaultVideo(item) }.getOrNull()
                     if (res?.success == true) restored++
+                }
+                if (restored > 0) {
+                    runCatching { repository.scanDeviceMediaStore() }
                 }
                 _vaultError.value = if (restored == 0) {
                     "Failed to restore selected videos."
@@ -1018,7 +1121,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteVideoEntry(video: VideoEntity) {
-        viewModelScope.launch { repository.removeVideo(video.uri) }
+        deleteVideosBatch(listOf(video))
     }
 
     fun cycleFolderViewSize() = viewModelScope.launch {

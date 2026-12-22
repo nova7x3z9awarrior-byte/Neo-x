@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -489,14 +491,13 @@ fun SettingsScreen(
                             onClick = { activePicker = SettingsPickerKey.ACCENT_COLOR },
                             testTag = "setting_accent_color"
                         )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 64.dp, end = 16.dp, bottom = 10.dp),
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(start = 64.dp, end = 16.dp, bottom = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            AccentPreset.entries.forEach { preset ->
+                            items(AccentPreset.entries, key = { it.name }) { preset ->
                                 val selected = preset == settings.accentPreset
                                 Box(
                                     modifier = Modifier
@@ -1321,7 +1322,8 @@ private fun buildPickerModel(
     SettingsPickerKey.ACCENT_COLOR -> SettingsPickerModel(
         title = "Accent color",
         options = AccentPreset.entries.map { it.label },
-        selectedIndex = AccentPreset.entries.indexOf(settings.accentPreset).coerceAtLeast(0)
+        selectedIndex = AccentPreset.entries.indexOf(settings.accentPreset).coerceAtLeast(0),
+        optionColors = AccentPreset.entries.map { it.color }
     ) { idx -> viewModel.updateAccent(AccentPreset.entries[idx]) }
 
     SettingsPickerKey.SCREEN_ORIENTATION -> SettingsPickerModel(

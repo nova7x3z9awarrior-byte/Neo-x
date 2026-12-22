@@ -52,7 +52,6 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.ScreenRotationAlt
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
@@ -382,12 +381,7 @@ internal fun PlayerOsdOverlay(
                         onClick = onRotate,
                         modifier = Modifier.testTag("rotate_screen_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ScreenRotationAlt,
-                            contentDescription = "Rotate screen",
-                            tint = InkPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        ModernRotateScreenIcon(tint = InkPrimary)
                     }
                 }
             }
@@ -439,11 +433,11 @@ internal fun PlayerOsdOverlay(
                 }
                 val toolDensity = LocalDensity.current
                 val toolsTransform = hudLayout.toolRow
-                val effectiveToolScale = if (isLandscape) toolsTransform.scale else minOf(toolsTransform.scale, 0.88f)
+                val effectiveToolScale = if (isLandscape) toolsTransform.scale else minOf(toolsTransform.scale, 0.96f)
                 val effectiveToolOffsetX = if (isLandscape) {
                     toolsTransform.offsetXDp
                 } else {
-                    (toolsTransform.offsetXDp - 39f).coerceIn(-16f, 0f)
+                    (toolsTransform.offsetXDp - 35f).coerceIn(-10f, 0f)
                 }
                 val effectiveToolOffsetY = if (isLandscape) {
                     toolsTransform.offsetYDp
@@ -594,29 +588,76 @@ internal fun PlayerOsdOverlay(
 }
 
 @Composable
-private fun ModernAudioTrackIcon(tint: Color) {
-    Canvas(modifier = Modifier.size(22.dp)) {
+private fun ModernRotateScreenIcon(tint: Color) {
+    Canvas(
+        modifier = Modifier
+            .size(22.dp)
+            .semantics { contentDescription = "Rotate screen" }
+    ) {
         val sx = size.width / 24f
         val sy = size.height / 24f
         val strokePx = 1.9f * sx
         val strokeStyle = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-        // Subtle stacked equalizer/bars accent behind music note (matching screenshot)
-        drawLine(tint, Offset(4.5f * sx, 8.5f * sy), Offset(9.5f * sx, 8.5f * sy), strokeWidth = 1.6f * sx, cap = StrokeCap.Round)
-        drawLine(tint, Offset(4.5f * sx, 12.2f * sy), Offset(8.5f * sx, 12.2f * sy), strokeWidth = 1.6f * sx, cap = StrokeCap.Round)
-        drawLine(tint, Offset(4.5f * sx, 15.9f * sy), Offset(7.5f * sx, 15.9f * sy), strokeWidth = 1.6f * sx, cap = StrokeCap.Round)
+        // Clean rounded landscape/portrait phone outline centered slightly lower-left
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(3.5f * sx, 8.2f * sy),
+            size = Size(13.2f * sx, 10.6f * sy),
+            cornerRadius = CornerRadius(2.2f * sx, 2.2f * sy),
+            style = strokeStyle
+        )
+        // Subtle phone top notch / home indicator dot
+        drawLine(
+            color = tint.copy(alpha = 0.75f),
+            start = Offset(6.2f * sx, 11.8f * sy),
+            end = Offset(6.2f * sx, 15.2f * sy),
+            strokeWidth = 1.5f * sx,
+            cap = StrokeCap.Round
+        )
 
-        // Music note stem & flag
-        val notePath = Path().apply {
-            moveTo(14.0f * sx, 16.8f * sy)
-            lineTo(14.0f * sx, 5.2f * sy)
-            lineTo(19.6f * sx, 6.8f * sy)
-            lineTo(19.6f * sx, 9.6f * sy)
-            lineTo(14.0f * sx, 8.2f * sy)
+        // Crisp curved clockwise rotation arrow at upper-right
+        drawArc(
+            color = tint,
+            startAngle = -145f,
+            sweepAngle = 115f,
+            useCenter = false,
+            topLeft = Offset(10.0f * sx, 3.0f * sy),
+            size = Size(10.8f * sx, 10.8f * sy),
+            style = strokeStyle
+        )
+        val arrowHead = Path().apply {
+            moveTo(19.0f * sx, 4.4f * sy)
+            lineTo(20.6f * sx, 7.6f * sy)
+            lineTo(17.2f * sx, 7.4f * sy)
         }
-        drawPath(notePath, color = tint, style = strokeStyle)
-        // Note head
-        drawCircle(color = tint, radius = 2.6f * sx, center = Offset(11.8f * sx, 17.2f * sy))
+        drawPath(arrowHead, color = tint, style = strokeStyle)
+    }
+}
+
+@Composable
+private fun ModernAudioTrackIcon(tint: Color) {
+    Canvas(modifier = Modifier.size(22.dp)) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val strokePx = 2.0f * sx
+        val strokeStyle = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        // Clean simple music note with NO lines behind it
+        val stemAndFlag = Path().apply {
+            moveTo(11.6f * sx, 16.6f * sy)
+            lineTo(11.6f * sx, 4.8f * sy)
+            lineTo(18.0f * sx, 6.6f * sy)
+            lineTo(18.0f * sx, 9.6f * sy)
+            lineTo(11.6f * sx, 7.9f * sy)
+        }
+        drawPath(stemAndFlag, color = tint, style = strokeStyle)
+        drawCircle(
+            color = tint,
+            radius = 3.1f * sx,
+            center = Offset(8.8f * sx, 17.0f * sy),
+            style = strokeStyle
+        )
     }
 }
 
@@ -851,9 +892,9 @@ private fun PlayerSeekAndTransportSection(
                 val effectiveBarWidthFactor = if (isLandscape) {
                     progressT.widthFactor.coerceIn(0.40f, 1.08f)
                 } else {
-                    (progressT.widthFactor * 0.85f).coerceIn(0.40f, 0.94f)
+                    (progressT.widthFactor * 0.92f).coerceIn(0.40f, 0.99f)
                 }
-                val effectiveBarOffsetX = if (isLandscape) progressT.offsetXDp else progressT.offsetXDp.coerceIn(-12f, 12f)
+                val effectiveBarOffsetX = if (isLandscape) progressT.offsetXDp else progressT.offsetXDp.coerceIn(-8f, 8f)
                 val effectiveBarOffsetY = if (isLandscape) {
                     progressT.offsetYDp
                 } else {
@@ -949,13 +990,14 @@ private fun PlayerSeekAndTransportSection(
                 else -> Color.Transparent
             }
             val effectiveLockOffsetX = if (isLandscape) lockT.offsetXDp else lockT.offsetXDp.coerceIn(-4f, 6f)
+            val effectiveLockScale = if (isLandscape) lockT.scale else maxOf(lockT.scale, 1.06f)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .size(48.dp)
                     .graphicsLayer {
-                        scaleX = lockT.scale
-                        scaleY = lockT.scale
+                        scaleX = effectiveLockScale
+                        scaleY = effectiveLockScale
                         translationX = with(density) { effectiveLockOffsetX.dp.toPx() }
                         translationY = with(density) { lockT.offsetYDp.dp.toPx() }
                         transformOrigin = TransformOrigin(0f, 1f)
@@ -993,13 +1035,14 @@ private fun PlayerSeekAndTransportSection(
             if (showMainControls) {
                 // Center: Pure white Prev / Play-Pause / Next (independently customizable)
                 val effectiveTransportOffsetX = if (isLandscape) transportT.offsetXDp else transportT.offsetXDp.coerceIn(-12f, 12f)
+                val effectiveTransportScale = if (isLandscape) transportT.scale else maxOf(transportT.scale, 1.06f)
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 0.dp)
                         .graphicsLayer {
-                            scaleX = transportT.scale
-                            scaleY = transportT.scale
+                            scaleX = effectiveTransportScale
+                            scaleY = effectiveTransportScale
                             translationX = with(density) { effectiveTransportOffsetX.dp.toPx() }
                             translationY = with(density) { transportT.offsetYDp.dp.toPx() }
                         },
@@ -1061,13 +1104,14 @@ private fun PlayerSeekAndTransportSection(
 
                 // Right: Aspect Ratio button (independently customizable)
                 val effectiveAspectOffsetX = if (isLandscape) aspectT.offsetXDp else aspectT.offsetXDp.coerceIn(-6f, 4f)
+                val effectiveAspectScale = if (isLandscape) aspectT.scale else maxOf(aspectT.scale, 1.06f)
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .size(48.dp)
                         .graphicsLayer {
-                            scaleX = aspectT.scale
-                            scaleY = aspectT.scale
+                            scaleX = effectiveAspectScale
+                            scaleY = effectiveAspectScale
                             translationX = with(density) { effectiveAspectOffsetX.dp.toPx() }
                             translationY = with(density) { aspectT.offsetYDp.dp.toPx() }
                             transformOrigin = TransformOrigin(1f, 1f)

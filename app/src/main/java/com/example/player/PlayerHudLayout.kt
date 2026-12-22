@@ -99,12 +99,12 @@ data class PlayerHudLayout(
 
     companion object {
         val DEFAULT_TOP_TITLE = HudControlTransform(offsetYDp = -15f)
-        val DEFAULT_TOP_ACTIONS = HudControlTransform(scale = 0.93f, offsetYDp = -15f)
-        val DEFAULT_TOOL_ROW = HudControlTransform(scale = 0.93f, offsetXDp = 35f, offsetYDp = 34f)
+        val DEFAULT_TOP_ACTIONS = HudControlTransform(scale = 1.0f, offsetYDp = -15f)
+        val DEFAULT_TOOL_ROW = HudControlTransform(scale = 1.0f, offsetXDp = 35f, offsetYDp = 34f)
         val DEFAULT_PROGRESS_BAR = HudControlTransform(offsetYDp = 20f, widthFactor = 1.08f)
         val DEFAULT_LOCK = HudControlTransform(offsetXDp = 23f)
         val DEFAULT_ASPECT = HudControlTransform(offsetXDp = -23f)
-        val DEFAULT_START_OVER = HudControlTransform(scale = 0.87f, offsetXDp = -5f, offsetYDp = 86f)
+        val DEFAULT_START_OVER = HudControlTransform(scale = 0.87f, offsetXDp = -5f, offsetYDp = 77f)
 
         val DEFAULT = PlayerHudLayout(
             topTitle = DEFAULT_TOP_TITLE,

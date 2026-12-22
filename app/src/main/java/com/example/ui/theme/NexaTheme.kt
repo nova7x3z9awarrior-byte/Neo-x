@@ -128,14 +128,9 @@ fun NexaFolderIcon(
     colorIndex: Int = 0,
     modifier: Modifier = Modifier.size(50.dp)
 ) {
-    val pair = remember(colorIndex, highlighted, accentColor) {
+    val pair = remember(colorIndex) {
         val safeIdx = abs(colorIndex) % FolderGradientPairs.size
-        val base = FolderGradientPairs[safeIdx]
-        if (highlighted) {
-            accentColor to accentColor.copy(alpha = 0.72f)
-        } else {
-            base
-        }
+        FolderGradientPairs[safeIdx]
     }
 
     Canvas(modifier = modifier) {
@@ -375,7 +370,7 @@ fun NexaSelectionCheckbox(
 }
 
 /**
- * Folder-with-lock outline vector icon matching selection header screenshot.
+ * Sleek modern rounded padlock icon for Private Vault actions in selection header.
  */
 @Composable
 fun NexaFolderLockIcon(
@@ -385,42 +380,43 @@ fun NexaFolderLockIcon(
     Canvas(modifier = modifier) {
         val sx = size.width / 24f
         val sy = size.height / 24f
-        val stroke = 1.9f * sx
+        val stroke = 1.85f * sx
+        val strokeStyle = Stroke(width = stroke, cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
 
-        val folderPath = Path().apply {
-            moveTo(2.4f * sx, 6.2f * sy)
-            quadraticTo(2.4f * sx, 4.4f * sy, 4.2f * sx, 4.4f * sy)
-            lineTo(9.0f * sx, 4.4f * sy)
-            lineTo(11.1f * sx, 6.7f * sy)
-            lineTo(19.8f * sx, 6.7f * sy)
-            quadraticTo(21.6f * sx, 6.7f * sy, 21.6f * sx, 8.5f * sy)
-            lineTo(21.6f * sx, 17.8f * sy)
-            quadraticTo(21.6f * sx, 19.6f * sy, 19.8f * sx, 19.6f * sy)
-            lineTo(4.2f * sx, 19.6f * sy)
-            quadraticTo(2.4f * sx, 19.6f * sy, 2.4f * sx, 17.8f * sy)
-            close()
+        // Padlock shackle
+        val shackle = Path().apply {
+            moveTo(7.8f * sx, 10.6f * sy)
+            lineTo(7.8f * sx, 7.6f * sy)
+            cubicTo(
+                7.8f * sx, 4.9f * sy,
+                16.2f * sx, 4.9f * sy,
+                16.2f * sx, 7.6f * sy
+            )
+            lineTo(16.2f * sx, 10.6f * sy)
         }
-        drawPath(
-            folderPath,
-            color = tint,
-            style = Stroke(width = stroke, cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
-        )
+        drawPath(shackle, color = tint, style = strokeStyle)
 
-        // Solid lock body + crisp arch in lower-right inside folder
+        // Rounded padlock body
         drawRoundRect(
             color = tint,
-            topLeft = Offset(13.0f * sx, 12.8f * sy),
-            size = Size(5.8f * sx, 4.4f * sy),
-            cornerRadius = CornerRadius(1.0f * sx, 1.0f * sy)
+            topLeft = Offset(4.8f * sx, 10.4f * sy),
+            size = Size(14.4f * sx, 10.0f * sy),
+            cornerRadius = CornerRadius(3.2f * sx, 3.2f * sy),
+            style = strokeStyle
         )
-        drawArc(
+
+        // Centered keyhole dot + stem
+        drawCircle(
             color = tint,
-            startAngle = 180f,
-            sweepAngle = 180f,
-            useCenter = false,
-            topLeft = Offset(14.15f * sx, 9.9f * sy),
-            size = Size(3.5f * sx, 3.8f * sy),
-            style = Stroke(width = 1.45f * sx, cap = StrokeCap.Round)
+            radius = 1.25f * sx,
+            center = Offset(12.0f * sx, 14.5f * sy)
+        )
+        drawLine(
+            color = tint,
+            start = Offset(12.0f * sx, 15.2f * sy),
+            end = Offset(12.0f * sx, 17.2f * sy),
+            strokeWidth = 1.55f * sx,
+            cap = StrokeCap.Round
         )
     }
 }

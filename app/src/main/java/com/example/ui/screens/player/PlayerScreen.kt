@@ -1127,12 +1127,13 @@ fun PlayerScreen(
         val effectiveStartOverTranslationXDp = if (isLandscapeScreen) {
             startOverT.offsetXDp
         } else {
-            startOverT.offsetXDp.coerceIn(-4f, 8f)
+            startOverT.offsetXDp.coerceIn(-2f, 6f)
         }
+        val portraitToolShiftDp = (activeHudLayout.toolRow.offsetYDp * 0.72f).coerceIn(-24f, 26f)
         val effectiveStartOverTranslationYDp = when {
             !isOsdShowing -> minOf(startOverT.offsetYDp, 6f)
             isLandscapeScreen -> startOverT.offsetYDp
-            else -> minOf(startOverT.offsetYDp, 12f)
+            else -> (portraitToolShiftDp - 6f).coerceIn(-16f, 22f)
         }
         val showStartOverNow = !isLocked && !isInPipMode && (
             (showStartOverPill && activeSheet == ActivePlayerSheet.NONE) || isCustomizingHud

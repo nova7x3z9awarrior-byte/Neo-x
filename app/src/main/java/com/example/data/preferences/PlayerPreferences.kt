@@ -182,7 +182,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         val WATCH_TIME_JSON = stringPreferencesKey("daily_watch_time_json")
         val VIDEO_AUDIO_TRACKS_JSON = stringPreferencesKey("video_audio_tracks_json")
         val VIDEO_SUB_TRACKS_JSON = stringPreferencesKey("video_sub_tracks_json")
-        val PLAYER_HUD_LAYOUT_JSON = stringPreferencesKey("player_hud_layout_v4_json")
+        val PLAYER_HUD_LAYOUT_JSON = stringPreferencesKey("player_hud_layout_v5_json")
         val DEMO_DISMISSED = booleanPreferencesKey("demo_dismissed")
     }
 

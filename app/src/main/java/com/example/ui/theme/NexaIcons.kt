@@ -239,8 +239,7 @@ fun NexaSettingsGearIcon(
 }
 
 /**
- * Crisp minimalist Trash icon matching the user's multi-select header screenshot
- * (clean lid + handle bar + outlined rectangular bin, no inner vertical slats).
+ * Modern minimalist Trash icon (tapered rounded bin, arched handle, delicate inner slats).
  */
 @Composable
 fun NexaTrashIcon(
@@ -250,34 +249,87 @@ fun NexaTrashIcon(
     Canvas(modifier = modifier) {
         val sx = size.width / 24f
         val sy = size.height / 24f
-        val stroke = 1.95f * sx
+        val stroke = 1.85f * sx
         val strokeStyle = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-        // Top handle
+        // Lid bar
         drawLine(
             color = tint,
-            start = Offset(9f * sx, 4.2f * sy),
-            end = Offset(15f * sx, 4.2f * sy),
+            start = Offset(4.2f * sx, 6.8f * sy),
+            end = Offset(19.8f * sx, 6.8f * sy),
             strokeWidth = stroke,
             cap = StrokeCap.Round
         )
-        // Wide lid bar
-        drawLine(
-            color = tint,
-            start = Offset(4.5f * sx, 7.2f * sy),
-            end = Offset(19.5f * sx, 7.2f * sy),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round
-        )
-        // Open-top rectangular bin with rounded bottom corners
+        // Rounded top handle arch
+        val handle = Path().apply {
+            moveTo(9.0f * sx, 6.8f * sy)
+            lineTo(9.0f * sx, 4.9f * sy)
+            quadraticTo(9.0f * sx, 3.6f * sy, 10.3f * sx, 3.6f * sy)
+            lineTo(13.7f * sx, 3.6f * sy)
+            quadraticTo(15.0f * sx, 3.6f * sy, 15.0f * sx, 4.9f * sy)
+            lineTo(15.0f * sx, 6.8f * sy)
+        }
+        drawPath(handle, color = tint, style = strokeStyle)
+
+        // Slightly tapered rounded bin
         val bin = Path().apply {
-            moveTo(6.5f * sx, 7.5f * sy)
-            lineTo(6.5f * sx, 18.2f * sy)
-            quadraticTo(6.5f * sx, 20f * sy, 8.3f * sx, 20f * sy)
-            lineTo(15.7f * sx, 20f * sy)
-            quadraticTo(17.5f * sx, 20f * sy, 17.5f * sx, 18.2f * sy)
-            lineTo(17.5f * sx, 7.5f * sy)
+            moveTo(6.0f * sx, 6.8f * sy)
+            lineTo(6.9f * sx, 18.4f * sy)
+            quadraticTo(7.05f * sx, 20.2f * sy, 8.85f * sx, 20.2f * sy)
+            lineTo(15.15f * sx, 20.2f * sy)
+            quadraticTo(16.95f * sx, 20.2f * sy, 17.1f * sx, 18.4f * sy)
+            lineTo(18.0f * sx, 6.8f * sy)
         }
         drawPath(bin, color = tint, style = strokeStyle)
+
+        // Subtle inner vertical lines
+        drawLine(
+            color = tint,
+            start = Offset(10.2f * sx, 11.0f * sy),
+            end = Offset(10.45f * sx, 16.4f * sy),
+            strokeWidth = 1.6f * sx,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(13.8f * sx, 11.0f * sy),
+            end = Offset(13.55f * sx, 16.4f * sy),
+            strokeWidth = 1.6f * sx,
+            cap = StrokeCap.Round
+        )
     }
 }
+
+/**
+ * Clean Search magnifying-glass icon with a compact shorter handle.
+ */
+@Composable
+fun NexaSearchIcon(
+    tint: Color,
+    modifier: Modifier = Modifier.size(22.dp)
+) {
+    Canvas(modifier = modifier) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val stroke = 2.0f * sx
+        val cx = 10.8f * sx
+        val cy = 10.8f * sy
+        val radius = 6.4f * sx
+
+        drawCircle(
+            color = tint,
+            radius = radius,
+            center = Offset(cx, cy),
+            style = Stroke(width = stroke)
+        )
+        // Compact short handle starting cleanly at outer circle edge (45 deg)
+        drawLine(
+            color = tint,
+            start = Offset((10.8f + 4.7f) * sx, (10.8f + 4.7f) * sy),
+            end = Offset((10.8f + 7.2f) * sx, (10.8f + 7.2f) * sy),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}
+

@@ -93,6 +93,7 @@ import com.example.ui.components.NexaBottomSheetDialog
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaPillSwitch
 import com.example.ui.theme.NexaSelectionCheckbox
+import com.example.ui.theme.NexaSearchIcon
 import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.onAccentColor
 import com.example.utils.formatDurationMs
@@ -271,10 +272,9 @@ fun PrivateVaultScreen(
                             },
                             modifier = Modifier.testTag("vault_search_toggle_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = "Search vault",
-                                tint = if (searchExpanded) accentColor else palette.inkPrimary
+                            NexaSearchIcon(
+                                tint = if (searchExpanded) accentColor else palette.inkPrimary,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                         IconButton(
@@ -401,7 +401,7 @@ fun PrivateVaultScreen(
                             .padding(start = 14.dp, end = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Search, contentDescription = "Search vault", tint = palette.inkSecondary, modifier = Modifier.size(18.dp))
+                        NexaSearchIcon(tint = palette.inkSecondary, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(10.dp))
                         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                             if (vaultSearchQuery.isEmpty()) {
@@ -875,15 +875,6 @@ fun PrivateVaultScreen(
     actionItem?.let { item ->
         VaultItemActionSheet(
             item = item,
-            accentColor = accentColor,
-            onPlay = {
-                actionItem = null
-                onPlayVaultVideo(item)
-            },
-            onPlayInBackground = {
-                actionItem = null
-                onPlayVaultVideoBackground(item)
-            },
             onRestore = {
                 actionItem = null
                 onRestoreVaultVideo(item)
@@ -961,9 +952,6 @@ fun PrivateVaultScreen(
 @Composable
 private fun VaultItemActionSheet(
     item: VaultVideoEntity,
-    accentColor: Color,
-    onPlay: () -> Unit,
-    onPlayInBackground: () -> Unit,
     onRestore: () -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit
@@ -986,7 +974,7 @@ private fun VaultItemActionSheet(
         horizontalPadding = 20.dp,
         topPadding = 12.dp,
         bottomPadding = 6.dp,
-        bottomInsetExtra = 6.dp,
+        bottomInsetExtra = 4.dp,
         testTag = "vault_item_action_sheet"
     ) {
         Box(
@@ -1028,8 +1016,6 @@ private fun VaultItemActionSheet(
         HorizontalDivider(color = palette.lineSubtle, thickness = 0.8.dp)
         Spacer(modifier = Modifier.height(6.dp))
 
-        VaultSheetActionRow(Icons.Rounded.PlayArrow, "Play", palette.inkPrimary, accentColor, onPlay)
-        VaultSheetActionRow(Icons.Rounded.Headphones, "Play in background", palette.inkSilver, palette.inkSilver, onPlayInBackground)
         VaultSheetActionRow(Icons.Rounded.LockOpen, "Unlock & Restore", palette.inkSilver, palette.inkSilver, onRestore)
         VaultSheetActionRow(Icons.Rounded.DeleteForever, "Delete Permanently", palette.danger, palette.danger, onDelete)
     }
@@ -1528,7 +1514,7 @@ private fun VaultLibraryPickerSheet(
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.Search, contentDescription = null, tint = palette.inkSecondary, modifier = Modifier.size(16.dp))
+                NexaSearchIcon(tint = palette.inkSecondary, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     if (search.isEmpty()) {

@@ -154,7 +154,13 @@ class MainActivity : FragmentActivity() {
             val latestIsInPip by rememberUpdatedState(isInPipMode)
             val latestAppLockEnabled by rememberUpdatedState(settings.appLockEnabled)
 
-            // Handle Scoped Storage pending-delete dialog for Move-to-Vault with immediate rollback on cancel
+            LaunchedEffect(viewModel) {
+                viewModel.uiMessage.collect { message ->
+                    android.widget.Toast.makeText(this@MainActivity, message, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            // Handle Scoped Storage pending-delete dialog for Move-to-Vault and Permanent Delete
             val pendingDeletePrompt by viewModel.pendingDeletePrompt.collectAsStateWithLifecycle()
             var activeDeleteRequest by remember { mutableStateOf<PendingDeletePrompt?>(null) }
 
@@ -163,12 +169,22 @@ class MainActivity : FragmentActivity() {
             ) { result ->
                 val req = activeDeleteRequest
                 activeDeleteRequest = null
-                if (req != null) {
-                    if (result.resultCode == Activity.RESULT_OK) {
-                        viewModel.confirmPendingVaultMove(req)
-                    } else {
-                        viewModel.rollbackPendingVaultMove(req)
+                when (req) {
+                    is PendingDeletePrompt.VaultMove -> {
+                        if (result.resultCode == Activity.RESULT_OK) {
+                            viewModel.confirmPendingVaultMove(req)
+                        } else {
+                            viewModel.rollbackPendingVaultMove(req)
+                        }
                     }
+                    is PendingDeletePrompt.PermanentDelete -> {
+                        if (result.resultCode == Activity.RESULT_OK) {
+                            viewModel.confirmPendingPermanentDelete(req)
+                        } else {
+                            viewModel.cancelPendingPermanentDelete()
+                        }
+                    }
+                    null -> Unit
                 }
             }
 
@@ -180,7 +196,10 @@ class MainActivity : FragmentActivity() {
                     deleteSenderLauncher.launch(IntentSenderRequest.Builder(req.intentSender).build())
                 }.onFailure {
                     activeDeleteRequest = null
-                    viewModel.rollbackPendingVaultMove(req)
+                    when (req) {
+                        is PendingDeletePrompt.VaultMove -> viewModel.rollbackPendingVaultMove(req)
+                        is PendingDeletePrompt.PermanentDelete -> viewModel.cancelPendingPermanentDelete()
+                    }
                 }
             }
 
@@ -706,6 +725,7 @@ private fun MainShell(
                     onAddVideosToPlaylist = viewModel::addVideosToPlaylist,
                     onRemoveVideoFromPlaylist = viewModel::removeVideoFromPlaylist,
                     onOpenVault = {
+                        viewModel.lockVault()
                         navController.navigate(KinoXRoutes.VAULT) { launchSingleTop = true }
                     },
                     onSearchQueryChange = viewModel::setSearchQuery,
@@ -729,8 +749,9 @@ private fun MainShell(
                     onToggleFavorite = viewModel::toggleFavorite,
                     onMoveVideosToVault = { videos ->
                         if (videos.isNotEmpty()) {
-                            if (!settings.hasVaultPin || isVaultLocked) {
+                            if (!settings.hasVaultPin) {
                                 viewModel.queuePendingVaultVideos(videos)
+                                viewModel.lockVault()
                                 navController.navigate(KinoXRoutes.VAULT) { launchSingleTop = true }
                             } else {
                                 viewModel.moveVideosToVault(videos)
@@ -740,7 +761,6 @@ private fun MainShell(
                     onRemoveVideo = viewModel::deleteVideoEntry,
                     onHideVideos = viewModel::hideVideos,
                     onDeleteVideosBatch = viewModel::deleteVideosBatch,
-                    onSelectFolderViewSize = viewModel::setFolderViewSize,
                     onChangeHomeShowAllVideos = viewModel::updateHomeShowAllVideos,
                     onChangeSortOrder = viewModel::updateSortOrder,
                     onOpenSettings = {
@@ -763,6 +783,7 @@ private fun MainShell(
                     hasVaultPin = settings.hasVaultPin,
                     accentColor = accentColor,
                     onOpenVault = {
+                        viewModel.lockVault()
                         navController.navigate(KinoXRoutes.VAULT) { launchSingleTop = true }
                     },
                     onOpenQuickFilter = { filter ->

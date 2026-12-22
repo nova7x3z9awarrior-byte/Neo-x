@@ -61,6 +61,7 @@ internal data class SettingsPickerModel(
     val title: String,
     val options: List<String>,
     val selectedIndex: Int,
+    val optionColors: List<Color>? = null,
     val onCommit: (Int) -> Unit
 )
 
@@ -325,7 +326,8 @@ internal fun SettingsPickerBottomSheet(
         cornerRadius = 24.dp,
         horizontalPadding = 16.dp,
         topPadding = 10.dp,
-        bottomPadding = 20.dp
+        bottomPadding = 8.dp,
+        bottomInsetExtra = 6.dp
     ) {
         Box(
             modifier = Modifier
@@ -382,6 +384,7 @@ internal fun SettingsPickerBottomSheet(
         ) {
             model.options.forEachIndexed { idx, label ->
                 val selected = idx == tempIndex
+                val swatch = model.optionColors?.getOrNull(idx)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -391,6 +394,16 @@ internal fun SettingsPickerBottomSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    if (swatch != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(swatch)
+                                .border(1.dp, palette.borderPopover, CircleShape)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                    }
                     Text(
                         text = label,
                         fontFamily = InterFamily,
@@ -454,7 +467,8 @@ internal fun SafFoldersManageSheet(
         cornerRadius = 24.dp,
         horizontalPadding = 18.dp,
         topPadding = 10.dp,
-        bottomPadding = 20.dp
+        bottomPadding = 8.dp,
+        bottomInsetExtra = 6.dp
     ) {
         Box(
             modifier = Modifier
@@ -605,7 +619,8 @@ internal fun SettingsInfoBottomSheet(
         cornerRadius = 24.dp,
         horizontalPadding = 18.dp,
         topPadding = 10.dp,
-        bottomPadding = 20.dp
+        bottomPadding = 8.dp,
+        bottomInsetExtra = 6.dp
     ) {
         Box(
             modifier = Modifier

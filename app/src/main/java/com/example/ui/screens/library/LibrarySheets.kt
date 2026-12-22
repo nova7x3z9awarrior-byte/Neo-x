@@ -102,6 +102,8 @@ internal fun LibrarySortBottomSheet(
         sheetBackground = palette.surfaceElevated,
         isDark = palette.isDark,
         onDismiss = onDismiss,
+        bottomPadding = 8.dp,
+        bottomInsetExtra = 6.dp,
         testTag = "library_sort_sheet"
     ) {
         Box(
@@ -229,7 +231,7 @@ internal fun ItemActionBottomSheet(
         horizontalPadding = 20.dp,
         topPadding = 12.dp,
         bottomPadding = 6.dp,
-        bottomInsetExtra = 6.dp,
+        bottomInsetExtra = 4.dp,
         testTag = "item_action_sheet"
     ) {
         Box(
@@ -410,7 +412,9 @@ internal fun RenameItemDialog(
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it },
-                singleLine = true,
+                singleLine = false,
+                minLines = 1,
+                maxLines = 5,
                 label = { Text("Title", fontFamily = InterFamily) },
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = accentColor,
@@ -440,8 +444,9 @@ internal fun RenameItemDialog(
                     textColor = onAccentColor(accentColor),
                     borderColor = Color.Transparent,
                     onClick = {
-                        if (input.isNotBlank()) {
-                            onSave(input.trim())
+                        val cleaned = input.replace("\n", " ").trim()
+                        if (cleaned.isNotEmpty()) {
+                            onSave(cleaned)
                             onDismiss()
                         }
                     }
@@ -454,10 +459,15 @@ internal fun RenameItemDialog(
 @Composable
 internal fun DeleteConfirmDialog(
     message: String,
+    title: String = "Delete",
+    confirmLabel: String = "Delete",
+    confirmColor: Color? = null,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val palette = NexaTheme.colors
+    val buttonColor = confirmColor ?: palette.danger
+    val buttonTextColor = if (confirmColor == null) Color.White else onAccentColor(buttonColor)
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -467,7 +477,7 @@ internal fun DeleteConfirmDialog(
                 .padding(22.dp)
         ) {
             Text(
-                text = "Delete",
+                text = title,
                 fontFamily = InterFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 20.sp,
@@ -494,9 +504,9 @@ internal fun DeleteConfirmDialog(
                     onClick = onDismiss
                 )
                 DialogPillButton(
-                    label = "Delete",
-                    backgroundColor = palette.danger,
-                    textColor = Color.White,
+                    label = confirmLabel,
+                    backgroundColor = buttonColor,
+                    textColor = buttonTextColor,
                     borderColor = Color.Transparent,
                     onClick = {
                         onConfirm()

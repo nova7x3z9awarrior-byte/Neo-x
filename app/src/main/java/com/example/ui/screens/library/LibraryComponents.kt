@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +56,7 @@ import com.example.player.HomeQuickFilter
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaFolderPermissionIcon
 import com.example.ui.theme.NexaQuickFilterIcon
+import com.example.ui.theme.NexaSearchIcon
 import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.onAccentColor
 
@@ -90,13 +90,13 @@ internal fun QuickFilterStrip(
             .fillMaxWidth()
             .testTag("quick_filter_strip")
     ) {
-        items(items, key = { it.first.name }) { (filter, accentIconWhenIdle) ->
+        items(items, key = { it.first.name }) { (filter, _) ->
             val selected = activeFilter == filter
             QuickFilterTile(
                 filter = filter,
                 label = filter.label,
                 selected = selected,
-                iconTint = if (selected || accentIconWhenIdle) accentColor else palette.inkSilver,
+                iconTint = if (selected) accentColor else palette.inkSilver,
                 accentColor = accentColor,
                 onClick = { onSelect(filter) }
             )
@@ -190,9 +190,7 @@ internal fun SearchPillBar(
             .padding(start = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            Icons.Rounded.Search,
-            contentDescription = "Search",
+        NexaSearchIcon(
             tint = palette.inkSecondary,
             modifier = Modifier.size(18.dp)
         )
