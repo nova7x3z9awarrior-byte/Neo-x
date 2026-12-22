@@ -35,16 +35,20 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 
 data class VaultLockoutState(
     val failedAttempts: Int = 0,
+    val recoveryFailedAttempts: Int = 0,
     val lockoutUntilWallMs: Long = 0L,
     val lockoutUntilElapsedMs: Long = 0L
 )
 
 data class PlayerSettings(
-    val themeMode: ThemeMode = ThemeMode.DARK,
-    val accentPreset: AccentPreset = AccentPreset.ACID_LIME,
+    val themeMode: ThemeMode = ThemeMode.ADAPTIVE,
+    val accentPreset: AccentPreset = AccentPreset.INDIGO,
     val appLockEnabled: Boolean = false,
+    val hasAppLockPin: Boolean = false,
     val vaultBiometricEnabled: Boolean = false,
     val hasRecoverySecret: Boolean = false,
+    val pipAutoEnabled: Boolean = true,
+    val pipPermissionPromptHandled: Boolean = false,
     val vaultSortOrder: SortOrder = SortOrder.DATE_DESC,
     val homeShowAllVideos: Boolean = false,
     val detailedVideoBadges: Boolean = false,
@@ -174,8 +178,17 @@ class PlayerPreferencesRepository(private val context: Context) {
         val VAULT_WRAPPED_KEY = stringPreferencesKey("vault_wrapped_key")
         val VAULT_KEY_IV = stringPreferencesKey("vault_key_iv")
         val VAULT_FAILED_ATTEMPTS = intPreferencesKey("vault_failed_attempts")
+        val VAULT_RECOVERY_FAILED_ATTEMPTS = intPreferencesKey("vault_recovery_failed_attempts")
         val VAULT_LOCKOUT_UNTIL_MS = longPreferencesKey("vault_lockout_until_ms")
         val VAULT_LOCKOUT_UNTIL_ELAPSED_MS = longPreferencesKey("vault_lockout_until_elapsed_ms")
+        val APP_LOCK_PIN_HASH = stringPreferencesKey("app_lock_pin_hash")
+        val APP_LOCK_PIN_SALT = stringPreferencesKey("app_lock_pin_salt")
+        val APP_LOCK_PIN_ITERATIONS = intPreferencesKey("app_lock_pin_iterations")
+        val APP_LOCK_FAILED_ATTEMPTS = intPreferencesKey("app_lock_failed_attempts")
+        val APP_LOCK_LOCKOUT_UNTIL_MS = longPreferencesKey("app_lock_lockout_until_ms")
+        val APP_LOCK_LOCKOUT_UNTIL_ELAPSED_MS = longPreferencesKey("app_lock_lockout_until_elapsed_ms")
+        val PIP_AUTO_ENABLED = booleanPreferencesKey("pip_auto_enabled")
+        val PIP_PERMISSION_PROMPT_HANDLED = booleanPreferencesKey("pip_permission_prompt_handled")
         val HIDDEN_VIDEO_URIS = stringSetPreferencesKey("hidden_video_uris")
         val HIDDEN_FOLDER_URIS = stringSetPreferencesKey("hidden_folder_uris")
         val RENAMED_TITLES_JSON = stringPreferencesKey("renamed_titles_json")
@@ -194,18 +207,21 @@ class PlayerPreferencesRepository(private val context: Context) {
         val savedAccent = prefs[Keys.ACCENT_PRESET]
         val accentPreset = savedAccent
             ?.let { runCatching { AccentPreset.valueOf(it) }.getOrNull() }
-            ?: AccentPreset.ACID_LIME
+            ?: AccentPreset.INDIGO
 
         val themeMode = prefs[Keys.THEME_MODE]
             ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
-            ?: ThemeMode.DARK
+            ?: ThemeMode.ADAPTIVE
 
         PlayerSettings(
             themeMode = themeMode,
             accentPreset = accentPreset,
             appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: false,
+            hasAppLockPin = !prefs[Keys.APP_LOCK_PIN_HASH].isNullOrBlank(),
             vaultBiometricEnabled = prefs[Keys.VAULT_BIO_ENABLED] ?: false,
             hasRecoverySecret = !prefs[Keys.VAULT_RECOVERY_HASH].isNullOrBlank(),
+            pipAutoEnabled = prefs[Keys.PIP_AUTO_ENABLED] ?: true,
+            pipPermissionPromptHandled = prefs[Keys.PIP_PERMISSION_PROMPT_HANDLED] ?: false,
             vaultSortOrder = prefs[Keys.VAULT_SORT_ORDER]?.let { runCatching { SortOrder.valueOf(it) }.getOrNull() } ?: SortOrder.DATE_DESC,
             homeShowAllVideos = prefs[Keys.HOME_SHOW_ALL_VIDEOS] ?: false,
             detailedVideoBadges = prefs[Keys.DETAILED_VIDEO_BADGES] ?: false,
@@ -278,6 +294,10 @@ class PlayerPreferencesRepository(private val context: Context) {
     suspend fun setAccentPreset(preset: AccentPreset) = update { it[Keys.ACCENT_PRESET] = preset.name }
     suspend fun setAppLockEnabled(enabled: Boolean) = update { it[Keys.APP_LOCK_ENABLED] = enabled }
     suspend fun setVaultBiometricEnabled(enabled: Boolean) = update { it[Keys.VAULT_BIO_ENABLED] = enabled }
+    suspend fun setPipAutoEnabled(enabled: Boolean) = update { it[Keys.PIP_AUTO_ENABLED] = enabled }
+    suspend fun setPipPermissionPromptHandled(handled: Boolean) = update {
+        it[Keys.PIP_PERMISSION_PROMPT_HANDLED] = handled
+    }
     suspend fun setVaultSortOrder(order: SortOrder) = update { it[Keys.VAULT_SORT_ORDER] = order.name }
     suspend fun setDetailedVideoBadges(enabled: Boolean) = update { it[Keys.DETAILED_VIDEO_BADGES] = enabled }
     suspend fun setShowRemainingTime(show: Boolean) = update { it[Keys.SHOW_REMAINING_TIME] = show }
@@ -434,8 +454,8 @@ class PlayerPreferencesRepository(private val context: Context) {
     }
 
     suspend fun resetUiPreferencesToDefaults() = update {
-        it[Keys.THEME_MODE] = ThemeMode.DARK.name
-        it[Keys.ACCENT_PRESET] = AccentPreset.ACID_LIME.name
+        it[Keys.THEME_MODE] = ThemeMode.ADAPTIVE.name
+        it[Keys.ACCENT_PRESET] = AccentPreset.INDIGO.name
         it[Keys.DETAILED_VIDEO_BADGES] = false
         it[Keys.SHOW_REMAINING_TIME] = true
         it[Keys.BACKGROUND_AUDIO] = false
@@ -524,6 +544,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         val prefs = context.dataStore.data.first()
         return VaultLockoutState(
             failedAttempts = prefs[Keys.VAULT_FAILED_ATTEMPTS] ?: 0,
+            recoveryFailedAttempts = prefs[Keys.VAULT_RECOVERY_FAILED_ATTEMPTS] ?: 0,
             lockoutUntilWallMs = prefs[Keys.VAULT_LOCKOUT_UNTIL_MS] ?: 0L,
             lockoutUntilElapsedMs = prefs[Keys.VAULT_LOCKOUT_UNTIL_ELAPSED_MS] ?: 0L
         )
@@ -532,11 +553,48 @@ class PlayerPreferencesRepository(private val context: Context) {
     suspend fun saveVaultLockoutState(
         attempts: Int,
         lockoutUntilWallMs: Long,
-        lockoutUntilElapsedMs: Long
+        lockoutUntilElapsedMs: Long,
+        recoveryAttempts: Int = 0
     ) = update {
         it[Keys.VAULT_FAILED_ATTEMPTS] = attempts
+        it[Keys.VAULT_RECOVERY_FAILED_ATTEMPTS] = recoveryAttempts
         it[Keys.VAULT_LOCKOUT_UNTIL_MS] = lockoutUntilWallMs
         it[Keys.VAULT_LOCKOUT_UNTIL_ELAPSED_MS] = lockoutUntilElapsedMs
+    }
+
+    suspend fun getAppLockCredentials(): Pair<String, String> {
+        val prefs = context.dataStore.data.first()
+        return prefs[Keys.APP_LOCK_PIN_HASH].orEmpty() to prefs[Keys.APP_LOCK_PIN_SALT].orEmpty()
+    }
+
+    suspend fun getAppLockPinIterations(): Int {
+        val prefs = context.dataStore.data.first()
+        return prefs[Keys.APP_LOCK_PIN_ITERATIONS] ?: 65_536
+    }
+
+    suspend fun saveAppLockPinHash(hashBase64: String, saltBase64: String, iterations: Int = 65_536) = update {
+        it[Keys.APP_LOCK_PIN_HASH] = hashBase64
+        it[Keys.APP_LOCK_PIN_SALT] = saltBase64
+        it[Keys.APP_LOCK_PIN_ITERATIONS] = iterations
+    }
+
+    suspend fun getAppLockLockoutState(): VaultLockoutState {
+        val prefs = context.dataStore.data.first()
+        return VaultLockoutState(
+            failedAttempts = prefs[Keys.APP_LOCK_FAILED_ATTEMPTS] ?: 0,
+            lockoutUntilWallMs = prefs[Keys.APP_LOCK_LOCKOUT_UNTIL_MS] ?: 0L,
+            lockoutUntilElapsedMs = prefs[Keys.APP_LOCK_LOCKOUT_UNTIL_ELAPSED_MS] ?: 0L
+        )
+    }
+
+    suspend fun saveAppLockLockoutState(
+        attempts: Int,
+        lockoutUntilWallMs: Long,
+        lockoutUntilElapsedMs: Long
+    ) = update {
+        it[Keys.APP_LOCK_FAILED_ATTEMPTS] = attempts
+        it[Keys.APP_LOCK_LOCKOUT_UNTIL_MS] = lockoutUntilWallMs
+        it[Keys.APP_LOCK_LOCKOUT_UNTIL_ELAPSED_MS] = lockoutUntilElapsedMs
     }
 
     suspend fun getHiddenVideoUris(): Set<String> {

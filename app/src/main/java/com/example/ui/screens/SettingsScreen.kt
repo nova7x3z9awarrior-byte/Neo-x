@@ -22,13 +22,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DisplaySettings
 import androidx.compose.material.icons.rounded.Folder
@@ -80,6 +77,7 @@ import com.example.player.VideoOrientationMode
 import com.example.ui.KinoXViewModel
 import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.InterFamily
+import com.example.ui.theme.NexaBackChevronIcon
 import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.ThemeMode
 import kotlin.math.abs
@@ -111,6 +109,14 @@ private enum class SettingsInfoSheet {
     SAF_FOLDERS,
     PRIVACY_POLICY,
     OFFLINE_ENGINE
+}
+
+private enum class AppLockPinDialogMode {
+    NONE,
+    SET_NEW_FOR_ENABLE,
+    VERIFY_FOR_DISABLE,
+    VERIFY_FOR_CHANGE,
+    SET_OR_CHANGE_BACKUP
 }
 
 private val SubtitleColorHtmlPresets = listOf(
@@ -160,6 +166,10 @@ fun SettingsScreen(
     var pendingVaultBioToggle by remember { mutableStateOf<Boolean?>(null) }
     var vaultBioPinInput by remember { mutableStateOf("") }
     var vaultBioPinError by remember { mutableStateOf<String?>(null) }
+    var appLockPinDialogMode by remember { mutableStateOf(AppLockPinDialogMode.NONE) }
+    var appLockPinInput by remember { mutableStateOf("") }
+    var appLockConfirmPinInput by remember { mutableStateOf("") }
+    var appLockPinError by remember { mutableStateOf<String?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isStatusError by remember { mutableStateOf(false) }
 
@@ -235,7 +245,7 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(palette.bgPlain)
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -243,10 +253,9 @@ fun SettingsScreen(
             ) {
                 if (onBack != null) {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back_button")) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = palette.inkPrimary
+                        NexaBackChevronIcon(
+                            tint = palette.inkPrimary,
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }
@@ -254,11 +263,11 @@ fun SettingsScreen(
                     text = "Settings",
                     fontFamily = InterFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
+                    fontSize = 23.sp,
                     color = palette.inkPrimary,
                     modifier = Modifier
                         .weight(1f)
-                        .padding(start = if (onBack == null) 4.dp else 2.dp)
+                        .padding(start = if (onBack == null) 4.dp else 4.dp)
                 )
                 TextButton(
                     onClick = { showResetDialog = true },
@@ -268,41 +277,41 @@ fun SettingsScreen(
                         text = "Reset",
                         fontFamily = InterFamily,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.5.sp,
+                        fontSize = 15.sp,
                         color = accentColor
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(42.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .background(palette.pillBg)
                     .border(
                         width = 1.dp,
                         color = if (searchFocused) accentColor else palette.borderPopover,
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(14.dp)
                     )
-                    .padding(start = 12.dp, end = 6.dp),
+                    .padding(start = 14.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Search,
                     contentDescription = "Search settings",
                     tint = palette.inkSecondary,
-                    modifier = Modifier.size(17.dp)
+                    modifier = Modifier.size(20.dp)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(10.dp))
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     if (searchQuery.isEmpty()) {
                         Text(
                             text = "Search settings...",
                             fontFamily = InterFamily,
-                            fontSize = 13.5.sp,
+                            fontSize = 15.sp,
                             color = palette.inkSecondary
                         )
                     }
@@ -313,7 +322,7 @@ fun SettingsScreen(
                         cursorBrush = SolidColor(accentColor),
                         textStyle = TextStyle(
                             fontFamily = InterFamily,
-                            fontSize = 13.5.sp,
+                            fontSize = 15.sp,
                             color = palette.inkPrimary
                         ),
                         modifier = Modifier
@@ -328,7 +337,7 @@ fun SettingsScreen(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = "Clear search",
                             tint = palette.inkSecondary,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -457,7 +466,8 @@ fun SettingsScreen(
             val showAccent = matches("display", "interface", "accent", "color", "lime", "orange", "blue", "cyan", "violet", "rose")
             val showOrient = matches("display", "interface", "screen orientation", "rotate", "portrait", "landscape", "sensor")
             val showRemaining = matches("display", "interface", "show remaining time", "countdown", "duration")
-            if (showTheme || showAccent || showOrient || showRemaining) {
+            val showAutoPip = matches("display", "interface", "picture-in-picture", "pip", "auto", "home")
+            if (showTheme || showAccent || showOrient || showRemaining || showAutoPip) {
                 anySectionMatched = true
                 item { SettingsSectionHeader("Display & Interface") }
                 if (showTheme) {
@@ -491,30 +501,6 @@ fun SettingsScreen(
                             onClick = { activePicker = SettingsPickerKey.ACCENT_COLOR },
                             testTag = "setting_accent_color"
                         )
-                        LazyRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(start = 64.dp, end = 16.dp, bottom = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            items(AccentPreset.entries, key = { it.name }) { preset ->
-                                val selected = preset == settings.accentPreset
-                                Box(
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(preset.color)
-                                        .border(
-                                            width = if (selected) 2.5.dp else 0.dp,
-                                            color = if (selected) palette.inkPrimary else Color.Transparent,
-                                            shape = CircleShape
-                                        )
-                                        .clickable { viewModel.updateAccent(preset) }
-                                        .testTag("accent_swatch_${preset.name.lowercase()}")
-                                )
-                            }
-                        }
                     }
                 }
                 if (showOrient) {
@@ -541,6 +527,20 @@ fun SettingsScreen(
                             accentColor = accentColor,
                             onCheckedChange = viewModel::updateShowRemainingTime,
                             testTag = "setting_remaining_time_toggle"
+                        )
+                    }
+                }
+                if (showAutoPip) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.DisplaySettings,
+                            title = "Auto Picture-in-Picture",
+                            subtitle = "Float playing videos automatically when pressing Home",
+                            checked = settings.pipAutoEnabled,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updatePipAutoEnabled,
+                            testTag = "setting_auto_pip_toggle"
                         )
                     }
                 }
@@ -877,7 +877,8 @@ fun SettingsScreen(
             }
 
             // 6. PRIVACY & STORAGE
-            val showAppLock = matches("privacy", "storage", "biometric app lock", "fingerprint", "face")
+            val showAppLock = matches("privacy", "storage", "app lock", "biometric", "fingerprint", "face", "pin")
+            val showAppLockPin = matches("privacy", "storage", "app lock", "backup pin", "pin")
             val showVaultBio = matches("privacy", "storage", "vault biometric unlock", "vault")
             val showClearHist = matches("privacy", "storage", "clear watch history", "resume", "timestamps")
             val showClearThumbs = matches("privacy", "storage", "clear thumbnail caches", "preview", "cache")
@@ -887,7 +888,7 @@ fun SettingsScreen(
             val showManageSaf = matches("privacy", "storage", "manage saf folders", "external", "saf")
             val showAddSaf = matches("privacy", "storage", "add custom folder", "saf", "sd card")
             val showPolicy = matches("privacy", "storage", "privacy policy", "offline", "tracking")
-            if (showAppLock || showVaultBio || showClearHist || showClearThumbs || showUnhide ||
+            if (showAppLock || showAppLockPin || showVaultBio || showClearHist || showClearThumbs || showUnhide ||
                 showExt || showHiddenFiles || showManageSaf || showAddSaf || showPolicy
             ) {
                 anySectionMatched = true
@@ -896,27 +897,131 @@ fun SettingsScreen(
                     item {
                         SettingsToggleRow(
                             icon = Icons.Rounded.Lock,
-                            title = "Biometric app lock",
-                            subtitle = if (biometricAvailable) "Require fingerprint or face on launch" else "Set up biometric in device settings first",
+                            title = "App lock",
+                            subtitle = when {
+                                !settings.appLockEnabled -> "Require biometric or 4-digit PIN on launch"
+                                settings.hasAppLockPin -> "Protected with biometric & 4-digit backup PIN"
+                                else -> "Protected — set a backup PIN for biometric fallback"
+                            },
                             checked = settings.appLockEnabled,
                             accentColor = accentColor,
-                            enabled = biometricAvailable || settings.appLockEnabled,
                             onCheckedChange = { wantOn ->
+                                statusMessage = null
+                                isStatusError = false
                                 if (wantOn) {
-                                    toggleProtectedBiometric(
-                                        currentlyEnabled = false,
-                                        title = "Enable App Lock",
-                                        subtitle = "Confirm biometric to lock KinoX on launch"
-                                    ) { viewModel.updateAppLockEnabled(true) }
+                                    if (biometricAvailable && activity != null) {
+                                        BiometricHelper.promptBiometric(
+                                            activity = activity,
+                                            title = "Enable App Lock",
+                                            subtitle = "Confirm biometric to lock KinoX on launch",
+                                            negativeButtonText = "Cancel",
+                                            onSuccess = {
+                                                if (settings.hasAppLockPin) {
+                                                    viewModel.updateAppLockEnabled(true)
+                                                } else {
+                                                    appLockPinInput = ""
+                                                    appLockConfirmPinInput = ""
+                                                    appLockPinError = null
+                                                    appLockPinDialogMode = AppLockPinDialogMode.SET_NEW_FOR_ENABLE
+                                                }
+                                            },
+                                            onCancelOrError = { err ->
+                                                if (err != null) {
+                                                    statusMessage = err
+                                                    isStatusError = true
+                                                }
+                                            }
+                                        )
+                                    } else {
+                                        appLockPinInput = ""
+                                        appLockConfirmPinInput = ""
+                                        appLockPinError = null
+                                        appLockPinDialogMode = AppLockPinDialogMode.SET_NEW_FOR_ENABLE
+                                    }
                                 } else {
-                                    toggleProtectedBiometric(
-                                        currentlyEnabled = true,
-                                        title = "Disable App Lock",
-                                        subtitle = "Confirm biometric to turn off App Lock"
-                                    ) { viewModel.updateAppLockEnabled(false) }
+                                    if (biometricAvailable && activity != null) {
+                                        BiometricHelper.promptBiometric(
+                                            activity = activity,
+                                            title = "Disable App Lock",
+                                            subtitle = "Confirm biometric to turn off App Lock",
+                                            negativeButtonText = "Cancel",
+                                            onSuccess = { viewModel.updateAppLockEnabled(false) },
+                                            onCancelOrError = { err ->
+                                                if (err != null) {
+                                                    statusMessage = err
+                                                    isStatusError = true
+                                                }
+                                            }
+                                        )
+                                    } else if (settings.hasAppLockPin || settings.hasVaultPin) {
+                                        appLockPinInput = ""
+                                        appLockConfirmPinInput = ""
+                                        appLockPinError = null
+                                        appLockPinDialogMode = AppLockPinDialogMode.VERIFY_FOR_DISABLE
+                                    } else if (BiometricHelper.canUseDeviceCredential(context) && activity != null) {
+                                        BiometricHelper.promptDeviceCredential(
+                                            activity = activity,
+                                            title = "Disable App Lock",
+                                            subtitle = "Confirm device passcode to turn off App Lock",
+                                            onSuccess = { viewModel.updateAppLockEnabled(false) },
+                                            onCancelOrError = { err ->
+                                                if (err != null) {
+                                                    statusMessage = err
+                                                    isStatusError = true
+                                                }
+                                            }
+                                        )
+                                    } else {
+                                        viewModel.updateAppLockEnabled(false)
+                                    }
                                 }
                             },
                             testTag = "setting_app_lock_toggle"
+                        )
+                    }
+                }
+                if (showAppLockPin && (settings.appLockEnabled || settings.hasAppLockPin)) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsActionRow(
+                            icon = Icons.Rounded.Lock,
+                            title = if (settings.hasAppLockPin) "Change App Lock backup PIN" else "Set App Lock backup PIN",
+                            subtitle = "Keeps App Lock active even if biometrics are removed",
+                            actionLabel = if (settings.hasAppLockPin) "Change" else "Set",
+                            accentColor = accentColor,
+                            onClick = {
+                                statusMessage = null
+                                isStatusError = false
+                                fun openPinSetter() {
+                                    appLockPinInput = ""
+                                    appLockConfirmPinInput = ""
+                                    appLockPinError = null
+                                    appLockPinDialogMode = AppLockPinDialogMode.SET_OR_CHANGE_BACKUP
+                                }
+                                if (biometricAvailable && activity != null) {
+                                    BiometricHelper.promptBiometric(
+                                        activity = activity,
+                                        title = "App Lock Backup PIN",
+                                        subtitle = "Verify biometric to manage backup PIN",
+                                        negativeButtonText = "Cancel",
+                                        onSuccess = { openPinSetter() },
+                                        onCancelOrError = { err ->
+                                            if (err != null) {
+                                                statusMessage = err
+                                                isStatusError = true
+                                            }
+                                        }
+                                    )
+                                } else if (settings.hasAppLockPin || settings.hasVaultPin) {
+                                    appLockPinInput = ""
+                                    appLockConfirmPinInput = ""
+                                    appLockPinError = null
+                                    appLockPinDialogMode = AppLockPinDialogMode.VERIFY_FOR_CHANGE
+                                } else {
+                                    openPinSetter()
+                                }
+                            },
+                            testTag = "setting_app_lock_pin"
                         )
                     }
                 }
@@ -1282,6 +1387,180 @@ fun SettingsScreen(
             }
         )
     }
+
+    if (appLockPinDialogMode != AppLockPinDialogMode.NONE) {
+        val isVerifyStep = appLockPinDialogMode == AppLockPinDialogMode.VERIFY_FOR_DISABLE ||
+            appLockPinDialogMode == AppLockPinDialogMode.VERIFY_FOR_CHANGE
+        val isEnableFlow = appLockPinDialogMode == AppLockPinDialogMode.SET_NEW_FOR_ENABLE
+        AlertDialog(
+            onDismissRequest = { appLockPinDialogMode = AppLockPinDialogMode.NONE },
+            containerColor = palette.surfaceElevated,
+            title = {
+                Text(
+                    text = when (appLockPinDialogMode) {
+                        AppLockPinDialogMode.VERIFY_FOR_DISABLE -> "Disable App Lock"
+                        AppLockPinDialogMode.VERIFY_FOR_CHANGE -> "Verify Current PIN"
+                        AppLockPinDialogMode.SET_NEW_FOR_ENABLE -> "Set App Lock Backup PIN"
+                        AppLockPinDialogMode.SET_OR_CHANGE_BACKUP ->
+                            if (settings.hasAppLockPin) "Change App Lock Backup PIN" else "Set App Lock Backup PIN"
+                        AppLockPinDialogMode.NONE -> ""
+                    },
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.inkPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = when (appLockPinDialogMode) {
+                            AppLockPinDialogMode.VERIFY_FOR_DISABLE -> "Enter your 4-digit App Lock PIN to turn off App Lock."
+                            AppLockPinDialogMode.VERIFY_FOR_CHANGE -> "Enter your current 4-digit App Lock PIN (or Vault PIN) to continue."
+                            else -> "Choose a 4-digit backup PIN so App Lock stays protected even if device biometrics are removed."
+                        },
+                        fontFamily = InterFamily,
+                        fontSize = 13.sp,
+                        color = palette.inkSecondary
+                    )
+                    OutlinedTextField(
+                        value = appLockPinInput,
+                        onValueChange = {
+                            if (it.length <= 4 && it.all(Char::isDigit)) {
+                                appLockPinInput = it
+                                appLockPinError = null
+                            }
+                        },
+                        label = {
+                            Text(
+                                if (isVerifyStep) "Current 4-digit PIN" else "4-digit PIN",
+                                fontFamily = InterFamily
+                            )
+                        },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = accentColor,
+                            unfocusedBorderColor = palette.borderPopover,
+                            focusedTextColor = palette.inkPrimary,
+                            unfocusedTextColor = palette.inkPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_app_lock_pin_input")
+                    )
+                    if (!isVerifyStep) {
+                        OutlinedTextField(
+                            value = appLockConfirmPinInput,
+                            onValueChange = {
+                                if (it.length <= 4 && it.all(Char::isDigit)) {
+                                    appLockConfirmPinInput = it
+                                    appLockPinError = null
+                                }
+                            },
+                            label = { Text("Confirm 4-digit PIN", fontFamily = InterFamily) },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = accentColor,
+                                unfocusedBorderColor = palette.borderPopover,
+                                focusedTextColor = palette.inkPrimary,
+                                unfocusedTextColor = palette.inkPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_app_lock_pin_confirm_input")
+                        )
+                    }
+                    if (!appLockPinError.isNullOrBlank()) {
+                        Text(
+                            text = appLockPinError!!,
+                            fontFamily = InterFamily,
+                            fontSize = 12.sp,
+                            color = palette.danger
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (isVerifyStep) {
+                            if (appLockPinInput.length != 4) {
+                                appLockPinError = "Enter your 4-digit App Lock PIN."
+                            } else {
+                                val modeSnapshot = appLockPinDialogMode
+                                viewModel.verifyAppLockPin(appLockPinInput) { res ->
+                                    when (res) {
+                                        is VaultAuthResult.Success -> {
+                                            if (modeSnapshot == AppLockPinDialogMode.VERIFY_FOR_CHANGE) {
+                                                appLockPinInput = ""
+                                                appLockConfirmPinInput = ""
+                                                appLockPinError = null
+                                                appLockPinDialogMode = AppLockPinDialogMode.SET_OR_CHANGE_BACKUP
+                                            } else {
+                                                appLockPinDialogMode = AppLockPinDialogMode.NONE
+                                                viewModel.updateAppLockEnabled(false)
+                                                isStatusError = false
+                                                statusMessage = "App Lock disabled"
+                                            }
+                                        }
+                                        is VaultAuthResult.LockedOut -> {
+                                            appLockPinError = "Too many attempts. Try again in ${res.remainingSeconds}s."
+                                        }
+                                        is VaultAuthResult.InvalidPin -> {
+                                            appLockPinError = "Incorrect PIN (${res.attemptsRemaining} attempts left)."
+                                        }
+                                        is VaultAuthResult.KeystoreError -> {
+                                            appLockPinError = "Unable to verify PIN."
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            if (appLockPinInput.length != 4) {
+                                appLockPinError = "Enter a 4-digit PIN."
+                            } else if (appLockPinInput != appLockConfirmPinInput) {
+                                appLockPinError = "PINs do not match."
+                            } else {
+                                val pin = appLockPinInput
+                                viewModel.setAppLockPin(pin) { ok ->
+                                    if (ok) {
+                                        appLockPinDialogMode = AppLockPinDialogMode.NONE
+                                        if (isEnableFlow) {
+                                            viewModel.updateAppLockEnabled(true)
+                                        }
+                                        isStatusError = false
+                                        statusMessage = if (isEnableFlow) "App Lock enabled with backup PIN" else "App Lock backup PIN saved"
+                                    } else {
+                                        appLockPinError = "Unable to save App Lock PIN."
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("settings_app_lock_pin_confirm_button")
+                ) {
+                    Text(
+                        text = when (appLockPinDialogMode) {
+                            AppLockPinDialogMode.VERIFY_FOR_DISABLE -> "Verify & Disable"
+                            AppLockPinDialogMode.VERIFY_FOR_CHANGE -> "Verify"
+                            else -> "Save PIN"
+                        },
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { appLockPinDialogMode = AppLockPinDialogMode.NONE }) {
+                    Text("Cancel", fontFamily = InterFamily, color = palette.inkSecondary)
+                }
+            }
+        )
+    }
 }
 
 private fun buildPickerModel(
@@ -1315,7 +1594,7 @@ private fun buildPickerModel(
         SettingsPickerModel(
             title = "App theme",
             options = listOf("Adaptive", "Light", "Dark"),
-            selectedIndex = modes.indexOf(settings.themeMode).coerceAtLeast(2)
+            selectedIndex = modes.indexOf(settings.themeMode).coerceAtLeast(0)
         ) { idx -> viewModel.updateThemeMode(modes[idx]) }
     }
 

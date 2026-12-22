@@ -32,7 +32,6 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
@@ -53,15 +52,17 @@ import com.example.player.PlaybackUiState
 import com.example.ui.theme.InkOnAccent
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
+import com.example.ui.theme.NexaShareIcon
 import com.example.ui.theme.SignalCoral
 import com.example.ui.theme.SurfaceElevated
 import java.util.Locale
 
 private data class ToolGridItem(
-    val icon: ImageVector,
+    val icon: ImageVector?,
     val label: String,
     val active: Boolean = false,
     val tintOverride: Color? = null,
+    val customIcon: (@Composable (Color) -> Unit)? = null,
     val onClick: () -> Unit
 )
 
@@ -146,8 +147,14 @@ internal fun ToolsGridSheetContent(
             onOpenSheet(ActivePlayerSheet.PLAYLIST_PICKER)
         },
         ToolGridItem(
-            Icons.Rounded.Share,
-            if (isVaultItem) "Vault\nLocked" else "Share\nVideo",
+            icon = null,
+            label = if (isVaultItem) "Vault\nLocked" else "Share\nVideo",
+            customIcon = { tint ->
+                NexaShareIcon(
+                    tint = tint,
+                    modifier = Modifier.size(22.dp)
+                )
+            },
             onClick = onShareVideo
         ),
         ToolGridItem(Icons.Rounded.Info, "Media\nInfo") {
@@ -183,7 +190,7 @@ internal fun ToolsGridSheetContent(
                             .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
                             .clickable(onClick = item.onClick)
-                            .padding(horizontal = 4.dp, vertical = 8.dp),
+                            .padding(horizontal = 2.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(
@@ -194,25 +201,30 @@ internal fun ToolsGridSheetContent(
                                 .border(1.dp, borderCol, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = item.icon,
-                                contentDescription = item.label.replace('\n', ' '),
-                                tint = iconTint,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            if (item.customIcon != null) {
+                                item.customIcon.invoke(iconTint)
+                            } else if (item.icon != null) {
+                                Icon(
+                                    imageVector = item.icon,
+                                    contentDescription = item.label.replace('\n', ' '),
+                                    tint = iconTint,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = item.label,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = 11.sp,
-                                lineHeight = 13.5.sp,
+                                lineHeight = 14.sp,
                                 fontWeight = if (item.active) FontWeight.SemiBold else FontWeight.Normal
                             ),
                             color = if (item.active) accentColor else Color.White.copy(alpha = 0.92f),
                             textAlign = TextAlign.Center,
                             maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            softWrap = true,
+                            overflow = TextOverflow.Visible
                         )
                     }
                 }

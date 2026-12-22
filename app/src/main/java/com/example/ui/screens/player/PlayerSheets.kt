@@ -344,13 +344,13 @@ internal fun PlayerSheetHost(
             val trackListMaxHeight = maxHeight * 0.38f
 
             val maxBodyHeight: Dp = when (activeSheet) {
-                ActivePlayerSheet.TOOLS -> maxHeight * 0.80f
+                ActivePlayerSheet.TOOLS -> minOf(maxHeight * 0.80f, 252.dp)
                 ActivePlayerSheet.DECODER, ActivePlayerSheet.SPEED -> maxHeight * 0.86f
                 ActivePlayerSheet.SUBTITLE_STYLE -> maxHeight * 0.60f
                 ActivePlayerSheet.SUBTITLES -> maxHeight * 0.78f
                 ActivePlayerSheet.AUDIO -> maxHeight * 0.72f
                 ActivePlayerSheet.ASPECT_ZOOM, ActivePlayerSheet.PICTURE_ROTATE -> maxHeight * 0.50f
-                ActivePlayerSheet.EQUALIZER -> maxHeight * 0.56f
+                ActivePlayerSheet.EQUALIZER -> maxHeight * 0.80f
                 ActivePlayerSheet.SLEEP_TIMER, ActivePlayerSheet.BOOKMARKS -> maxHeight * 0.44f
                 else -> maxHeight * 0.54f
             }

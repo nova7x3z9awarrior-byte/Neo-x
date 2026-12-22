@@ -159,6 +159,17 @@ fun MeScreen(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        Text(
+            text = "Me",
+            fontFamily = InterFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 22.sp,
+            letterSpacing = (-0.55).sp,
+            color = palette.inkPrimary,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
+        )
+
         // 1. Video Storage Card
         Column(
             modifier = Modifier
@@ -397,7 +408,7 @@ fun MeScreen(
             }
         }
 
-        // 3. 2x2 Quick Access Tiles
+        // 3. Quick Access Tiles (Private Vault & Settings only)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -427,30 +438,6 @@ fun MeScreen(
             )
             QuickAccessTile(
                 icon = {
-                    NexaQuickFilterIcon(
-                        filter = HomeQuickFilter.FAVORITES,
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                title = "Favorites",
-                subtitle = "$favoritesCount saved",
-                containerColor = FavoritesRose,
-                borderColor = FavoritesRose,
-                titleColor = Color.White,
-                subtitleColor = Color.White.copy(alpha = 0.82f),
-                onClick = { onOpenQuickFilter(HomeQuickFilter.FAVORITES) },
-                testTag = "me_favorites_tile",
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            QuickAccessTile(
-                icon = {
                     Icon(
                         imageVector = Icons.Rounded.Settings,
                         contentDescription = "Settings",
@@ -466,24 +453,6 @@ fun MeScreen(
                 subtitleColor = palette.inkSecondary,
                 onClick = onOpenSettings,
                 testTag = "me_settings_row",
-                modifier = Modifier.weight(1f)
-            )
-            QuickAccessTile(
-                icon = {
-                    NexaQuickFilterIcon(
-                        filter = HomeQuickFilter.PLAYLISTS,
-                        tint = ContinueGreen,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                title = "Playlists",
-                subtitle = "$playlistsCount lists",
-                containerColor = palette.cardBg,
-                borderColor = cardBorderColor,
-                titleColor = palette.inkPrimary,
-                subtitleColor = palette.inkSecondary,
-                onClick = { onOpenQuickFilter(HomeQuickFilter.PLAYLISTS) },
-                testTag = "me_playlists_tile",
                 modifier = Modifier.weight(1f)
             )
         }

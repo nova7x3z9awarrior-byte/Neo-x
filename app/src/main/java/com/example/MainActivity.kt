@@ -2,15 +2,22 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
+import android.app.PictureInPictureParams
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.drawable.ColorDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.PowerManager
+import android.provider.Settings
+import android.util.Rational
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -41,16 +48,21 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -60,6 +72,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,12 +82,17 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
+import com.example.data.vault.VaultAuthResult
+import com.example.ui.screens.player.hasOsPipPermission
+import kotlinx.coroutines.delay
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -93,6 +111,7 @@ import com.example.data.vault.BiometricHelper
 import com.example.player.VideoOrientationMode
 import com.example.ui.KinoXViewModel
 import com.example.ui.PendingDeletePrompt
+import com.example.ui.components.AllFilesAccessDialog
 import com.example.ui.screens.MeScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.library.LibraryScreen
@@ -141,10 +160,19 @@ class MainActivity : FragmentActivity() {
             var pendingOpenSettings by remember { mutableStateOf(false) }
             var isBottomBarVisible by remember { mutableStateOf(true) }
 
+            val appLockLockoutRemainingMs by viewModel.appLockLockoutRemainingMs.collectAsStateWithLifecycle()
+            val isPlayerAudioOnly by viewModel.isPlayerAudioOnly.collectAsStateWithLifecycle()
+
             var appUnlocked by remember { mutableStateOf(false) }
             var appLockError by remember { mutableStateOf<String?>(null) }
             var startedCount by remember { mutableIntStateOf(0) }
             var suppressNextAutoLock by remember { mutableStateOf(false) }
+            var biometricAvailable by remember {
+                mutableStateOf(BiometricHelper.canUseBiometricWeak(context))
+            }
+            var deviceCredentialAvailable by remember {
+                mutableStateOf(BiometricHelper.canUseDeviceCredential(context))
+            }
 
             val latestIsVaultPlaying by rememberUpdatedState(
                 playbackQueue?.currentVideo?.uri?.let {
@@ -213,12 +241,15 @@ class MainActivity : FragmentActivity() {
                         }
                         Lifecycle.Event.ON_RESUME -> {
                             suppressNextAutoLock = false
+                            biometricAvailable = BiometricHelper.canUseBiometricWeak(context)
+                            deviceCredentialAvailable = BiometricHelper.canUseDeviceCredential(context)
                         }
                         Lifecycle.Event.ON_STOP -> {
                             startedCount = (startedCount - 1).coerceAtLeast(0)
                             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
                             val screenOff = pm?.isInteractive == false
-                            if (!suppressNextAutoLock && !latestIsInPip && (startedCount == 0 || screenOff)) {
+                            if (!latestIsInPip && (screenOff || (!suppressNextAutoLock && startedCount == 0))) {
+                                suppressNextAutoLock = false
                                 viewModel.lockVault()
                                 if (latestIsVaultPlaying) {
                                     viewModel.closePlayer()
@@ -235,22 +266,49 @@ class MainActivity : FragmentActivity() {
                 onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
             }
 
-            val biometricAvailable = remember(context) { BiometricHelper.canUseBiometricWeak(context) }
-            val needsAppGate = settings.appLockEnabled && biometricAvailable && !appUnlocked
+            // Lock immediately on screen off even if MainActivity is already in ON_STOP (e.g. during a file picker or delete dialog)
+            DisposableEffect(context) {
+                val screenOffReceiver = object : BroadcastReceiver() {
+                    override fun onReceive(ctx: Context?, intent: Intent?) {
+                        if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                            suppressNextAutoLock = false
+                            viewModel.lockVault()
+                            if (latestIsVaultPlaying) {
+                                viewModel.closePlayer()
+                            }
+                            if (latestAppLockEnabled) {
+                                appUnlocked = false
+                            }
+                        }
+                    }
+                }
+                ContextCompat.registerReceiver(
+                    context,
+                    screenOffReceiver,
+                    IntentFilter(Intent.ACTION_SCREEN_OFF),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                onDispose { runCatching { context.unregisterReceiver(screenOffReceiver) } }
+            }
 
-            LaunchedEffect(needsAppGate) {
+            val needsAppGate = settings.appLockEnabled && !appUnlocked
+
+            LaunchedEffect(needsAppGate, biometricAvailable) {
                 if (needsAppGate) {
-                    BiometricHelper.promptBiometric(
-                        activity = this@MainActivity,
-                        title = "Unlock KinoX",
-                        subtitle = "Confirm biometric to continue",
-                        negativeButtonText = "Cancel",
-                        onSuccess = {
-                            appUnlocked = true
-                            appLockError = null
-                        },
-                        onCancelOrError = { err -> appLockError = err }
-                    )
+                    viewModel.refreshAppLockLockout()
+                    if (biometricAvailable) {
+                        BiometricHelper.promptBiometric(
+                            activity = this@MainActivity,
+                            title = "Unlock KinoX",
+                            subtitle = "Confirm biometric to continue",
+                            negativeButtonText = "Use PIN",
+                            onSuccess = {
+                                appUnlocked = true
+                                appLockError = null
+                            },
+                            onCancelOrError = { err -> appLockError = err }
+                        )
+                    }
                 }
             }
 
@@ -307,13 +365,17 @@ class MainActivity : FragmentActivity() {
 
                     // Fullscreen libmpv PlayerScreen synced to active theme accentColor
                     val activeQueue = playbackQueue
+                    val isPlayingNonVaultInBackground = activeQueue != null &&
+                        !latestIsVaultPlaying &&
+                        (activeQueue.isBackgroundMinimized || isPlayerAudioOnly || settings.backgroundAudio)
+                    val pausePlayerForAppLock = needsAppGate && !isPlayingNonVaultInBackground
                     if (activeQueue != null) {
                         PlayerScreen(
                             queue = activeQueue,
                             settings = settings,
                             accentColor = accentColor,
                             isInPipMode = isInPipMode,
-                            pausedByAppLock = needsAppGate,
+                            pausedByAppLock = pausePlayerForAppLock,
                             bookmarks = activeBookmarks,
                             playlists = playlists,
                             onNextVideo = { viewModel.playNextInQueue() },
@@ -353,6 +415,9 @@ class MainActivity : FragmentActivity() {
                             onGetSavedSubtitleTrackId = viewModel::getSavedSubtitleTrackId,
                             isMinimized = activeQueue.isBackgroundMinimized,
                             onSaveHudLayout = viewModel::updateHudLayout,
+                            onPipPermissionChoice = viewModel::markPipPermissionPromptHandled,
+                            onPlaybackStatusChange = viewModel::updateLivePlayerStatus,
+                            onSuppressNextAutoLock = { suppressNextAutoLock = true },
                             onOpenSettings = {
                                 viewModel.closePlayer()
                                 pendingOpenSettings = true
@@ -426,13 +491,57 @@ class MainActivity : FragmentActivity() {
                         AppLockGateOverlay(
                             accentColor = accentColor,
                             errorMessage = appLockError,
-                            onUnlockClick = {
+                            biometricAvailable = biometricAvailable,
+                            hasPinFallback = settings.hasAppLockPin || settings.hasVaultPin,
+                            deviceCredentialAvailable = deviceCredentialAvailable,
+                            lockoutRemainingMs = appLockLockoutRemainingMs,
+                            onRefreshLockout = viewModel::refreshAppLockLockout,
+                            onVerifyPin = { pin, cb ->
+                                viewModel.verifyAppLockPin(pin) { res ->
+                                    when (res) {
+                                        is VaultAuthResult.Success -> {
+                                            appUnlocked = true
+                                            appLockError = null
+                                            cb(null)
+                                        }
+                                        is VaultAuthResult.LockedOut -> {
+                                            val msg = "Too many attempts. Try again in ${res.remainingSeconds}s."
+                                            appLockError = msg
+                                            cb(msg)
+                                        }
+                                        is VaultAuthResult.InvalidPin -> {
+                                            val msg = "Incorrect PIN (${res.attemptsRemaining} attempts left)."
+                                            appLockError = msg
+                                            cb(msg)
+                                        }
+                                        is VaultAuthResult.KeystoreError -> {
+                                            val msg = "Unable to verify PIN."
+                                            appLockError = msg
+                                            cb(msg)
+                                        }
+                                    }
+                                }
+                            },
+                            onBiometricUnlockClick = {
                                 appLockError = null
                                 BiometricHelper.promptBiometric(
                                     activity = this@MainActivity,
                                     title = "Unlock KinoX",
                                     subtitle = "Confirm biometric to continue",
-                                    negativeButtonText = "Cancel",
+                                    negativeButtonText = "Use PIN",
+                                    onSuccess = {
+                                        appUnlocked = true
+                                        appLockError = null
+                                    },
+                                    onCancelOrError = { err -> appLockError = err }
+                                )
+                            },
+                            onDeviceCredentialUnlockClick = {
+                                appLockError = null
+                                BiometricHelper.promptDeviceCredential(
+                                    activity = this@MainActivity,
+                                    title = "Unlock KinoX",
+                                    subtitle = "Confirm your device passcode to continue",
                                     onSuccess = {
                                         appUnlocked = true
                                         appLockError = null
@@ -451,6 +560,38 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingIntent(intent)
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+            !isInPictureInPictureMode
+        ) {
+            val q = viewModel.playbackQueue.value ?: return
+            val uri = q.currentVideo?.uri.orEmpty()
+            val isVault = uri.contains("/vault_play/") || uri.contains(".vault/")
+            val settings = viewModel.settings.value
+            if (!q.isBackgroundMinimized &&
+                !isVault &&
+                viewModel.isPlayerActivelyPlaying.value &&
+                !viewModel.isPlayerAudioOnly.value &&
+                settings.pipAutoEnabled &&
+                hasOsPipPermission(this)
+            ) {
+                val (rawW, rawH) = viewModel.activeVideoDimensions.value
+                val w = rawW.takeIf { it > 0 } ?: 16
+                val h = rawH.takeIf { it > 0 } ?: 9
+                val ratio = (w.toFloat() / h.toFloat()).coerceIn(0.42f, 2.38f)
+                val safeRatio = Rational((ratio * 1000).toInt(), 1000)
+                runCatching {
+                    val params = PictureInPictureParams.Builder()
+                        .setAspectRatio(safeRatio)
+                        .build()
+                    enterPictureInPictureMode(params)
+                }
+            }
+        }
     }
 
     override fun onPictureInPictureModeChanged(
@@ -483,9 +624,31 @@ class MainActivity : FragmentActivity() {
 private fun AppLockGateOverlay(
     accentColor: Color,
     errorMessage: String?,
-    onUnlockClick: () -> Unit
+    biometricAvailable: Boolean,
+    hasPinFallback: Boolean,
+    deviceCredentialAvailable: Boolean,
+    lockoutRemainingMs: Long,
+    onRefreshLockout: () -> Unit,
+    onVerifyPin: (String, (String?) -> Unit) -> Unit,
+    onBiometricUnlockClick: () -> Unit,
+    onDeviceCredentialUnlockClick: () -> Unit
 ) {
     val palette = NexaTheme.colors
+    var showPinEntry by remember(biometricAvailable, hasPinFallback) {
+        mutableStateOf(!biometricAvailable && hasPinFallback)
+    }
+    var pinInput by remember { mutableStateOf("") }
+    var localPinError by remember { mutableStateOf<String?>(null) }
+    val lockoutSec = ((lockoutRemainingMs + 999L) / 1000L).toInt().coerceAtLeast(0)
+    val isLockedOut = lockoutSec > 0
+
+    LaunchedEffect(lockoutRemainingMs) {
+        if (lockoutRemainingMs > 0L) {
+            delay(1000L)
+            onRefreshLockout()
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -521,32 +684,168 @@ private fun AppLockGateOverlay(
             color = palette.inkPrimary
         )
         Spacer(modifier = Modifier.height(6.dp))
+        val statusText = when {
+            isLockedOut -> "Too many failed attempts. Try again in ${lockoutSec}s."
+            !localPinError.isNullOrBlank() -> localPinError!!
+            !errorMessage.isNullOrBlank() -> errorMessage
+            showPinEntry -> "Enter your 4-digit App Lock PIN"
+            biometricAvailable -> "Verify biometric to unlock your library"
+            deviceCredentialAvailable -> "Verify device passcode to unlock your library"
+            else -> "Unlock KinoX to continue"
+        }
         Text(
-            text = errorMessage ?: "Verify biometric to unlock your library",
+            text = statusText,
             fontFamily = InterFamily,
             fontSize = 13.5.sp,
-            color = if (errorMessage != null) palette.danger else palette.inkSecondary
+            color = if (isLockedOut || !localPinError.isNullOrBlank() || !errorMessage.isNullOrBlank()) {
+                palette.danger
+            } else {
+                palette.inkSecondary
+            }
         )
         Spacer(modifier = Modifier.height(24.dp))
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(14.dp))
-                .background(accentColor)
-                .clickable(onClick = onUnlockClick)
-                .padding(horizontal = 24.dp, vertical = 13.dp)
-                .testTag("app_lock_unlock_button"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            val onAccent = onAccentColor(accentColor)
-            Icon(Icons.Rounded.Fingerprint, contentDescription = null, tint = onAccent, modifier = Modifier.size(20.dp))
-            Text(
-                text = "Unlock with Biometric",
-                fontFamily = InterFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
-                color = onAccent
+
+        if (showPinEntry && hasPinFallback) {
+            OutlinedTextField(
+                value = pinInput,
+                onValueChange = {
+                    if (it.length <= 4 && it.all(Char::isDigit)) {
+                        pinInput = it
+                        localPinError = null
+                    }
+                },
+                enabled = !isLockedOut,
+                label = { Text("4-digit App Lock PIN", fontFamily = InterFamily) },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = accentColor,
+                    unfocusedBorderColor = palette.borderPopover,
+                    focusedTextColor = palette.inkPrimary,
+                    unfocusedTextColor = palette.inkPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("app_lock_pin_input")
             )
+            Spacer(modifier = Modifier.height(16.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (isLockedOut) palette.pillBg else accentColor)
+                    .clickable(enabled = !isLockedOut) {
+                        if (pinInput.length != 4) {
+                            localPinError = "Enter a 4-digit PIN."
+                        } else {
+                            onVerifyPin(pinInput) { err ->
+                                if (err != null) {
+                                    localPinError = err
+                                    pinInput = ""
+                                }
+                            }
+                        }
+                    }
+                    .padding(horizontal = 24.dp, vertical = 13.dp)
+                    .testTag("app_lock_pin_submit"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                val onAccent = onAccentColor(accentColor)
+                Icon(
+                    Icons.Rounded.Password,
+                    contentDescription = null,
+                    tint = if (isLockedOut) palette.inkSecondary else onAccent,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = if (isLockedOut) "Locked (${lockoutSec}s)" else "Unlock with PIN",
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    color = if (isLockedOut) palette.inkSecondary else onAccent
+                )
+            }
+            if (biometricAvailable) {
+                Spacer(modifier = Modifier.height(10.dp))
+                TextButton(
+                    onClick = {
+                        showPinEntry = false
+                        onBiometricUnlockClick()
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("app_lock_switch_bio")
+                ) {
+                    Text(
+                        text = "Use Biometric Instead",
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accentColor
+                    )
+                }
+            }
+        } else {
+            if (biometricAvailable) {
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(accentColor)
+                        .clickable(onClick = onBiometricUnlockClick)
+                        .padding(horizontal = 24.dp, vertical = 13.dp)
+                        .testTag("app_lock_unlock_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val onAccent = onAccentColor(accentColor)
+                    Icon(Icons.Rounded.Fingerprint, contentDescription = null, tint = onAccent, modifier = Modifier.size(20.dp))
+                    Text(
+                        text = "Unlock with Biometric",
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = onAccent
+                    )
+                }
+                if (hasPinFallback) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    TextButton(
+                        onClick = { showPinEntry = true },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("app_lock_use_pin_button")
+                    ) {
+                        Text(
+                            text = "Unlock with PIN",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accentColor
+                        )
+                    }
+                }
+            } else if (deviceCredentialAvailable) {
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(accentColor)
+                        .clickable(onClick = onDeviceCredentialUnlockClick)
+                        .padding(horizontal = 24.dp, vertical = 13.dp)
+                        .testTag("app_lock_credential_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val onAccent = onAccentColor(accentColor)
+                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = onAccent, modifier = Modifier.size(20.dp))
+                    Text(
+                        text = "Unlock with Device Passcode",
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = onAccent
+                    )
+                }
+            }
         }
     }
 }
@@ -576,37 +875,49 @@ private fun MainShell(
         }
     }
 
-    val requiredVideoPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        Manifest.permission.READ_MEDIA_VIDEO
-    } else {
-        Manifest.permission.READ_EXTERNAL_STORAGE
-    }
-
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         viewModel.setMediaPermissionGranted(granted)
     }
 
+    val openAllFilesAccessSettings: () -> Unit = {
+        onSuppressNextAutoLock()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val appIntent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            )
+            val fallbackIntent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+            runCatching { context.startActivity(appIntent) }
+                .onFailure {
+                    runCatching { context.startActivity(fallbackIntent) }
+                }
+        } else {
+            permissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
+
+    var showAllFilesDialog by rememberSaveable { mutableStateOf(false) }
+    var promptedAllFilesOnLaunch by rememberSaveable { mutableStateOf(false) }
+
     LaunchedEffect(Unit) {
-        val granted = ContextCompat.checkSelfPermission(
-            context,
-            requiredVideoPermission
-        ) == PackageManager.PERMISSION_GRANTED
+        val granted = hasAllFilesAccessPermission(context)
         viewModel.setMediaPermissionGranted(granted)
-        if (!granted) {
-            permissionLauncher.launch(requiredVideoPermission)
+        if (!granted && !promptedAllFilesOnLaunch) {
+            promptedAllFilesOnLaunch = true
+            showAllFilesDialog = true
         }
     }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                val granted = ContextCompat.checkSelfPermission(
-                    context,
-                    requiredVideoPermission
-                ) == PackageManager.PERMISSION_GRANTED
+                val granted = hasAllFilesAccessPermission(context)
                 viewModel.setMediaPermissionGranted(granted)
+                if (granted) {
+                    showAllFilesDialog = false
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -729,7 +1040,7 @@ private fun MainShell(
                         navController.navigate(KinoXRoutes.VAULT) { launchSingleTop = true }
                     },
                     onSearchQueryChange = viewModel::setSearchQuery,
-                    onRequestPermission = { permissionLauncher.launch(requiredVideoPermission) },
+                    onRequestPermission = openAllFilesAccessSettings,
                     onRescanAll = { viewModel.scanDeviceFolders() },
                     onRescanFolder = viewModel::rescanFolder,
                     onRenameFolder = viewModel::renameFolder,
@@ -818,6 +1129,8 @@ private fun MainShell(
                     lockoutRemainingMs = vaultLockoutRemainingMs,
                     vaultVideos = vaultVideos,
                     libraryVideos = rawVideos,
+                    libraryFolders = folders,
+                    folderSizesBytes = folderSizesBytes,
                     isBusy = isVaultBusy,
                     vaultError = vaultError,
                     accentColor = accentColor,
@@ -863,6 +1176,30 @@ private fun MainShell(
             }
         }
     }
+
+    if (showAllFilesDialog && !hasMediaPermission) {
+        AllFilesAccessDialog(
+            accentColor = accentColor,
+            onOpenSettings = {
+                showAllFilesDialog = false
+                openAllFilesAccessSettings()
+            },
+            onNotNow = {
+                showAllFilesDialog = false
+            }
+        )
+    }
+}
+
+private fun hasAllFilesAccessPermission(context: Context): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Environment.isExternalStorageManager()
+    } else {
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        ) == PackageManager.PERMISSION_GRANTED
+    }
 }
 
 @Composable
@@ -884,7 +1221,8 @@ private fun NexaBottomBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 6.dp),
+                .height(60.dp)
+                .padding(horizontal = 24.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -897,7 +1235,7 @@ private fun NexaBottomBar(
                 testTag = "nav_home",
                 icon = { tint ->
                     NexaHomeNavIcon(
-                        filled = homeSelected,
+                        filled = false,
                         tint = tint,
                         modifier = Modifier.size(20.dp)
                     )
@@ -912,7 +1250,7 @@ private fun NexaBottomBar(
                 testTag = "nav_me",
                 icon = { tint ->
                     NexaMeNavIcon(
-                        filled = meSelected,
+                        filled = false,
                         tint = tint,
                         modifier = Modifier.size(20.dp)
                     )

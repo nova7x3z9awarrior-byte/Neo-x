@@ -21,6 +21,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.LruCache
+import android.util.Size
 import androidx.documentfile.provider.DocumentFile
 import com.example.data.local.VaultVideoEntity
 import com.example.data.preferences.PlayerPreferencesRepository
@@ -62,6 +63,12 @@ sealed class DeleteOriginalResult {
     data class PendingPermission(val intentSender: IntentSender) : DeleteOriginalResult()
     data object Unavailable : DeleteOriginalResult()
 }
+
+data class BatchDeleteOutcome(
+    val deletedUris: Set<String> = emptySet(),
+    val failedUris: Set<String> = emptySet(),
+    val pendingPermission: IntentSender? = null
+)
 
 data class VaultRestoreResult(
     val success: Boolean,
@@ -199,39 +206,174 @@ class PrivateVaultManager(
         )
     }
 
-    suspend fun verifyRecoverySecret(secret: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun verifyRecoverySecret(secret: String): Boolean =
+        verifyRecoverySecretDetailed(secret) is VaultAuthResult.Success
+
+    suspend fun verifyRecoverySecretDetailed(secret: String): VaultAuthResult = withContext(Dispatchers.IO) {
+        val remainingMs = getRemainingLockoutMs()
+        if (remainingMs > 0L) {
+            val remaining = ((remainingMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+            return@withContext VaultAuthResult.LockedOut(remaining)
+        }
+        val state = preferences.getVaultLockoutState()
         val clean = secret.trim()
-        if (clean.length < MIN_RECOVERY_LENGTH) return@withContext false
         val (hashB64, saltB64) = preferences.getVaultRecoveryCredentials()
-        if (hashB64.isBlank() || saltB64.isBlank()) return@withContext false
-        runCatching {
-            val salt = Base64.decode(saltB64, Base64.NO_WRAP)
-            val expected = Base64.decode(hashB64, Base64.NO_WRAP)
-            val actual = hashSecret(clean, salt, PBKDF2_ITERATIONS)
-            MessageDigest.isEqual(expected, actual)
-        }.getOrDefault(false)
+        if (hashB64.isBlank() || saltB64.isBlank()) {
+            return@withContext VaultAuthResult.KeystoreError
+        }
+        val matched = if (clean.length < MIN_RECOVERY_LENGTH) {
+            false
+        } else {
+            runCatching {
+                val salt = Base64.decode(saltB64, Base64.NO_WRAP)
+                val expected = Base64.decode(hashB64, Base64.NO_WRAP)
+                val actual = hashSecret(clean, salt, PBKDF2_ITERATIONS)
+                MessageDigest.isEqual(expected, actual)
+            }.getOrDefault(false)
+        }
+        if (!matched) {
+            val nextRecoveryAttempts = state.recoveryFailedAttempts + 1
+            return@withContext if (nextRecoveryAttempts >= MAX_PIN_ATTEMPTS) {
+                val nowWall = System.currentTimeMillis()
+                val nowElapsed = SystemClock.elapsedRealtime()
+                preferences.saveVaultLockoutState(
+                    attempts = 0,
+                    lockoutUntilWallMs = nowWall + LOCKOUT_DURATION_MS,
+                    lockoutUntilElapsedMs = nowElapsed + LOCKOUT_DURATION_MS,
+                    recoveryAttempts = 0
+                )
+                VaultAuthResult.LockedOut((LOCKOUT_DURATION_MS / 1000L).toInt())
+            } else {
+                preferences.saveVaultLockoutState(
+                    attempts = state.failedAttempts,
+                    lockoutUntilWallMs = 0L,
+                    lockoutUntilElapsedMs = 0L,
+                    recoveryAttempts = nextRecoveryAttempts
+                )
+                VaultAuthResult.InvalidPin(MAX_PIN_ATTEMPTS - nextRecoveryAttempts)
+            }
+        }
+        VaultAuthResult.Success
     }
 
     suspend fun unlockWithBiometric(): Boolean = withContext(Dispatchers.IO) {
+        if (getRemainingLockoutMs() > 0L) return@withContext false
         val masterV2 = runCatching { getOrCreateMasterKey(MASTER_KEY_ALIAS_V2) }.getOrNull()
             ?: return@withContext false
         val _ignoreCheck = masterV2.algorithm
-        preferences.saveVaultLockoutState(attempts = 0, lockoutUntilWallMs = 0L, lockoutUntilElapsedMs = 0L)
+        preferences.saveVaultLockoutState(
+            attempts = 0,
+            lockoutUntilWallMs = 0L,
+            lockoutUntilElapsedMs = 0L,
+            recoveryAttempts = 0
+        )
         legacyDataKey = runCatching { loadExistingLegacyDataKey() }.getOrNull()
         unlocked = true
         true
     }
 
     suspend fun resetPinWithRecovery(recoverySecret: String, newPin: String): Boolean =
-        withContext(Dispatchers.IO) {
-            if (!isValidPinFormat(newPin)) return@withContext false
-            if (!verifyRecoverySecret(recoverySecret)) return@withContext false
-            applyNewPinAndUnlock(newPin)
+        resetPinWithRecoveryDetailed(recoverySecret, newPin) is VaultAuthResult.Success
+
+    suspend fun resetPinWithRecoveryDetailed(
+        recoverySecret: String,
+        newPin: String
+    ): VaultAuthResult = withContext(Dispatchers.IO) {
+        val remainingMs = getRemainingLockoutMs()
+        if (remainingMs > 0L) {
+            val remaining = ((remainingMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+            return@withContext VaultAuthResult.LockedOut(remaining)
         }
+        val check = verifyRecoverySecretDetailed(recoverySecret)
+        if (check !is VaultAuthResult.Success) return@withContext check
+        if (!isValidPinFormat(newPin)) return@withContext VaultAuthResult.KeystoreError
+        if (applyNewPinAndUnlock(newPin)) VaultAuthResult.Success else VaultAuthResult.KeystoreError
+    }
 
     suspend fun resetPinWithBiometric(newPin: String): Boolean = withContext(Dispatchers.IO) {
+        if (getRemainingLockoutMs() > 0L) return@withContext false
         if (!isValidPinFormat(newPin)) return@withContext false
         applyNewPinAndUnlock(newPin)
+    }
+
+    suspend fun getRemainingAppLockLockoutMs(): Long = withContext(Dispatchers.IO) {
+        val state = preferences.getAppLockLockoutState()
+        val nowWall = System.currentTimeMillis()
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val wallRem = if (state.lockoutUntilWallMs > nowWall) state.lockoutUntilWallMs - nowWall else 0L
+        val elapsedRem = if (state.lockoutUntilElapsedMs > nowElapsed) state.lockoutUntilElapsedMs - nowElapsed else 0L
+        maxOf(wallRem, elapsedRem)
+    }
+
+    suspend fun setAppLockPin(pin: String): Boolean = withContext(Dispatchers.IO) {
+        if (!isValidPinFormat(pin)) return@withContext false
+        val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
+        val hash = hashSecret(pin, salt, PBKDF2_ITERATIONS)
+        preferences.saveAppLockPinHash(
+            hashBase64 = Base64.encodeToString(hash, Base64.NO_WRAP),
+            saltBase64 = Base64.encodeToString(salt, Base64.NO_WRAP),
+            iterations = PBKDF2_ITERATIONS
+        )
+        preferences.saveAppLockLockoutState(attempts = 0, lockoutUntilWallMs = 0L, lockoutUntilElapsedMs = 0L)
+        true
+    }
+
+    suspend fun verifyAppLockPin(pin: String): VaultAuthResult = withContext(Dispatchers.IO) {
+        val remainingMs = getRemainingAppLockLockoutMs()
+        if (remainingMs > 0L) {
+            val remaining = ((remainingMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+            return@withContext VaultAuthResult.LockedOut(remaining)
+        }
+        val (appHashB64, appSaltB64) = preferences.getAppLockCredentials()
+        // If a dedicated App Lock PIN isn't set yet, allow the Vault PIN as a fallback
+        val usingVaultFallback = appHashB64.isBlank() || appSaltB64.isBlank()
+        val storedHashB64: String
+        val storedSaltB64: String
+        val iterations: Int
+        if (!usingVaultFallback) {
+            storedHashB64 = appHashB64
+            storedSaltB64 = appSaltB64
+            iterations = preferences.getAppLockPinIterations().coerceIn(10_000, 300_000)
+        } else {
+            val (vaultHash, vaultSalt, _) = preferences.getVaultCredentials()
+            if (vaultHash.isBlank() || vaultSalt.isBlank()) {
+                return@withContext VaultAuthResult.KeystoreError
+            }
+            storedHashB64 = vaultHash
+            storedSaltB64 = vaultSalt
+            iterations = preferences.getVaultPinIterations().coerceIn(10_000, 300_000)
+        }
+
+        val state = preferences.getAppLockLockoutState()
+        val valid = runCatching {
+            val salt = Base64.decode(storedSaltB64, Base64.NO_WRAP)
+            val expected = Base64.decode(storedHashB64, Base64.NO_WRAP)
+            val actual = hashSecret(pin, salt, iterations)
+            MessageDigest.isEqual(expected, actual)
+        }.getOrDefault(false)
+
+        if (!valid) {
+            val nextAttempts = state.failedAttempts + 1
+            return@withContext if (nextAttempts >= MAX_PIN_ATTEMPTS) {
+                val nowWall = System.currentTimeMillis()
+                val nowElapsed = SystemClock.elapsedRealtime()
+                preferences.saveAppLockLockoutState(
+                    attempts = 0,
+                    lockoutUntilWallMs = nowWall + LOCKOUT_DURATION_MS,
+                    lockoutUntilElapsedMs = nowElapsed + LOCKOUT_DURATION_MS
+                )
+                VaultAuthResult.LockedOut((LOCKOUT_DURATION_MS / 1000L).toInt())
+            } else {
+                preferences.saveAppLockLockoutState(
+                    attempts = nextAttempts,
+                    lockoutUntilWallMs = 0L,
+                    lockoutUntilElapsedMs = 0L
+                )
+                VaultAuthResult.InvalidPin(MAX_PIN_ATTEMPTS - nextAttempts)
+            }
+        }
+        preferences.saveAppLockLockoutState(attempts = 0, lockoutUntilWallMs = 0L, lockoutUntilElapsedMs = 0L)
+        VaultAuthResult.Success
     }
 
     private suspend fun applyNewPinAndUnlock(newPin: String): Boolean {
@@ -242,7 +384,12 @@ class PrivateVaultManager(
             saltBase64 = Base64.encodeToString(salt, Base64.NO_WRAP),
             iterations = PBKDF2_ITERATIONS
         )
-        preferences.saveVaultLockoutState(attempts = 0, lockoutUntilWallMs = 0L, lockoutUntilElapsedMs = 0L)
+        preferences.saveVaultLockoutState(
+            attempts = 0,
+            lockoutUntilWallMs = 0L,
+            lockoutUntilElapsedMs = 0L,
+            recoveryAttempts = 0
+        )
         legacyDataKey = runCatching { loadExistingLegacyDataKey() }.getOrNull()
         unlocked = true
         return true
@@ -273,14 +420,16 @@ class PrivateVaultManager(
                 preferences.saveVaultLockoutState(
                     attempts = 0,
                     lockoutUntilWallMs = nowWall + LOCKOUT_DURATION_MS,
-                    lockoutUntilElapsedMs = nowElapsed + LOCKOUT_DURATION_MS
+                    lockoutUntilElapsedMs = nowElapsed + LOCKOUT_DURATION_MS,
+                    recoveryAttempts = 0
                 )
                 VaultAuthResult.LockedOut((LOCKOUT_DURATION_MS / 1000L).toInt())
             } else {
                 preferences.saveVaultLockoutState(
                     attempts = nextAttempts,
                     lockoutUntilWallMs = 0L,
-                    lockoutUntilElapsedMs = 0L
+                    lockoutUntilElapsedMs = 0L,
+                    recoveryAttempts = state.recoveryFailedAttempts
                 )
                 VaultAuthResult.InvalidPin(MAX_PIN_ATTEMPTS - nextAttempts)
             }
@@ -331,14 +480,16 @@ class PrivateVaultManager(
                 preferences.saveVaultLockoutState(
                     attempts = 0,
                     lockoutUntilWallMs = nowWall + LOCKOUT_DURATION_MS,
-                    lockoutUntilElapsedMs = nowElapsed + LOCKOUT_DURATION_MS
+                    lockoutUntilElapsedMs = nowElapsed + LOCKOUT_DURATION_MS,
+                    recoveryAttempts = 0
                 )
                 VaultAuthResult.LockedOut((LOCKOUT_DURATION_MS / 1000L).toInt())
             } else {
                 preferences.saveVaultLockoutState(
                     attempts = nextAttempts,
                     lockoutUntilWallMs = 0L,
-                    lockoutUntilElapsedMs = 0L
+                    lockoutUntilElapsedMs = 0L,
+                    recoveryAttempts = state.recoveryFailedAttempts
                 )
                 VaultAuthResult.InvalidPin(MAX_PIN_ATTEMPTS - nextAttempts)
             }
@@ -382,46 +533,22 @@ class PrivateVaultManager(
         var detectedH = height
         var thumbBytes: ByteArray? = null
 
-        val retriever = MediaMetadataRetriever()
-        runCatching {
-            if (sourceUri.scheme == "file") {
-                sourceUri.path?.let { retriever.setDataSource(it) }
+        val extracted = extractVideoThumbnailAndMeta(sourceUri, detectedDur, detectedW, detectedH)
+        detectedDur = extracted.durationMs
+        detectedW = extracted.width
+        detectedH = extracted.height
+        if (extracted.bitmap != null) {
+            val frame = downscaleBitmapIfNeeded(extracted.bitmap, 320)
+            if (frame !== extracted.bitmap) extracted.bitmap.recycle()
+            val baos = ByteArrayOutputStream()
+            frame.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+            thumbBytes = baos.toByteArray()
+            if (unlocked) {
+                thumbCache.put(itemId, frame)
             } else {
-                retriever.setDataSource(context, sourceUri)
-            }
-            if (detectedDur <= 0L) {
-                detectedDur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            }
-            if (detectedW <= 0) {
-                detectedW = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
-            }
-            if (detectedH <= 0) {
-                detectedH = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-            }
-            val rawFrame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                retriever.getScaledFrameAtTime(
-                    1_500_000L,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    320,
-                    180
-                ) ?: retriever.frameAtTime
-            } else {
-                retriever.frameAtTime
-            }
-            if (rawFrame != null) {
-                val frame = downscaleBitmapIfNeeded(rawFrame, 320)
-                if (frame !== rawFrame) rawFrame.recycle()
-                val baos = ByteArrayOutputStream()
-                frame.compress(Bitmap.CompressFormat.JPEG, 82, baos)
-                thumbBytes = baos.toByteArray()
-                if (unlocked) {
-                    thumbCache.put(itemId, frame)
-                } else {
-                    frame.recycle()
-                }
+                frame.recycle()
             }
         }
-        runCatching { retriever.release() }
 
         val inputStream = runCatching {
             if (sourceUri.scheme == "file") {
@@ -580,69 +707,123 @@ class PrivateVaultManager(
     }
 
     /**
-     * Deletes multiple original media files with a single batched Scoped Storage permission prompt on API 30+.
+     * Deletes multiple original media files atomically with respect to Scoped Storage prompts,
+     * returning exact per-URI deletion outcomes so originals that could not be deleted are never hidden.
      */
-    suspend fun deleteOriginalsBatch(sourceUris: List<Uri>): DeleteOriginalResult = withContext(Dispatchers.IO) {
-        if (sourceUris.isEmpty()) return@withContext DeleteOriginalResult.Deleted
-        val mediaStoreUris = mutableListOf<Uri>()
-        var anyFileFailed = false
+    suspend fun deleteOriginalsBatchDetailed(sourceUris: List<Uri>): BatchDeleteOutcome =
+        withContext(Dispatchers.IO) {
+            if (sourceUris.isEmpty()) return@withContext BatchDeleteOutcome()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val mediaStoreUris = sourceUris.filter {
+                    it.scheme?.lowercase() == "content" && it.authority == MediaStore.AUTHORITY
+                }
+                if (mediaStoreUris.isNotEmpty()) {
+                    val sender = runCatching {
+                        MediaStore.createDeleteRequest(context.contentResolver, mediaStoreUris).intentSender
+                    }.getOrNull()
+                    if (sender != null) {
+                        return@withContext BatchDeleteOutcome(pendingPermission = sender)
+                    }
+                }
+            }
+            deleteLocalAndSafBatch(sourceUris)
+        }
+
+    /**
+     * Finalizes deletion of original files after an approved MediaStore confirmation prompt.
+     * MediaStore URIs (Android 11+) were already deleted by the OS when the user tapped Allow.
+     */
+    suspend fun finalizeOriginalsAfterPrompt(sourceUris: List<Uri>): BatchDeleteOutcome =
+        withContext(Dispatchers.IO) {
+            val deleted = LinkedHashSet<String>()
+            val remaining = mutableListOf<Uri>()
+            for (uri in sourceUris) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                    uri.scheme?.lowercase() == "content" &&
+                    uri.authority == MediaStore.AUTHORITY
+                ) {
+                    val stillExists = runCatching {
+                        context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+                    }.getOrDefault(false)
+                    if (!stillExists) {
+                        deleted.add(uri.toString())
+                    } else {
+                        remaining.add(uri)
+                    }
+                } else {
+                    remaining.add(uri)
+                }
+            }
+            val localOutcome = deleteLocalAndSafBatch(remaining)
+            BatchDeleteOutcome(
+                deletedUris = deleted + localOutcome.deletedUris,
+                failedUris = localOutcome.failedUris,
+                pendingPermission = localOutcome.pendingPermission
+            )
+        }
+
+    private fun deleteLocalAndSafBatch(sourceUris: List<Uri>): BatchDeleteOutcome {
+        val deleted = LinkedHashSet<String>()
+        val failed = LinkedHashSet<String>()
         for (uri in sourceUris) {
+            val raw = uri.toString()
             when (uri.scheme?.lowercase()) {
                 "file" -> {
                     val path = uri.path
-                    if (!path.isNullOrBlank()) {
+                    if (path.isNullOrBlank()) {
+                        failed.add(raw)
+                    } else {
                         val file = File(path)
-                        if (file.exists()) {
-                            val deleted = runCatching { file.delete() }.getOrDefault(false)
-                            if (deleted) {
-                                runCatching { MediaScannerConnection.scanFile(context, arrayOf(path), null, null) }
-                            } else {
-                                anyFileFailed = true
-                            }
+                        if (!file.exists() || runCatching { file.delete() }.getOrDefault(false)) {
+                            runCatching { MediaScannerConnection.scanFile(context, arrayOf(path), null, null) }
+                            deleted.add(raw)
+                        } else {
+                            failed.add(raw)
                         }
                     }
                 }
                 "content" -> {
                     val safDeleted = runCatching {
                         val doc = DocumentFile.fromSingleUri(context, uri)
-                        doc != null && doc.exists() && doc.delete()
+                        doc != null && (!doc.exists() || doc.delete())
                     }.getOrDefault(false)
-                    if (!safDeleted) {
-                        mediaStoreUris.add(uri)
+                    if (safDeleted) {
+                        deleted.add(raw)
+                    } else {
+                        try {
+                            val rows = context.contentResolver.delete(uri, null, null)
+                            if (rows > 0) {
+                                deleted.add(raw)
+                            } else {
+                                failed.add(raw)
+                            }
+                        } catch (secEx: SecurityException) {
+                            if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && secEx is RecoverableSecurityException) {
+                                return BatchDeleteOutcome(
+                                    deletedUris = deleted,
+                                    failedUris = failed,
+                                    pendingPermission = secEx.userAction.actionIntent.intentSender
+                                )
+                            }
+                            failed.add(raw)
+                        } catch (_: Throwable) {
+                            failed.add(raw)
+                        }
                     }
                 }
+                else -> failed.add(raw)
             }
         }
-        if (mediaStoreUris.isEmpty()) {
-            return@withContext if (anyFileFailed) DeleteOriginalResult.Unavailable else DeleteOriginalResult.Deleted
-        }
+        return BatchDeleteOutcome(deletedUris = deleted, failedUris = failed)
+    }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val contentUris = mediaStoreUris.filter { it.authority == MediaStore.AUTHORITY }
-            if (contentUris.isNotEmpty()) {
-                val sender = runCatching {
-                    MediaStore.createDeleteRequest(context.contentResolver, contentUris).intentSender
-                }.getOrNull()
-                if (sender != null) {
-                    return@withContext DeleteOriginalResult.PendingPermission(sender)
-                }
-            }
+    suspend fun deleteOriginalsBatch(sourceUris: List<Uri>): DeleteOriginalResult {
+        val res = deleteOriginalsBatchDetailed(sourceUris)
+        return when {
+            res.pendingPermission != null -> DeleteOriginalResult.PendingPermission(res.pendingPermission)
+            res.failedUris.isNotEmpty() -> DeleteOriginalResult.Unavailable
+            else -> DeleteOriginalResult.Deleted
         }
-        // Fallback for API < 30 or non-MediaStore URIs
-        var deletedCount = 0
-        for (uri in mediaStoreUris) {
-            try {
-                if (context.contentResolver.delete(uri, null, null) > 0) deletedCount++
-            } catch (secEx: SecurityException) {
-                if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && secEx is RecoverableSecurityException) {
-                    return@withContext DeleteOriginalResult.PendingPermission(
-                        secEx.userAction.actionIntent.intentSender
-                    )
-                }
-            } catch (_: Throwable) {
-            }
-        }
-        if (deletedCount == mediaStoreUris.size && !anyFileFailed) DeleteOriginalResult.Deleted else DeleteOriginalResult.Unavailable
     }
 
     /**
@@ -725,31 +906,163 @@ class PrivateVaultManager(
             if (anyFailed) DeleteOriginalResult.Unavailable else DeleteOriginalResult.Deleted
         }
 
-    suspend fun getDecryptedThumbnail(item: VaultVideoEntity): Bitmap? = withContext(Dispatchers.IO) {
+    suspend fun getDecryptedThumbnail(
+        item: VaultVideoEntity,
+        onThumbRecovered: (suspend (String) -> Unit)? = null
+    ): Bitmap? = withContext(Dispatchers.IO) {
         thumbCache.get(item.id)?.let { return@withContext it }
         if (!unlocked) return@withContext null
-        if (item.encryptedThumbPath.isBlank()) return@withContext null
-        val thumbFile = File(item.encryptedThumbPath)
-        if (!thumbFile.exists() || !isInsideVaultDir(thumbFile) || thumbFile.length() > MAX_ENCRYPTED_THUMB_BYTES) {
-            return@withContext null
-        }
 
-        val bitmap = runCatching {
-            val blob = thumbFile.readBytes()
-            val plain = if (thumbFile.name.endsWith(".nexa")) {
-                val master = getOrCreateMasterKey(MASTER_KEY_ALIAS_V2) ?: return@runCatching null
-                decryptSmallBlob(master, blob)
-            } else {
-                val legKey = legacyDataKey ?: loadExistingLegacyDataKey() ?: return@runCatching null
-                decryptSmallBlob(legKey, blob)
+        val existingPath = item.encryptedThumbPath
+        if (existingPath.isNotBlank()) {
+            val thumbFile = File(existingPath)
+            if (thumbFile.exists() && isInsideVaultDir(thumbFile) && thumbFile.length() <= MAX_ENCRYPTED_THUMB_BYTES) {
+                val bitmap = runCatching {
+                    val blob = thumbFile.readBytes()
+                    val plain = if (thumbFile.name.endsWith(".nexa")) {
+                        val master = getOrCreateMasterKey(MASTER_KEY_ALIAS_V2) ?: return@runCatching null
+                        decryptSmallBlob(master, blob)
+                    } else {
+                        val legKey = legacyDataKey ?: loadExistingLegacyDataKey() ?: return@runCatching null
+                        decryptSmallBlob(legKey, blob)
+                    }
+                    BitmapFactory.decodeByteArray(plain, 0, plain.size)
+                }.getOrNull()
+
+                if (bitmap != null) {
+                    thumbCache.put(item.id, bitmap)
+                    return@withContext bitmap
+                }
             }
-            BitmapFactory.decodeByteArray(plain, 0, plain.size)
-        }.getOrNull()
-
-        if (bitmap != null) {
-            thumbCache.put(item.id, bitmap)
         }
-        bitmap
+
+        // Lazy fallback: extract a frame directly from the encrypted Vault video and save t_<id>.nexa
+        val recovered = recoverAndEncryptThumbnail(item)
+        if (recovered != null) {
+            val (bmp, thumbPath) = recovered
+            thumbCache.put(item.id, bmp)
+            activeItemsMap[item.id] = item.copy(encryptedThumbPath = thumbPath)
+            if (onThumbRecovered != null) {
+                runCatching { onThumbRecovered(thumbPath) }
+            }
+            return@withContext bmp
+        }
+        null
+    }
+
+    private fun recoverAndEncryptThumbnail(item: VaultVideoEntity): Pair<Bitmap, String>? {
+        val masterKey = getOrCreateMasterKey(MASTER_KEY_ALIAS_V2) ?: return null
+        val encThumbFile = safeChild(vaultDir, "t_${item.id}.nexa") ?: return null
+        val pfd = openSeekableVaultFdBlocking(item) ?: return null
+        val rawFrame = try {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(pfd.fileDescriptor)
+                extractBestFrame(retriever)
+            } catch (_: Throwable) {
+                null
+            } finally {
+                runCatching { retriever.release() }
+            }
+        } finally {
+            runCatching { pfd.close() }
+        } ?: return null
+
+        val frame = downscaleBitmapIfNeeded(rawFrame, 320)
+        if (frame !== rawFrame) rawFrame.recycle()
+        return runCatching {
+            val baos = ByteArrayOutputStream()
+            frame.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+            val encThumb = encryptSmallBlob(masterKey, baos.toByteArray())
+            FileOutputStream(encThumbFile).use { it.write(encThumb) }
+            frame to encThumbFile.absolutePath
+        }.getOrNull()
+    }
+
+    private data class ExtractedVideoThumb(
+        val bitmap: Bitmap?,
+        val durationMs: Long,
+        val width: Int,
+        val height: Int
+    )
+
+    private fun extractVideoThumbnailAndMeta(
+        sourceUri: Uri,
+        initialDurationMs: Long,
+        initialWidth: Int,
+        initialHeight: Int
+    ): ExtractedVideoThumb {
+        var dur = initialDurationMs
+        var w = initialWidth
+        var h = initialHeight
+        var bmp: Bitmap? = null
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && sourceUri.scheme == "content") {
+            bmp = runCatching {
+                context.contentResolver.loadThumbnail(sourceUri, Size(480, 270), null)
+            }.getOrNull()
+        }
+
+        val retriever = MediaMetadataRetriever()
+        var pfd: ParcelFileDescriptor? = null
+        try {
+            val setOk = runCatching {
+                if (sourceUri.scheme == "file") {
+                    sourceUri.path?.let { retriever.setDataSource(it) }
+                } else {
+                    retriever.setDataSource(context, sourceUri)
+                }
+                true
+            }.getOrDefault(false) || runCatching {
+                pfd = context.contentResolver.openFileDescriptor(sourceUri, "r")
+                pfd?.fileDescriptor?.let { retriever.setDataSource(it) }
+                pfd != null
+            }.getOrDefault(false)
+
+            if (setOk) {
+                if (dur <= 0L) {
+                    dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                }
+                if (w <= 0) {
+                    w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                }
+                if (h <= 0) {
+                    h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                }
+                if (bmp == null) {
+                    bmp = extractBestFrame(retriever)
+                }
+            }
+        } catch (_: Throwable) {
+        } finally {
+            runCatching { retriever.release() }
+            runCatching { pfd?.close() }
+        }
+        return ExtractedVideoThumb(bmp, dur, w, h)
+    }
+
+    private fun extractBestFrame(retriever: MediaMetadataRetriever): Bitmap? {
+        val timestampsUs = longArrayOf(1_500_000L, 500_000L, 0L)
+        for (tsUs in timestampsUs) {
+            val frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                runCatching {
+                    retriever.getScaledFrameAtTime(
+                        tsUs,
+                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        320,
+                        180
+                    )
+                }.getOrNull() ?: runCatching {
+                    retriever.getFrameAtTime(tsUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                }.getOrNull()
+            } else {
+                runCatching {
+                    retriever.getFrameAtTime(tsUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                }.getOrNull()
+            }
+            if (frame != null) return frame
+        }
+        return runCatching { retriever.frameAtTime }.getOrNull()
     }
 
     /**

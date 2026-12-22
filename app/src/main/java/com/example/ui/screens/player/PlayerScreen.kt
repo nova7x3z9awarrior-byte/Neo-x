@@ -1,6 +1,8 @@
 package com.example.ui.screens.player
 
+import android.Manifest
 import android.app.Activity
+import android.app.AppOpsManager
 import android.app.PictureInPictureParams
 import android.content.BroadcastReceiver
 import android.content.ContentValues
@@ -8,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -15,8 +18,10 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Process
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.provider.Settings
 import android.util.Rational
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -25,6 +30,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import android.annotation.SuppressLint
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -44,10 +50,12 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +67,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,10 +77,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -87,7 +98,11 @@ import com.example.data.local.BookmarkEntity
 import com.example.data.local.PlaylistWithCount
 import com.example.data.preferences.PlayerSettings
 import com.example.player.KinoXMpvView
+import com.example.player.KinoXPlaybackService
 import com.example.player.LoopMode
+import com.example.player.MediaNotificationState
+import com.example.player.PlaybackServiceBridge
+import com.example.player.PlaybackServiceCallbacks
 import com.example.player.ResumeMode
 import com.example.player.SleepTimerAction
 import com.example.player.SubtitleFont
@@ -95,6 +110,8 @@ import com.example.player.VideoOrientationMode
 import com.example.ui.ActivePlaybackQueue
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
+import com.example.ui.theme.InterFamily
+import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.ObsidianBg
 import com.example.utils.formatDurationMs
 import kotlinx.coroutines.Dispatchers
@@ -143,6 +160,9 @@ fun PlayerScreen(
     onGetSavedSubtitleTrackId: suspend (String) -> Int? = { null },
     isMinimized: Boolean = false,
     onSaveHudLayout: (com.example.player.PlayerHudLayout) -> Unit = {},
+    onPipPermissionChoice: (Boolean) -> Unit = {},
+    onPlaybackStatusChange: (isPlaying: Boolean, isAudioOnly: Boolean, width: Int, height: Int) -> Unit = { _, _, _, _ -> },
+    onSuppressNextAutoLock: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onExitPlayer: () -> Unit,
     onMinimizeToBackground: () -> Unit = onExitPlayer
@@ -164,6 +184,10 @@ fun PlayerScreen(
     val latestPauseOnUnplug by rememberUpdatedState(settings.pauseOnUnplug)
     val latestIsInPipMode by rememberUpdatedState(isInPipMode)
     val latestVideo by rememberUpdatedState(currentVideo)
+    val latestOnNextVideo by rememberUpdatedState(onNextVideo)
+    val latestOnPreviousVideo by rememberUpdatedState(onPreviousVideo)
+    val latestOnExitPlayer by rememberUpdatedState(onExitPlayer)
+    val latestOnPlaybackStatusChange by rememberUpdatedState(onPlaybackStatusChange)
 
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     val maxSystemVolume = remember { audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15 }
@@ -297,8 +321,42 @@ fun PlayerScreen(
         }
     }
 
+    var showPipPermissionDialog by remember { mutableStateOf(false) }
+    var notificationPrompted by rememberSaveable { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    fun ensureNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationPrompted) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPrompted = true
+                runCatching {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+    }
+
     fun bumpInteraction() {
         interactionTick = SystemClock.elapsedRealtime()
+    }
+
+    fun toggleAudioOnlyMode(closeSheet: Boolean = false) {
+        val next = !audioOnly
+        audioOnly = next
+        if (next) {
+            ensureNotificationPermissionIfNeeded()
+        }
+        if (closeSheet) {
+            activeSheet = ActivePlayerSheet.NONE
+        }
+        hudState.showBadge(if (next) "Background Play: ON" else "Background Play: OFF")
+        bumpInteraction()
     }
 
     fun applyWindowBrightness(level: Float) {
@@ -364,11 +422,7 @@ fun PlayerScreen(
         onExitPlayer()
     }
 
-    fun enterPipMode() {
-        if (isVaultItem) {
-            hudState.showBadge("PiP blocked for Vault videos")
-            return
-        }
+    fun launchOsPipNow() {
         activeSheet = ActivePlayerSheet.NONE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
             val rawW = playbackState.stats.width.takeIf { it > 0 } ?: 16
@@ -380,8 +434,31 @@ fun PlayerScreen(
                     .setAspectRatio(safeRatio)
                     .build()
                 activity.enterPictureInPictureMode(params)
+            }.onFailure {
+                hudState.showBadge("Picture-in-Picture unavailable")
             }
         }
+    }
+
+    fun enterPipMode() {
+        if (isVaultItem) {
+            hudState.showBadge("PiP blocked for Vault videos")
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            hudState.showBadge("Picture-in-Picture requires Android 8+")
+            return
+        }
+        if (!settings.pipPermissionPromptHandled) {
+            activeSheet = ActivePlayerSheet.NONE
+            showPipPermissionDialog = true
+            return
+        }
+        if (!hasOsPipPermission(context)) {
+            hudState.showBadge("Picture-in-Picture disabled in Settings")
+            return
+        }
+        launchOsPipNow()
     }
 
     fun saveScreenshotToGallery() {
@@ -423,6 +500,7 @@ fun PlayerScreen(
 
     BackHandler(enabled = !isMinimized) {
         when {
+            showPipPermissionDialog -> showPipPermissionDialog = false
             activeSheet != ActivePlayerSheet.NONE -> activeSheet = ActivePlayerSheet.NONE
             isLocked -> {
                 showUnlockButton = true
@@ -465,7 +543,46 @@ fun PlayerScreen(
                 activeWatchSeconds = 0
             }
             saveCurrentProgress(force = true)
+            PlaybackServiceBridge.stop(context)
             mpvView.releaseEngine()
+        }
+    }
+
+    DisposableEffect(mpvView, queue.playbackSessionId) {
+        val bridgeCallbacks = object : PlaybackServiceCallbacks {
+            override fun onTogglePlayPause() {
+                mpvView.togglePlayPause()
+            }
+
+            override fun onPlay() {
+                mpvView.setPaused(false)
+            }
+
+            override fun onPause() {
+                mpvView.setPaused(true)
+            }
+
+            override fun onNext() {
+                saveCurrentProgress(force = true)
+                latestOnNextVideo()
+            }
+
+            override fun onPrevious() {
+                saveCurrentProgress(force = true)
+                latestOnPreviousVideo()
+            }
+
+            override fun onStopFromNotification() {
+                saveCurrentProgress(force = true)
+                latestOnExitPlayer()
+            }
+        }
+        PlaybackServiceBridge.callbacks = bridgeCallbacks
+        onDispose {
+            if (PlaybackServiceBridge.callbacks === bridgeCallbacks) {
+                PlaybackServiceBridge.callbacks = null
+            }
+            PlaybackServiceBridge.stop(context)
         }
     }
 
@@ -516,9 +633,95 @@ fun PlayerScreen(
         onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
 
-    LaunchedEffect(queue.startAudioOnly) {
+    LaunchedEffect(queue.playbackSessionId) {
+        audioOnly = queue.startAudioOnly
         if (queue.startAudioOnly) {
-            audioOnly = true
+            ensureNotificationPermissionIfNeeded()
+        }
+    }
+
+    val activeVideoWidth = playbackState.stats.width.takeIf { it > 0 } ?: currentVideo.width
+    val activeVideoHeight = playbackState.stats.height.takeIf { it > 0 } ?: currentVideo.height
+
+    LaunchedEffect(
+        playbackState.isFileLoaded,
+        playbackState.isPaused,
+        playbackState.isCompleted,
+        audioOnly,
+        activeVideoWidth,
+        activeVideoHeight
+    ) {
+        latestOnPlaybackStatusChange(
+            playbackState.isFileLoaded && !playbackState.isPaused && !playbackState.isCompleted,
+            audioOnly,
+            activeVideoWidth,
+            activeVideoHeight
+        )
+    }
+
+    val shouldRunPlaybackService = !isInPipMode && (
+        audioOnly ||
+            isMinimized ||
+            (settings.backgroundAudio && !isVaultItem && playbackState.isFileLoaded && !playbackState.isCompleted)
+        )
+
+    LaunchedEffect(
+        shouldRunPlaybackService,
+        currentVideo.uri,
+        currentVideo.title,
+        playbackState.isPaused,
+        playbackState.isCompleted,
+        playbackState.durationSec,
+        playbackState.speed,
+        queue.hasPrevious,
+        queue.hasNext,
+        isVaultItem
+    ) {
+        if (shouldRunPlaybackService) {
+            val posMs = (mpvView.positionSec.value * 1000.0).toLong().coerceAtLeast(0L)
+            val durMs = (playbackState.durationSec * 1000.0).toLong()
+                .takeIf { it > 0L } ?: currentVideo.durationMs.coerceAtLeast(0L)
+            PlaybackServiceBridge.syncState(
+                context = context,
+                newState = MediaNotificationState(
+                    active = true,
+                    title = currentVideo.title,
+                    isPlaying = !playbackState.isPaused && !playbackState.isCompleted,
+                    hasPrevious = queue.hasPrevious,
+                    hasNext = queue.hasNext,
+                    isVaultVideo = isVaultItem,
+                    positionMs = posMs,
+                    durationMs = durMs,
+                    speed = playbackState.speed
+                )
+            )
+        } else if (KinoXPlaybackService.isRunning || PlaybackServiceBridge.state.value.active) {
+            PlaybackServiceBridge.stop(context)
+        }
+    }
+
+    val shouldAutoPip = !isVaultItem &&
+        !isMinimized &&
+        !audioOnly &&
+        playbackState.isFileLoaded &&
+        !playbackState.isPaused &&
+        !playbackState.isCompleted &&
+        settings.pipAutoEnabled &&
+        hasOsPipPermission(context)
+
+    LaunchedEffect(shouldAutoPip, activeVideoWidth, activeVideoHeight, activity) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && activity != null) {
+            val rawW = activeVideoWidth.takeIf { it > 0 } ?: 16
+            val rawH = activeVideoHeight.takeIf { it > 0 } ?: 9
+            val ratio = (rawW.toFloat() / rawH.toFloat()).coerceIn(0.42f, 2.38f)
+            val safeRatio = Rational((ratio * 1000).toInt(), 1000)
+            runCatching {
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(safeRatio)
+                    .setAutoEnterEnabled(shouldAutoPip)
+                    .build()
+                activity.setPictureInPictureParams(params)
+            }
         }
     }
 
@@ -620,7 +823,11 @@ fun PlayerScreen(
         }
         videoScale = 1f
         videoOffset = Offset.Zero
-        mpvView.loadMedia(currentVideo.uri, startPositionSec = startAtSec)
+        mpvView.loadMedia(
+            currentVideo.uri,
+            startPositionSec = startAtSec,
+            startDetachedAudio = isMinimized || audioOnly
+        )
         if (keepOsdOnNextVideoChange) {
             keepOsdOnNextVideoChange = false
             osdVisible = true
@@ -864,31 +1071,34 @@ fun PlayerScreen(
         22.dp
     }
 
-    if (isMinimized) {
-        // Keep libmpv alive invisibly so audio continues uninterruptedly after pressing Back
-        AndroidView(
-            factory = { mpvView },
-            modifier = Modifier
+    BoxWithConstraints(
+        modifier = if (isMinimized) {
+            Modifier
                 .size(1.dp)
                 .graphicsLayer { alpha = 0f }
-        )
-        return
-    }
-
-    BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        } else {
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        }
+    ) {
         val isLandscapeScreen = maxWidth >= maxHeight
         AndroidView(
             factory = { mpvView },
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = videoScale * (if (mirrorFlip) -1f else 1f)
-                    scaleY = videoScale
-                    rotationZ = videoRotationDeg.toFloat()
-                    translationX = videoOffset.x
-                    translationY = videoOffset.y
+                    if (!isMinimized) {
+                        scaleX = videoScale * (if (mirrorFlip) -1f else 1f)
+                        scaleY = videoScale
+                        rotationZ = videoRotationDeg.toFloat()
+                        translationX = videoOffset.x
+                        translationY = videoOffset.y
+                    }
                 }
         )
+
+        if (!isMinimized) {
 
         // Night mode warm amber tint overlay
         if (nightMode && !isInPipMode) {
@@ -1057,9 +1267,7 @@ fun PlayerScreen(
                 bumpInteraction()
             },
             onToggleAudioOnly = {
-                audioOnly = !audioOnly
-                hudState.showBadge(if (audioOnly) "Background Play: ON" else "Background Play: OFF")
-                bumpInteraction()
+                toggleAudioOnlyMode(closeSheet = false)
             },
             onEnterPip = ::enterPipMode,
             onResetZoom = {
@@ -1245,6 +1453,7 @@ fun PlayerScreen(
                 if (!isVaultItem) onSaveAudioTrackId(currentVideo.uri, id)
             },
             onAddExternalAudio = {
+                onSuppressNextAutoLock()
                 runCatching { audioPicker.launch(arrayOf("audio/*")) }
                     .onFailure { hudState.showBadge("File picker unavailable") }
             },
@@ -1277,6 +1486,7 @@ fun PlayerScreen(
                 if (!isVaultItem) onSaveSubtitleTrackId(currentVideo.uri, id)
             },
             onAddExternalSubtitle = {
+                onSuppressNextAutoLock()
                 runCatching { subtitlePicker.launch(arrayOf("*/*")) }
                     .onFailure { hudState.showBadge("File picker unavailable") }
             },
@@ -1345,8 +1555,7 @@ fun PlayerScreen(
                 mpvView.setDeinterlace("no")
             },
             onToggleAudioOnly = {
-                audioOnly = !audioOnly
-                activeSheet = ActivePlayerSheet.NONE
+                toggleAudioOnlyMode(closeSheet = true)
             },
             onSelectSleepAction = { sleepAction = it },
             onSelectSleepMinutes = { mins ->
@@ -1403,7 +1612,103 @@ fun PlayerScreen(
                 }
             )
         }
+        }
+
+        if (showPipPermissionDialog) {
+            val palette = NexaTheme.colors
+            AlertDialog(
+                onDismissRequest = { showPipPermissionDialog = false },
+                containerColor = palette.surfaceElevated,
+                title = {
+                    Text(
+                        text = "Allow Picture-in-Picture?",
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.inkPrimary
+                    )
+                },
+                text = {
+                    Text(
+                        text = "KinoX can float playing videos in a compact window and automatically enter Picture-in-Picture when you press Home.",
+                        fontFamily = InterFamily,
+                        fontSize = 13.5.sp,
+                        color = palette.inkSecondary
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showPipPermissionDialog = false
+                            onPipPermissionChoice(true)
+                            if (hasOsPipPermission(context)) {
+                                launchOsPipNow()
+                            } else {
+                                onSuppressNextAutoLock()
+                                val pipSettingsIntent = Intent(
+                                    "android.settings.PICTURE_IN_PICTURE_SETTINGS",
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                                val appDetailsIntent = Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:${context.packageName}")
+                                )
+                                runCatching { context.startActivity(pipSettingsIntent) }
+                                    .onFailure {
+                                        runCatching { context.startActivity(appDetailsIntent) }
+                                            .onFailure { hudState.showBadge("Open device Settings to enable PiP") }
+                                    }
+                            }
+                        },
+                        modifier = Modifier.testTag("pip_permission_allow_button")
+                    ) {
+                        Text(
+                            text = "Allow",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.Bold,
+                            color = accentColor
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            showPipPermissionDialog = false
+                            onPipPermissionChoice(false)
+                            hudState.showBadge("Auto Picture-in-Picture denied")
+                        },
+                        modifier = Modifier.testTag("pip_permission_deny_button")
+                    ) {
+                        Text(
+                            text = "Deny",
+                            fontFamily = InterFamily,
+                            color = palette.inkSecondary
+                        )
+                    }
+                }
+            )
+        }
     }
+}
+
+@SuppressLint("InlinedApi")
+internal fun hasOsPipPermission(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+    val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return true
+    val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        appOps.unsafeCheckOpNoThrow(
+            AppOpsManager.OPSTR_PICTURE_IN_PICTURE,
+            Process.myUid(),
+            context.packageName
+        )
+    } else {
+        @Suppress("DEPRECATION")
+        appOps.checkOpNoThrow(
+            AppOpsManager.OPSTR_PICTURE_IN_PICTURE,
+            Process.myUid(),
+            context.packageName
+        )
+    }
+    return mode == AppOpsManager.MODE_ALLOWED || mode == AppOpsManager.MODE_DEFAULT
 }
 
 /**

@@ -27,12 +27,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
@@ -67,7 +65,10 @@ import com.example.data.local.VideoEntity
 import com.example.player.SortOrder
 import com.example.ui.components.NexaBottomSheetDialog
 import com.example.ui.theme.InterFamily
+import com.example.ui.theme.NexaFolderLockIcon
+import com.example.ui.theme.NexaShareIcon
 import com.example.ui.theme.NexaTheme
+import com.example.ui.theme.NexaTrashIcon
 import com.example.ui.theme.onAccentColor
 import com.example.utils.formatDurationMs
 import com.example.utils.formatFileSize
@@ -193,6 +194,7 @@ internal fun ItemActionBottomSheet(
     onAddToPlaylist: () -> Unit,
     onRename: () -> Unit,
     onProperties: () -> Unit,
+    onShare: (() -> Unit)? = null,
     onMoveToVault: () -> Unit,
     onHide: () -> Unit,
     onDelete: () -> Unit,
@@ -320,8 +322,29 @@ internal fun ItemActionBottomSheet(
                 iconTint = palette.inkSilver,
                 onClick = { onDismiss(); onProperties() }
             )
+            if (onShare != null) {
+                SheetActionRow(
+                    icon = null,
+                    iconContent = {
+                        NexaShareIcon(
+                            tint = palette.inkSilver,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    },
+                    label = "Share",
+                    labelColor = palette.inkSilver,
+                    iconTint = palette.inkSilver,
+                    onClick = { onDismiss(); onShare() }
+                )
+            }
             SheetActionRow(
-                icon = Icons.Rounded.Lock,
+                icon = null,
+                iconContent = {
+                    NexaFolderLockIcon(
+                        tint = palette.inkSilver,
+                        modifier = Modifier.size(19.dp)
+                    )
+                },
                 label = "Move to Private Vault",
                 labelColor = palette.inkSilver,
                 iconTint = palette.inkSilver,
@@ -335,7 +358,13 @@ internal fun ItemActionBottomSheet(
                 onClick = { onDismiss(); onHide() }
             )
             SheetActionRow(
-                icon = Icons.Rounded.DeleteOutline,
+                icon = null,
+                iconContent = {
+                    NexaTrashIcon(
+                        tint = palette.danger,
+                        modifier = Modifier.size(19.dp)
+                    )
+                },
                 label = deleteLabel,
                 labelColor = palette.danger,
                 iconTint = palette.danger,
@@ -351,6 +380,7 @@ private fun SheetActionRow(
     label: String,
     labelColor: Color,
     iconTint: Color,
+    iconContent: (@Composable () -> Unit)? = null,
     onClick: () -> Unit
 ) {
     Row(
@@ -363,7 +393,9 @@ private fun SheetActionRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (icon != null) {
+        if (iconContent != null) {
+            iconContent()
+        } else if (icon != null) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,

@@ -255,7 +255,13 @@ class MediaRepository(
     }
 
     sealed class VaultBatchMoveOutcome {
-        data class Success(val movedCount: Int, val originalDeleted: Boolean) : VaultBatchMoveOutcome()
+        data class Success(
+            val movedCount: Int,
+            val deletedOriginalsCount: Int,
+            val remainingOriginalsCount: Int
+        ) : VaultBatchMoveOutcome() {
+            val originalDeleted: Boolean get() = remainingOriginalsCount == 0
+        }
         data class PendingDelete(
             val intentSender: android.content.IntentSender,
             val vaultItems: List<VaultVideoEntity>,
@@ -390,10 +396,8 @@ class MediaRepository(
                     VaultMoveOutcome.PendingDelete(del.intentSender, encrypted, video)
                 }
                 is com.example.data.vault.DeleteOriginalResult.Unavailable -> {
+                    // Keep the original video visible in the library because it could not be removed from storage.
                     dao.upsertVaultVideo(encrypted)
-                    dao.removeVideoFromAllPlaylists(video.uri)
-                    dao.deleteVideo(video.uri)
-                    video.folderUri?.let { refreshFolderCount(it) }
                     VaultMoveOutcome.Success(encrypted, originalDeleted = false)
                 }
             }
@@ -426,18 +430,16 @@ class MediaRepository(
             if (encryptedItems.isEmpty()) return@withContext VaultBatchMoveOutcome.Failed
 
             val uris = succeededVideos.map { Uri.parse(it.uri) }
-            when (val del = vaultManager.deleteOriginalsBatch(uris)) {
-                is com.example.data.vault.DeleteOriginalResult.Deleted -> {
-                    finalizePendingBatchVaultMove(encryptedItems, succeededVideos)
-                    VaultBatchMoveOutcome.Success(encryptedItems.size, originalDeleted = true)
-                }
-                is com.example.data.vault.DeleteOriginalResult.PendingPermission -> {
-                    VaultBatchMoveOutcome.PendingDelete(del.intentSender, encryptedItems, succeededVideos)
-                }
-                is com.example.data.vault.DeleteOriginalResult.Unavailable -> {
-                    finalizePendingBatchVaultMove(encryptedItems, succeededVideos)
-                    VaultBatchMoveOutcome.Success(encryptedItems.size, originalDeleted = false)
-                }
+            val del = vaultManager.deleteOriginalsBatchDetailed(uris)
+            val sender = del.pendingPermission
+            if (sender != null) {
+                VaultBatchMoveOutcome.PendingDelete(sender, encryptedItems, succeededVideos)
+            } else {
+                removeDeletedOriginalsAndPersistVault(
+                    vaultItems = encryptedItems,
+                    originalVideos = succeededVideos,
+                    deletedUris = del.deletedUris
+                )
             }
         }
 
@@ -447,15 +449,39 @@ class MediaRepository(
     suspend fun finalizePendingBatchVaultMove(
         vaultItems: List<VaultVideoEntity>,
         originalVideos: List<VideoEntity>
-    ) = withContext(Dispatchers.IO) {
+    ): VaultBatchMoveOutcome.Success = withContext(Dispatchers.IO) {
+        val uris = originalVideos.mapNotNull { runCatching { Uri.parse(it.uri) }.getOrNull() }
+        val del = vaultManager.finalizeOriginalsAfterPrompt(uris)
+        removeDeletedOriginalsAndPersistVault(
+            vaultItems = vaultItems,
+            originalVideos = originalVideos,
+            deletedUris = del.deletedUris
+        )
+    }
+
+    private suspend fun removeDeletedOriginalsAndPersistVault(
+        vaultItems: List<VaultVideoEntity>,
+        originalVideos: List<VideoEntity>,
+        deletedUris: Set<String>
+    ): VaultBatchMoveOutcome.Success {
         val affectedFolders = mutableSetOf<String>()
         vaultItems.forEach { dao.upsertVaultVideo(it) }
+        var deletedCount = 0
         originalVideos.forEach { video ->
-            dao.removeVideoFromAllPlaylists(video.uri)
-            dao.deleteVideo(video.uri)
-            video.folderUri?.let { affectedFolders.add(it) }
+            if (video.uri in deletedUris) {
+                deletedCount++
+                dao.removeVideoFromAllPlaylists(video.uri)
+                dao.deleteVideo(video.uri)
+                video.folderUri?.let { affectedFolders.add(it) }
+            }
         }
         affectedFolders.forEach { refreshFolderCount(it) }
+        val remainingCount = (originalVideos.size - deletedCount).coerceAtLeast(0)
+        return VaultBatchMoveOutcome.Success(
+            movedCount = vaultItems.size,
+            deletedOriginalsCount = deletedCount,
+            remainingOriginalsCount = remainingCount
+        )
     }
 
     suspend fun rollbackPendingVaultMove(vaultItem: VaultVideoEntity) =
@@ -519,6 +545,10 @@ class MediaRepository(
     suspend fun deleteVaultVideo(item: VaultVideoEntity) = withContext(Dispatchers.IO) {
         vaultManager.deleteVaultItemFiles(item)
         dao.deleteVaultVideo(item.id)
+    }
+
+    suspend fun updateVaultThumbPath(id: String, thumbPath: String) = withContext(Dispatchers.IO) {
+        dao.updateVaultThumbPath(id, thumbPath)
     }
 
     private suspend fun refreshFolderCount(folderUri: String, fallbackName: String? = null) {

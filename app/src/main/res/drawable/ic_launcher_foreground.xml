@@ -5,26 +5,28 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
+    <!-- Foreground Logo Group (fits cleanly inside Android Adaptive Icon 66dp circular safe zone) -->
     <group
-        android:name="logo_group"
+        android:name="logo_foreground"
         android:pivotX="54"
         android:pivotY="54"
-        android:scaleX="0.96"
-        android:scaleY="0.96">
+        android:scaleX="0.88"
+        android:scaleY="0.88">
 
+        <!-- Indigo Rounded Play Triangle -->
         <path
             android:name="play_triangle"
-            android:fillColor="#C7FF2E"
-            android:pathData="M 33.50,33.50 Q 33.50,25.00 40.83,29.30 L 75.67,49.70 Q 83.00,54.00 75.67,58.30 L 40.83,78.70 Q 33.50,83.00 33.50,74.50 Z" />
+            android:fillColor="#6366F1"
+            android:pathData="M27.26,32.70 Q27.26,22.20 36.40,27.38 L73.37,48.33 Q83.37,54.00 73.37,59.67 L36.40,80.62 Q27.26,85.80 27.26,75.30 Z" />
 
+        <!-- White Audio/Video Waveform Line -->
         <path
-            android:name="sound_wave"
+            android:name="waveform"
             android:fillColor="#00000000"
+            android:pathData="M33.59,54.74 C37.39,54.74 39.71,44.30 42.98,44.30 C46.25,44.30 47.94,63.65 51.21,63.65 C54.47,63.65 55.74,49.83 58.59,49.83 C61.22,49.83 62.38,57.01 64.81,57.01 C67.13,57.01 68.61,54.00 71.14,54.00"
             android:strokeColor="#F7F7F1"
-            android:strokeWidth="3.3"
+            android:strokeWidth="3.06"
             android:strokeLineCap="round"
-            android:strokeLineJoin="round"
-            android:pathData="M 39.2,54.5 C 42.2,54.5 43.2,52.8 44.6,49.8 C 46.2,46.2 47.4,43.8 49.4,43.8 C 51.6,43.8 52.8,47.8 53.9,54.4 C 55.0,60.8 56.1,64.8 58.1,64.8 C 60.0,64.8 61.1,60.5 62.3,55.2 C 63.3,50.8 64.4,48.6 66.0,48.6 C 67.6,48.6 68.7,51.6 69.8,54.6 C 70.6,56.8 71.5,57.4 72.8,56.4 C 73.9,55.5 74.9,54.2 76.2,54.2" />
+            android:strokeLineJoin="round" />
     </group>
-
 </vector>

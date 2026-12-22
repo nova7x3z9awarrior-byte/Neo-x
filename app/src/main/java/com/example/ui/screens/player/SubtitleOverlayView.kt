@@ -124,15 +124,32 @@ internal fun SubtitleOverlay(
 
     var liveXFrac by remember { mutableFloatStateOf(settings.subtitleOffsetXFrac) }
     var liveYFrac by remember { mutableFloatStateOf(settings.subtitleOffsetYFrac) }
+    var pendingDropX by remember { mutableStateOf<Float?>(null) }
+    var pendingDropY by remember { mutableStateOf<Float?>(null) }
     var liveFontSizeSp by remember { mutableFloatStateOf(settings.subtitleFontSize.toFloat()) }
+
+    if (pendingDropX != null && kotlin.math.abs(settings.subtitleOffsetXFrac - pendingDropX!!) < 0.005f) {
+        pendingDropX = null
+    }
+    if (pendingDropY != null && kotlin.math.abs(settings.subtitleOffsetYFrac - pendingDropY!!) < 0.005f) {
+        pendingDropY = null
+    }
 
     val latestLocked by rememberUpdatedState(isLocked)
     val latestOnSaveOffset by rememberUpdatedState(onSaveOffset)
     val latestOnSaveFontSize by rememberUpdatedState(onSaveFontSize)
     val latestSettings by rememberUpdatedState(settings)
 
-    val displayedXFrac = if (isDragging) liveXFrac else settings.subtitleOffsetXFrac
-    val displayedYFrac = if (isDragging) liveYFrac else settings.subtitleOffsetYFrac
+    val displayedXFrac = when {
+        isDragging -> liveXFrac
+        pendingDropX != null -> pendingDropX!!
+        else -> settings.subtitleOffsetXFrac
+    }
+    val displayedYFrac = when {
+        isDragging -> liveYFrac
+        pendingDropY != null -> pendingDropY!!
+        else -> settings.subtitleOffsetYFrac
+    }
     val displayedSizeSp = if (isPinching) liveFontSizeSp else settings.subtitleFontSize.toFloat()
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -152,13 +169,16 @@ internal fun SubtitleOverlay(
             (containerH * displayedYFrac).coerceIn(minBottomPx, containerH)
         }
 
-        // Lift ONLY when controls are visible AND resting caption would overlap the bottom bar
+        // Lift ONLY when controls are visible AND resting bottom edge would overlap the real top of the 6 tool icons.
+        // Because capH is measured dynamically, multi-line cues (1, 2, 3+ lines) automatically rise just enough to stay clear.
         val effectiveBottomY = if (!isDragging && hudVisible && bottomControlsHeightPx > 0) {
             val safeBottomLimit = containerH - bottomControlsHeightPx - liftGapPx
             minOf(restingBottomY, safeBottomLimit).coerceAtLeast(minBottomPx)
         } else {
             restingBottomY
         }
+        val latestEffectiveBottomY by rememberUpdatedState(effectiveBottomY)
+        val latestDisplayedXFrac by rememberUpdatedState(displayedXFrac)
         val targetTopPx = (effectiveBottomY - capH).coerceAtLeast(8f)
 
         val textStyle = TextStyle(
@@ -193,11 +213,8 @@ internal fun SubtitleOverlay(
                         val downTime = firstDown.uptimeMillis
                         var dragStarted = false
                         var pinchStarted = false
-                        var startOffsetX = latestSettings.subtitleOffsetXFrac
-                        var startOffsetY = latestSettings.subtitleOffsetYFrac
-                        if (startOffsetY < 0f) {
-                            startOffsetY = (containerH - bottomMarginPx) / containerH
-                        }
+                        var startOffsetX = latestDisplayedXFrac
+                        var startOffsetY = (latestEffectiveBottomY / containerH).coerceIn(0.08f, 0.96f)
                         var accumDx = 0f
                         var accumDy = 0f
                         var currentFontSp = latestSettings.subtitleFontSize.toFloat()
@@ -207,6 +224,8 @@ internal fun SubtitleOverlay(
                             val pressed = event.changes.filter { it.pressed }
                             if (pressed.isEmpty()) {
                                 if (dragStarted) {
+                                    pendingDropX = liveXFrac
+                                    pendingDropY = liveYFrac
                                     isDragging = false
                                     latestOnSaveOffset(liveXFrac, liveYFrac)
                                 }
@@ -235,9 +254,11 @@ internal fun SubtitleOverlay(
                                 val ch = pressed.first()
                                 if (!dragStarted && (ch.uptimeMillis - downTime) >= longPressTimeoutMs) {
                                     dragStarted = true
-                                    isDragging = true
+                                    startOffsetX = latestDisplayedXFrac
+                                    startOffsetY = (latestEffectiveBottomY / containerH).coerceIn(0.08f, 0.96f)
                                     liveXFrac = startOffsetX
                                     liveYFrac = startOffsetY
+                                    isDragging = true
                                 }
                                 if (dragStarted) {
                                     val dx = ch.position.x - ch.previousPosition.x

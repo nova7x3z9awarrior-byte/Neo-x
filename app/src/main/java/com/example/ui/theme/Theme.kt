@@ -107,8 +107,8 @@ fun resolveIsDark(themeMode: ThemeMode): Boolean {
 
 @Composable
 fun KinoXTheme(
-    themeMode: ThemeMode = ThemeMode.DARK,
-    accentColor: Color = AccentPreset.ACID_LIME.color,
+    themeMode: ThemeMode = ThemeMode.ADAPTIVE,
+    accentColor: Color = AccentPreset.INDIGO.color,
     content: @Composable () -> Unit
 ) {
     val isDark = resolveIsDark(themeMode)

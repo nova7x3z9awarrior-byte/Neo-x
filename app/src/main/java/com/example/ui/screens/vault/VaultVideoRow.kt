@@ -49,6 +49,7 @@ import com.example.utils.formatFileSize
 @Composable
 internal fun VaultVideoRow(
     item: VaultVideoEntity,
+    isVaultLocked: Boolean,
     isSelectionMode: Boolean,
     isSelected: Boolean,
     accentColor: Color,
@@ -60,8 +61,13 @@ internal fun VaultVideoRow(
 ) {
     val palette = NexaTheme.colors
 
-    val thumbBitmap by produceState<Bitmap?>(initialValue = null, key1 = item.id) {
-        value = loadThumbnail(item)
+    val thumbBitmap by produceState<Bitmap?>(
+        initialValue = null,
+        key1 = item.id,
+        key2 = item.encryptedThumbPath,
+        key3 = isVaultLocked
+    ) {
+        value = if (isVaultLocked) null else loadThumbnail(item)
     }
 
     val metaText = remember(item.durationMs, item.sizeBytes) {

@@ -34,7 +34,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
@@ -45,7 +44,6 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -84,6 +82,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.fragment.app.FragmentActivity
+import com.example.data.local.FolderEntity
 import com.example.data.local.VaultVideoEntity
 import com.example.data.local.VideoEntity
 import com.example.data.vault.BiometricHelper
@@ -91,7 +90,9 @@ import com.example.data.vault.PrivateVaultManager
 import com.example.player.SortOrder
 import com.example.ui.components.NexaBottomSheetDialog
 import com.example.ui.theme.InterFamily
+import com.example.ui.theme.NexaBackChevronIcon
 import com.example.ui.theme.NexaPillSwitch
+import com.example.ui.theme.NexaSelectAllIcon
 import com.example.ui.theme.NexaSelectionCheckbox
 import com.example.ui.theme.NexaSearchIcon
 import com.example.ui.theme.NexaTheme
@@ -110,6 +111,8 @@ fun PrivateVaultScreen(
     lockoutRemainingMs: Long,
     vaultVideos: List<VaultVideoEntity>,
     libraryVideos: List<VideoEntity> = emptyList(),
+    libraryFolders: List<FolderEntity> = emptyList(),
+    folderSizesBytes: Map<String, Long> = emptyMap(),
     isBusy: Boolean,
     vaultError: String?,
     accentColor: Color,
@@ -119,7 +122,7 @@ fun PrivateVaultScreen(
     onUnlockWithBiometric: () -> Unit,
     onChangePin: (String, String, (Boolean) -> Unit) -> Unit,
     onUpdateRecoverySecret: (String, (Boolean) -> Unit) -> Unit,
-    onResetPinWithRecovery: (String, String, (Boolean) -> Unit) -> Unit,
+    onResetPinWithRecovery: (String, String, (com.example.data.vault.VaultAuthResult) -> Unit) -> Unit,
     onResetPinWithBiometric: (String, (Boolean) -> Unit) -> Unit,
     onToggleVaultBiometric: (Boolean) -> Unit,
     onRefreshLockout: () -> Unit,
@@ -161,7 +164,6 @@ fun PrivateVaultScreen(
     var actionItem by remember { mutableStateOf<VaultVideoEntity?>(null) }
     var confirmSingleDelete by remember { mutableStateOf<VaultVideoEntity?>(null) }
     var showSortSheet by remember { mutableStateOf(false) }
-    var showAddOptionsSheet by remember { mutableStateOf(false) }
     var showLibraryPickerSheet by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
     var showChangePinDialog by remember { mutableStateOf(false) }
@@ -172,7 +174,6 @@ fun PrivateVaultScreen(
     when {
         actionItem != null -> BackHandler { actionItem = null }
         showLibraryPickerSheet -> BackHandler { showLibraryPickerSheet = false }
-        showAddOptionsSheet -> BackHandler { showAddOptionsSheet = false }
         showSortSheet -> BackHandler { showSortSheet = false }
         isSelectionMode -> BackHandler { selectedIds = emptySet() }
         searchExpanded -> BackHandler {
@@ -241,11 +242,18 @@ fun PrivateVaultScreen(
                     },
                     modifier = Modifier.testTag(if (selActive) "vault_clear_selection" else "vault_back_button")
                 ) {
-                    Icon(
-                        imageVector = if (selActive) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = if (selActive) "Clear selection" else "Back",
-                        tint = palette.inkPrimary
-                    )
+                    if (selActive) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Clear selection",
+                            tint = palette.inkPrimary
+                        )
+                    } else {
+                        NexaBackChevronIcon(
+                            tint = palette.inkPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
                 if (unlockedVisible) {
                     Text(
@@ -515,6 +523,7 @@ fun PrivateVaultScreen(
                         items(vaultVideos, key = { it.id }, contentType = { "vault_video" }) { item ->
                             VaultVideoRow(
                                 item = item,
+                                isVaultLocked = isVaultLocked,
                                 isSelectionMode = isSelectionMode,
                                 isSelected = item.id in selectedIds,
                                 accentColor = accentColor,
@@ -568,11 +577,9 @@ fun PrivateVaultScreen(
                             .testTag("vault_bar_select_all"),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SelectAll,
-                            contentDescription = "Select all",
+                        NexaSelectAllIcon(
                             tint = if (allSelected) accentColor else palette.inkPrimary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
@@ -639,8 +646,8 @@ fun PrivateVaultScreen(
             }
         }
 
-        // + FAB matching Zynk 52dp size/position with KinoX accent theme
-        if (!isVaultLocked && hasVaultPin && !isSelectionMode && !showSortSheet && !showAddOptionsSheet && !showLibraryPickerSheet && actionItem == null) {
+        // + FAB opens themed folder picker directly
+        if (!isVaultLocked && hasVaultPin && !isSelectionMode && !showSortSheet && !showLibraryPickerSheet && actionItem == null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -650,7 +657,7 @@ fun PrivateVaultScreen(
                     .size(52.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(accentColor)
-                    .clickable { showAddOptionsSheet = true }
+                    .clickable { showLibraryPickerSheet = true }
                     .testTag("vault_add_fab"),
                 contentAlignment = Alignment.Center
             ) {
@@ -663,27 +670,12 @@ fun PrivateVaultScreen(
             }
         }
 
-        // Add Options Bottom Sheet
-        if (showAddOptionsSheet) {
-            VaultAddOptionsSheet(
-                libraryCount = libraryVideos.size,
-                accentColor = accentColor,
-                onPickLibrary = {
-                    showAddOptionsSheet = false
-                    showLibraryPickerSheet = true
-                },
-                onPickGallery = {
-                    showAddOptionsSheet = false
-                    launchVideoPicker()
-                },
-                onDismiss = { showAddOptionsSheet = false }
-            )
-        }
-
-        // In-App KinoX Library Picker Bottom Sheet
+        // Direct Themed Folder Picker Bottom Sheet
         if (showLibraryPickerSheet) {
-            VaultLibraryPickerSheet(
+            VaultFolderPickerSheet(
+                folders = libraryFolders,
                 videos = libraryVideos,
+                folderSizesBytes = folderSizesBytes,
                 accentColor = accentColor,
                 onConfirm = { chosen ->
                     showLibraryPickerSheet = false
@@ -1295,344 +1287,5 @@ private fun ChangePinDialog(
             }
         }
     )
-}
-
-@Composable
-private fun VaultAddOptionsSheet(
-    libraryCount: Int,
-    accentColor: Color,
-    onPickLibrary: () -> Unit,
-    onPickGallery: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val palette = NexaTheme.colors
-    val backdropInteraction = remember { MutableInteractionSource() }
-    val sheetInteraction = remember { MutableInteractionSource() }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.52f))
-                .clickable(interactionSource = backdropInteraction, indication = null, onClick = onDismiss)
-        ) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
-                    .background(palette.surfaceElevated)
-                    .clickable(interactionSource = sheetInteraction, indication = null, onClick = {})
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = 20.dp, vertical = 14.dp)
-            ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(bottom = 14.dp)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(palette.lineSubtle)
-            )
-            Text(
-                text = "Add to Private Vault",
-                fontFamily = InterFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 15.5.sp,
-                color = palette.inkPrimary,
-                modifier = Modifier.padding(bottom = 12.dp)
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 54.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(palette.pillBg)
-                    .border(1.dp, palette.borderPopover, RoundedCornerShape(14.dp))
-                    .clickable(onClick = onPickLibrary)
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
-                    .testTag("vault_add_from_library"),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(palette.accentSoft),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = accentColor, modifier = Modifier.size(19.dp))
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Import from KinoX Library",
-                        fontFamily = InterFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp,
-                        color = palette.inkPrimary
-                    )
-                    Text(
-                        text = "$libraryCount video${if (libraryCount == 1) "" else "s"} available • encrypt & move",
-                        fontFamily = InterFamily,
-                        fontSize = 12.sp,
-                        color = palette.inkSecondary
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 54.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(palette.pillBg)
-                    .border(1.dp, palette.borderPopover, RoundedCornerShape(14.dp))
-                    .clickable(onClick = onPickGallery)
-                    .padding(horizontal = 14.dp, vertical = 12.dp)
-                    .testTag("vault_add_from_gallery"),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(palette.surfaceHover),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = palette.inkPrimary, modifier = Modifier.size(19.dp))
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Pick from Device Gallery",
-                        fontFamily = InterFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp,
-                        color = palette.inkPrimary
-                    )
-                    Text(
-                        text = "Copies encrypted video into Vault (original stays in Gallery)",
-                        fontFamily = InterFamily,
-                        fontSize = 12.sp,
-                        color = palette.inkSecondary
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-        }
-    }
-    }
-}
-
-@Composable
-private fun VaultLibraryPickerSheet(
-    videos: List<VideoEntity>,
-    accentColor: Color,
-    onConfirm: (List<VideoEntity>) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val palette = NexaTheme.colors
-    val backdropInteraction = remember { MutableInteractionSource() }
-    val sheetInteraction = remember { MutableInteractionSource() }
-    var search by remember { mutableStateOf("") }
-    var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
-
-    val filtered = remember(videos, search) {
-        val q = search.trim()
-        if (q.isEmpty()) videos else videos.filter { it.title.contains(q, ignoreCase = true) }
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.56f))
-                .clickable(interactionSource = backdropInteraction, indication = null, onClick = onDismiss)
-        ) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .heightIn(max = 560.dp)
-                    .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
-                    .background(palette.surfaceElevated)
-                    .clickable(interactionSource = sheetInteraction, indication = null, onClick = {})
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = 20.dp, vertical = 14.dp)
-            ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(bottom = 12.dp)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(palette.lineSubtle)
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Select Videos (${selectedUris.size})",
-                    fontFamily = InterFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.5.sp,
-                    color = palette.inkPrimary
-                )
-                TextButton(onClick = onDismiss) {
-                    Text("Cancel", fontFamily = InterFamily, color = palette.inkSecondary)
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(palette.pillBg)
-                    .border(1.dp, palette.borderPopover, RoundedCornerShape(12.dp))
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                NexaSearchIcon(tint = palette.inkSecondary, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (search.isEmpty()) {
-                        Text("Search library videos...", fontFamily = InterFamily, fontSize = 13.sp, color = palette.inkSecondary)
-                    }
-                    BasicTextField(
-                        value = search,
-                        onValueChange = { search = it },
-                        singleLine = true,
-                        cursorBrush = SolidColor(accentColor),
-                        textStyle = TextStyle(fontFamily = InterFamily, fontSize = 13.sp, color = palette.inkPrimary),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            if (filtered.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(140.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (videos.isEmpty()) "No library videos available" else "No matching videos",
-                        fontFamily = InterFamily,
-                        fontSize = 13.5.sp,
-                        color = palette.inkSecondary
-                    )
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .heightIn(max = 320.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    items(filtered, key = { it.uri }) { video ->
-                        val checked = video.uri in selectedUris
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 52.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (checked) palette.accentSoft else Color.Transparent)
-                                .clickable {
-                                    selectedUris = if (checked) selectedUris - video.uri else selectedUris + video.uri
-                                }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            NexaSelectionCheckbox(
-                                isSelected = checked,
-                                accentColor = accentColor
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Icon(
-                                imageVector = Icons.Rounded.VideoFile,
-                                contentDescription = null,
-                                tint = palette.inkSecondary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = video.title,
-                                    fontFamily = InterFamily,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 13.5.sp,
-                                    color = palette.inkPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                val dur = if (video.durationMs > 0L) formatDurationMs(video.durationMs) else ""
-                                val sz = if (video.sizeBytes > 0L) formatFileSize(video.sizeBytes) else ""
-                                val meta = listOf(dur, sz).filter { it.isNotEmpty() }.joinToString(" · ")
-                                if (meta.isNotEmpty()) {
-                                    Text(
-                                        text = meta,
-                                        fontFamily = InterFamily,
-                                        fontSize = 11.5.sp,
-                                        color = palette.inkSecondary,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (selectedUris.isNotEmpty()) accentColor else palette.pillBg)
-                    .clickable(enabled = selectedUris.isNotEmpty()) {
-                        onConfirm(videos.filter { it.uri in selectedUris })
-                    }
-                    .testTag("vault_library_import_confirm"),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (selectedUris.isEmpty()) "Select videos to move" else "Move ${selectedUris.size} to Vault",
-                    fontFamily = InterFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    color = if (selectedUris.isNotEmpty()) onAccentColor(accentColor) else palette.inkSecondary
-                )
-            }
-        }
-    }
-    }
 }
 

@@ -69,11 +69,13 @@ import com.example.data.local.PlaylistWithCount
 import com.example.data.local.VideoEntity
 import com.example.player.FolderViewSize
 import com.example.player.SortOrder
+import com.example.ui.components.AllFilesAccessEmptyScreen
 import com.example.ui.components.FolderFlatRow
 import com.example.ui.components.FolderTabTile
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaSelectionCheckbox
 import com.example.ui.theme.NexaTheme
+import com.example.ui.theme.SignalCoral
 import com.example.ui.theme.onAccentColor
 import com.example.utils.formatDurationMs
 import com.example.utils.formatFileSize
@@ -93,6 +95,7 @@ internal fun FoldersContent(
     hasMediaPermission: Boolean,
     isScanning: Boolean,
     selectedFolderUris: Set<String>,
+    isSelectionMode: Boolean = selectedFolderUris.isNotEmpty(),
     accentColor: Color,
     scrollKey: String = "folders_${viewSize.name}",
     onGetSavedScroll: (String) -> Pair<Int, Int> = { 0 to 0 },
@@ -107,12 +110,9 @@ internal fun FoldersContent(
 ) {
     val palette = NexaTheme.colors
     if (!hasMediaPermission && folders.isEmpty()) {
-        PlainEmptyPrompt(
-            title = "Allow Video Access",
-            subtitle = "Grant media access so KinoX can scan your device folders and list all your videos automatically.",
-            buttonLabel = "Grant Access",
+        AllFilesAccessEmptyScreen(
             accentColor = accentColor,
-            onActionClick = onRequestPermission
+            onAllowAccess = onRequestPermission
         )
         return
     }
@@ -142,8 +142,6 @@ internal fun FoldersContent(
         }
         return
     }
-
-    val isSelectionMode = selectedFolderUris.isNotEmpty()
 
     val folderOrderSignature = remember(folders) {
         "${folders.size}|${folders.firstOrNull()?.treeUri.orEmpty()}|${folders.getOrNull(1)?.treeUri.orEmpty()}|${folders.lastOrNull()?.treeUri.orEmpty()}"
@@ -446,6 +444,7 @@ internal fun VideoFlatList(
     folderNamesByUri: Map<String, String>,
     detailedBadges: Boolean,
     selectedVideoUris: Set<String>,
+    isSelectionMode: Boolean = selectedVideoUris.isNotEmpty(),
     imageLoader: ImageLoader,
     accentColor: Color,
     sortOrder: SortOrder = SortOrder.NAME_ASC,
@@ -478,7 +477,9 @@ internal fun VideoFlatList(
     val lastPlayedUri = remember(videos) {
         videos.filter { it.lastPlayedAt > 0L }.maxByOrNull { it.lastPlayedAt }?.uri
     }
-    val isSelectionMode = selectedVideoUris.isNotEmpty()
+    val newVideoCutoffMs = remember {
+        System.currentTimeMillis() - (7L * 24L * 60L * 60L * 1000L)
+    }
 
     val videoOrderSignature = remember(videos) {
         "${videos.size}|${videos.firstOrNull()?.uri.orEmpty()}|${videos.getOrNull(1)?.uri.orEmpty()}|${videos.lastOrNull()?.uri.orEmpty()}"
@@ -530,10 +531,12 @@ internal fun VideoFlatList(
             ) {
                 items(videos, key = { it.uri }, contentType = { "video_row" }) { video ->
                     val folderName = video.folderUri?.let { folderNamesByUri[it] }.orEmpty()
+                    val isNew = video.lastPlayedAt == 0L && video.lastPositionMs == 0L && video.addedAt >= newVideoCutoffMs
                     VideoFlatRow(
                         video = video,
                         folderName = folderName,
                         detailedBadges = detailedBadges,
+                        isNew = isNew,
                         isActiveResume = video.uri == lastPlayedUri,
                         isSelectionMode = isSelectionMode,
                         isSelected = video.uri in selectedVideoUris,
@@ -564,6 +567,7 @@ private fun VideoFlatRow(
     video: VideoEntity,
     folderName: String,
     detailedBadges: Boolean,
+    isNew: Boolean,
     isActiveResume: Boolean,
     isSelectionMode: Boolean,
     isSelected: Boolean,
@@ -638,6 +642,30 @@ private fun VideoFlatRow(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
+            if (isNew) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(top = 4.dp, start = 4.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(SignalCoral)
+                        .padding(horizontal = 4.5.dp, vertical = 1.5.dp)
+                        .testTag("video_new_badge_${video.title}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "NEW",
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 8.5.sp,
+                        lineHeight = 9.5.sp,
+                        letterSpacing = 0.35.sp,
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
             if (detailedBadges && durationText.isNotEmpty()) {
                 Box(
                     modifier = Modifier

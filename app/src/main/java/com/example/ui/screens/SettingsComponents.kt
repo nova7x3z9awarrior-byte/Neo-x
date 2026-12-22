@@ -72,10 +72,10 @@ internal fun SettingsSectionHeader(title: String) {
         text = title.uppercase(),
         fontFamily = InterFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 11.sp,
-        letterSpacing = 1.1.sp,
+        fontSize = 12.5.sp,
+        letterSpacing = 1.0.sp,
         color = palette.inkSecondary,
-        modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 4.dp)
+        modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 22.dp, bottom = 6.dp)
     )
 }
 
@@ -95,17 +95,17 @@ internal fun SettingsIconBox(icon: ImageVector, contentDescription: String) {
     val palette = NexaTheme.colors
     Box(
         modifier = Modifier
-            .size(36.dp)
-            .clip(RoundedCornerShape(11.dp))
+            .size(42.dp)
+            .clip(RoundedCornerShape(13.dp))
             .background(palette.pillBg)
-            .border(1.dp, palette.borderPopover, RoundedCornerShape(11.dp)),
+            .border(1.dp, palette.borderPopover, RoundedCornerShape(13.dp)),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = palette.inkSilver,
-            modifier = Modifier.size(17.dp)
+            modifier = Modifier.size(20.dp)
         )
     }
 }
@@ -125,32 +125,35 @@ internal fun SettingsPickerRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 58.dp)
+            .heightIn(min = 70.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 11.dp)
+            .padding(horizontal = 16.dp, vertical = 13.dp)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
         verticalAlignment = Alignment.CenterVertically
     ) {
         SettingsIconBox(icon = icon, contentDescription = title)
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 fontFamily = InterFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp,
+                lineHeight = 20.sp,
                 color = palette.inkPrimary
             )
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
                 fontFamily = InterFamily,
-                fontSize = 11.5.sp,
+                fontSize = 13.sp,
+                lineHeight = 17.sp,
                 color = palette.inkSecondary,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(10.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -158,7 +161,7 @@ internal fun SettingsPickerRow(
             if (swatchColor != null) {
                 Box(
                     modifier = Modifier
-                        .size(12.dp)
+                        .size(14.dp)
                         .clip(CircleShape)
                         .background(swatchColor)
                 )
@@ -166,18 +169,18 @@ internal fun SettingsPickerRow(
             Text(
                 text = value,
                 fontFamily = InterFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
                 color = accentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 128.dp)
+                modifier = Modifier.widthIn(max = 136.dp)
             )
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
                 tint = palette.inkSecondary,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(18.dp)
             )
         }
     }
@@ -197,32 +200,35 @@ internal fun SettingsActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 58.dp)
+            .heightIn(min = 70.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 11.dp)
+            .padding(horizontal = 16.dp, vertical = 13.dp)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
         verticalAlignment = Alignment.CenterVertically
     ) {
         SettingsIconBox(icon = icon, contentDescription = title)
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 fontFamily = InterFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp,
+                lineHeight = 20.sp,
                 color = palette.inkPrimary
             )
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
                 fontFamily = InterFamily,
-                fontSize = 11.5.sp,
+                fontSize = 13.sp,
+                lineHeight = 17.sp,
                 color = palette.inkSecondary,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(10.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -231,7 +237,7 @@ internal fun SettingsActionRow(
                 text = actionLabel,
                 fontFamily = InterFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 12.5.sp,
+                fontSize = 14.sp,
                 color = accentColor,
                 maxLines = 1
             )
@@ -239,7 +245,7 @@ internal fun SettingsActionRow(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
                 tint = palette.inkSecondary,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(18.dp)
             )
         }
     }
@@ -260,36 +266,40 @@ internal fun SettingsToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 58.dp)
+            .heightIn(min = 70.dp)
             .clickable(enabled = enabled) { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         SettingsIconBox(icon = icon, contentDescription = title)
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 fontFamily = InterFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp,
+                lineHeight = 20.sp,
                 color = if (enabled) palette.inkPrimary else palette.inkSecondary
             )
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
                 fontFamily = InterFamily,
-                fontSize = 11.5.sp,
+                fontSize = 13.sp,
+                lineHeight = 17.sp,
                 color = palette.inkSecondary,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(12.dp))
         NexaPillSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             accentColor = accentColor,
             enabled = enabled,
+            large = true,
             testTag = testTag
         )
     }

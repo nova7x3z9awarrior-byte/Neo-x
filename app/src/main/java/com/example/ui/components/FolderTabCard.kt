@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,6 +49,7 @@ import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaFolderIcon
 import com.example.ui.theme.NexaSelectionCheckbox
 import com.example.ui.theme.NexaTheme
+import com.example.ui.theme.SignalCoral
 import com.example.ui.theme.onAccentColor
 import com.example.utils.formatFileSize
 
@@ -151,20 +154,25 @@ fun FolderTabTile(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(accent)
-                                .border(1.5.dp, palette.bgPlain, RoundedCornerShape(9.dp))
-                                .padding(horizontal = 5.dp, vertical = 1.dp)
-                                .testTag("folder_new_badge_${folder.name}")
+                                .offset(x = 4.dp, y = (-4).dp)
+                                .defaultMinSize(minWidth = 18.dp)
+                                .height(18.dp)
+                                .clip(CircleShape)
+                                .background(SignalCoral)
+                                .border(2.dp, palette.bgPlain, CircleShape)
+                                .padding(horizontal = 4.dp)
+                                .testTag("folder_new_badge_${folder.name}"),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = if (newVideoCount > 99) "99+" else newVideoCount.toString(),
                                 fontFamily = InterFamily,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 9.5.sp,
-                                lineHeight = 11.sp,
-                                color = badgeInk,
-                                maxLines = 1
+                                fontSize = 10.sp,
+                                lineHeight = 10.sp,
+                                color = Color.White,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -293,10 +301,13 @@ fun FolderFlatRow(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(accent)
-                        .border(1.5.dp, palette.bgPlain, RoundedCornerShape(9.dp))
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                        .offset(x = 4.dp, y = (-4).dp)
+                        .defaultMinSize(minWidth = 18.dp)
+                        .height(18.dp)
+                        .clip(CircleShape)
+                        .background(SignalCoral)
+                        .border(2.dp, palette.bgPlain, CircleShape)
+                        .padding(horizontal = 4.dp)
                         .testTag("folder_new_badge_${folder.name}"),
                     contentAlignment = Alignment.Center
                 ) {
@@ -304,9 +315,9 @@ fun FolderFlatRow(
                         text = if (newVideoCount > 99) "99+" else newVideoCount.toString(),
                         fontFamily = InterFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 9.5.sp,
-                        lineHeight = 11.sp,
-                        color = badgeInk,
+                        fontSize = 10.sp,
+                        lineHeight = 10.sp,
+                        color = Color.White,
                         maxLines = 1,
                         softWrap = false
                     )

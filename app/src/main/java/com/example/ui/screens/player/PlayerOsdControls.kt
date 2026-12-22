@@ -37,10 +37,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Lock
@@ -100,6 +98,7 @@ import com.example.player.PlaybackUiState
 import com.example.player.PlayerHudLayout
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.NexaBackChevronIcon
 import com.example.ui.theme.onAccentColor
 import com.example.utils.formatDurationSeconds
 import kotlinx.coroutines.flow.StateFlow
@@ -181,7 +180,7 @@ internal fun PlayerOsdOverlay(
     val titleFadeMask = remember {
         Brush.horizontalGradient(
             0.0f to Color.Black,
-            0.80f to Color.Black,
+            0.84f to Color.Black,
             1.0f to Color.Transparent
         )
     }
@@ -256,18 +255,19 @@ internal fun PlayerOsdOverlay(
                 transformOrigin = origin
             }
 
-            // --- TOP BAR (Single Header Row matching screenshot proportions) ---
+            // --- TOP BAR (Portrait: vertical right action stack; Landscape: horizontal row) ---
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .windowInsetsPadding(topBarInsets)
                     .padding(start = hPadding - 4.dp, end = hPadding, top = topPadding),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = if (isLandscape) Alignment.CenterVertically else Alignment.Top
             ) {
                 Row(
                     modifier = Modifier
                         .weight(1f)
+                        .height(48.dp)
                         .applyHudTransform(hudLayout.topTitle, TransformOrigin(0f, 0.5f)),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -275,92 +275,82 @@ internal fun PlayerOsdOverlay(
                         onClick = onBack,
                         modifier = Modifier.testTag("player_back_button")
                     ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Back",
-                        tint = InkPrimary,
-                        modifier = Modifier.size(23.dp)
+                        NexaBackChevronIcon(
+                            tint = InkPrimary,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .semantics { contentDescription = "Back" }
+                        )
+                    }
+
+                    // HW Badge Pill synced to active theme accentColor
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(5.dp))
+                            .clickable { onOpenSheet(ActivePlayerSheet.DECODER) }
+                            .padding(vertical = 4.dp)
+                            .testTag("decoder_pill_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .border(1.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(5.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = playbackState.decoderMode.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    letterSpacing = 0.4.sp
+                                ),
+                                color = InkPrimary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(6.dp))
+
+                    // Single-line Video Title with smooth right fade ending right at the Screenshot icon
+                    val fullTitle = if (sleepTimerMinutes != null) {
+                        "${video.title} · ${sleepTimerMinutes}m"
+                    } else {
+                        video.title
+                    }
+                    Text(
+                        text = fullTitle,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = if (isLandscape) 15.sp else 14.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = InkPrimary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = if (isLandscape) 10.dp else 4.dp)
+                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(brush = titleFadeMask, blendMode = BlendMode.DstIn)
+                            }
                     )
                 }
 
-                // HW Badge Pill synced to active theme accentColor
-                Box(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(5.dp))
-                        .clickable { onOpenSheet(ActivePlayerSheet.DECODER) }
-                        .padding(vertical = 4.dp)
-                        .testTag("decoder_pill_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(Color.White.copy(alpha = 0.14f))
-                            .border(1.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(5.dp))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = playbackState.decoderMode.label,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
-                                letterSpacing = 0.4.sp
-                            ),
-                            color = InkPrimary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(6.dp))
-
-                // Single-line Video Title with smooth right fade mask
-                val fullTitle = if (sleepTimerMinutes != null) {
-                    "${video.title} · ${sleepTimerMinutes}m"
-                } else {
-                    video.title
-                }
-                Text(
-                    text = fullTitle,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = if (isLandscape) 15.sp else 14.sp,
-                        fontWeight = FontWeight.Medium
-                    ),
-                    color = InkPrimary,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Clip,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 10.dp)
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(brush = titleFadeMask, blendMode = BlendMode.DstIn)
-                        }
-                )
-
-                }
-
-                // Right Action Cluster: Screenshot, Mute/Unmute, Rotate (independently customizable)
-                Row(
-                    modifier = Modifier.applyHudTransform(hudLayout.topActions, TransformOrigin(1f, 0.5f)),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(iconClusterGap)
-                ) {
+                // Right Action Cluster: Portrait = vertical stack (Screenshot -> Mute -> Rotate); Landscape = horizontal row
+                val actionButtons: @Composable () -> Unit = {
                     IconButton(
                         onClick = onScreenshot,
                         modifier = Modifier.testTag("player_screenshot_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.CameraAlt,
-                            contentDescription = "Take screenshot",
-                            tint = InkPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        ModernScreenshotIcon(tint = InkPrimary)
                     }
                     IconButton(
                         onClick = onToggleMute,
@@ -381,7 +371,28 @@ internal fun PlayerOsdOverlay(
                         onClick = onRotate,
                         modifier = Modifier.testTag("rotate_screen_button")
                     ) {
-                        ModernRotateScreenIcon(tint = InkPrimary)
+                        ModernRotateScreenIcon(
+                            tint = InkPrimary,
+                            isLandscape = isLandscape
+                        )
+                    }
+                }
+
+                if (isLandscape) {
+                    Row(
+                        modifier = Modifier.applyHudTransform(hudLayout.topActions, TransformOrigin(1f, 0.5f)),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(iconClusterGap)
+                    ) {
+                        actionButtons()
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.applyHudTransform(hudLayout.topActions, TransformOrigin(1f, 0f)),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy((-4).dp)
+                    ) {
+                        actionButtons()
                     }
                 }
             }
@@ -392,7 +403,10 @@ internal fun PlayerOsdOverlay(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .windowInsetsPadding(topBarInsets)
-                        .padding(top = 62.dp, end = hPadding)
+                        .padding(
+                            top = if (isLandscape) 62.dp else 56.dp,
+                            end = if (isLandscape) hPadding else hPadding + 52.dp
+                        )
                         .clip(RoundedCornerShape(50))
                         .background(accentColor)
                         .clickable(onClick = onResetZoom)
@@ -413,11 +427,31 @@ internal fun PlayerOsdOverlay(
         // Row 1 (above-bar-row): 6 Playback tools (right)
         // Row 2 (bottom-progress-area): Full-width pure white seekbar (no inline timestamps)
         // Row 3 (below-bar-row): Elapsed above Lock (left) + Prev/Play-Pause/Next (center) + Remaining above Aspect Ratio (right)
+        val toolDensity = LocalDensity.current
+        val toolsTransform = hudLayout.toolRow
+        val effectiveToolScale = if (isLandscape) toolsTransform.scale else minOf(toolsTransform.scale, 0.96f)
+        val effectiveToolOffsetX = if (isLandscape) {
+            toolsTransform.offsetXDp
+        } else {
+            (toolsTransform.offsetXDp - 35f).coerceIn(-10f, 0f)
+        }
+        val effectiveToolOffsetY = if (isLandscape) {
+            toolsTransform.offsetYDp
+        } else {
+            (toolsTransform.offsetYDp * 0.72f).coerceIn(-24f, 26f)
+        }
+        val toolVisualTopShiftPx = with(toolDensity) { effectiveToolOffsetY.coerceAtLeast(0f).dp.toPx() }.roundToInt()
+
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .onSizeChanged { if (showMainControls) onBottomHeightChanged(it.height) }
+                .onSizeChanged {
+                    if (showMainControls) {
+                        val visualHeight = (it.height - toolVisualTopShiftPx).coerceAtLeast(0)
+                        onBottomHeightChanged(visualHeight)
+                    }
+                }
                 .windowInsetsPadding(bottomBarInsets)
                 .padding(start = hPadding, end = hPadding, bottom = bottomPadding),
             verticalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 4.dp)
@@ -430,19 +464,6 @@ internal fun PlayerOsdOverlay(
                     Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                }
-                val toolDensity = LocalDensity.current
-                val toolsTransform = hudLayout.toolRow
-                val effectiveToolScale = if (isLandscape) toolsTransform.scale else minOf(toolsTransform.scale, 0.96f)
-                val effectiveToolOffsetX = if (isLandscape) {
-                    toolsTransform.offsetXDp
-                } else {
-                    (toolsTransform.offsetXDp - 35f).coerceIn(-10f, 0f)
-                }
-                val effectiveToolOffsetY = if (isLandscape) {
-                    toolsTransform.offsetYDp
-                } else {
-                    (toolsTransform.offsetYDp * 0.72f).coerceIn(-24f, 26f)
                 }
                 Row(
                     modifier = toolsRowModifier
@@ -588,7 +609,67 @@ internal fun PlayerOsdOverlay(
 }
 
 @Composable
-private fun ModernRotateScreenIcon(tint: Color) {
+private fun ModernScreenshotIcon(tint: Color) {
+    Canvas(
+        modifier = Modifier
+            .size(22.dp)
+            .semantics { contentDescription = "Take screenshot" }
+    ) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val strokePx = 1.9f * sx
+        val strokeStyle = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        // Four sleek rounded corner viewfinder brackets
+        val topLeft = Path().apply {
+            moveTo(3.5f * sx, 8.6f * sy)
+            lineTo(3.5f * sx, 6.4f * sy)
+            quadraticTo(3.5f * sx, 3.5f * sy, 6.4f * sx, 3.5f * sy)
+            lineTo(8.6f * sx, 3.5f * sy)
+        }
+        val topRight = Path().apply {
+            moveTo(15.4f * sx, 3.5f * sy)
+            lineTo(17.6f * sx, 3.5f * sy)
+            quadraticTo(20.5f * sx, 3.5f * sy, 20.5f * sx, 6.4f * sy)
+            lineTo(20.5f * sx, 8.6f * sy)
+        }
+        val bottomLeft = Path().apply {
+            moveTo(3.5f * sx, 15.4f * sy)
+            lineTo(3.5f * sx, 17.6f * sy)
+            quadraticTo(3.5f * sx, 20.5f * sy, 6.4f * sx, 20.5f * sy)
+            lineTo(8.6f * sx, 20.5f * sy)
+        }
+        val bottomRight = Path().apply {
+            moveTo(15.4f * sx, 20.5f * sy)
+            lineTo(17.6f * sx, 20.5f * sy)
+            quadraticTo(20.5f * sx, 20.5f * sy, 20.5f * sx, 17.6f * sy)
+            lineTo(20.5f * sx, 15.4f * sy)
+        }
+        drawPath(topLeft, color = tint, style = strokeStyle)
+        drawPath(topRight, color = tint, style = strokeStyle)
+        drawPath(bottomLeft, color = tint, style = strokeStyle)
+        drawPath(bottomRight, color = tint, style = strokeStyle)
+
+        // Centered modern shutter lens ring + crisp dot
+        drawCircle(
+            color = tint,
+            radius = 3.5f * sx,
+            center = Offset(12f * sx, 12f * sy),
+            style = strokeStyle
+        )
+        drawCircle(
+            color = tint,
+            radius = 1.15f * sx,
+            center = Offset(12f * sx, 12f * sy)
+        )
+    }
+}
+
+@Composable
+private fun ModernRotateScreenIcon(
+    tint: Color,
+    isLandscape: Boolean = false
+) {
     Canvas(
         modifier = Modifier
             .size(22.dp)
@@ -596,42 +677,55 @@ private fun ModernRotateScreenIcon(tint: Color) {
     ) {
         val sx = size.width / 24f
         val sy = size.height / 24f
-        val strokePx = 1.9f * sx
+        val strokePx = 1.85f * sx
         val strokeStyle = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-        // Clean rounded landscape/portrait phone outline centered slightly lower-left
+        // Centered sleek screen outline representing target orientation
+        val screenW = if (isLandscape) 6.6f else 10.0f
+        val screenH = if (isLandscape) 10.0f else 6.6f
         drawRoundRect(
             color = tint,
-            topLeft = Offset(3.5f * sx, 8.2f * sy),
-            size = Size(13.2f * sx, 10.6f * sy),
-            cornerRadius = CornerRadius(2.2f * sx, 2.2f * sy),
+            topLeft = Offset((12f - screenW / 2f) * sx, (12f - screenH / 2f) * sy),
+            size = Size(screenW * sx, screenH * sy),
+            cornerRadius = CornerRadius(1.8f * sx, 1.8f * sy),
             style = strokeStyle
-        )
-        // Subtle phone top notch / home indicator dot
-        drawLine(
-            color = tint.copy(alpha = 0.75f),
-            start = Offset(6.2f * sx, 11.8f * sy),
-            end = Offset(6.2f * sx, 15.2f * sy),
-            strokeWidth = 1.5f * sx,
-            cap = StrokeCap.Round
         )
 
-        // Crisp curved clockwise rotation arrow at upper-right
+        // Symmetric dual curved clockwise rotation arcs
+        val arcTopLeft = Offset(3.4f * sx, 3.4f * sy)
+        val arcSize = Size(17.2f * sx, 17.2f * sy)
+
         drawArc(
             color = tint,
-            startAngle = -145f,
-            sweepAngle = 115f,
+            startAngle = -88f,
+            sweepAngle = 70f,
             useCenter = false,
-            topLeft = Offset(10.0f * sx, 3.0f * sy),
-            size = Size(10.8f * sx, 10.8f * sy),
+            topLeft = arcTopLeft,
+            size = arcSize,
             style = strokeStyle
         )
-        val arrowHead = Path().apply {
-            moveTo(19.0f * sx, 4.4f * sy)
-            lineTo(20.6f * sx, 7.6f * sy)
-            lineTo(17.2f * sx, 7.4f * sy)
+        val topArrow = Path().apply {
+            moveTo(18.0f * sx, 7.6f * sy)
+            lineTo(20.1f * sx, 9.6f * sy)
+            lineTo(21.4f * sx, 6.9f * sy)
         }
-        drawPath(arrowHead, color = tint, style = strokeStyle)
+        drawPath(topArrow, color = tint, style = strokeStyle)
+
+        drawArc(
+            color = tint,
+            startAngle = 92f,
+            sweepAngle = 70f,
+            useCenter = false,
+            topLeft = arcTopLeft,
+            size = arcSize,
+            style = strokeStyle
+        )
+        val bottomArrow = Path().apply {
+            moveTo(6.0f * sx, 16.4f * sy)
+            lineTo(3.9f * sx, 14.4f * sy)
+            lineTo(2.6f * sx, 17.1f * sy)
+        }
+        drawPath(bottomArrow, color = tint, style = strokeStyle)
     }
 }
 
@@ -913,7 +1007,8 @@ private fun PlayerSeekAndTransportSection(
                     KinoXDotSeekBar(
                         progress = if (durationSec > 0.0) (shownPosSec / durationSec).toFloat().coerceIn(0f, 1f) else 0f,
                         enabled = durationSec > 0.0,
-                        accentColor = Color.White,
+                        accentColor = accentColor,
+                        scaleFactor = progressT.scale,
                         onScrub = { frac ->
                             val target = frac * durationSec
                             isScrubbing = true
@@ -927,7 +1022,6 @@ private fun PlayerSeekAndTransportSection(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .graphicsLayer { scaleY = progressT.scale }
                             .testTag("player_seek_bar")
                     )
 

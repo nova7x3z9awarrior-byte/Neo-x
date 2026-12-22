@@ -106,7 +106,7 @@ fun buildNexaPalette(isDark: Boolean, accent: Color): NexaPalette =
     }
 
 val LocalNexaPalette = staticCompositionLocalOf {
-    buildNexaPalette(isDark = true, accent = AccentPreset.ACID_LIME.color)
+    buildNexaPalette(isDark = true, accent = AccentPreset.INDIGO.color)
 }
 
 object NexaTheme {
@@ -269,6 +269,7 @@ fun NexaPillSwitch(
     accentColor: Color,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    large: Boolean = false,
     testTag: String? = null
 ) {
     val palette = NexaTheme.colors
@@ -282,8 +283,10 @@ fun NexaPillSwitch(
         enabled -> Color(0xFFF7F7F1)
         else -> Color.White.copy(alpha = 0.6f)
     }
-    val trackWidth: Dp = 44.dp
-    val trackHeight: Dp = 24.dp
+    val trackWidth: Dp = if (large) 50.dp else 44.dp
+    val trackHeight: Dp = if (large) 28.dp else 24.dp
+    val thumbSize: Dp = if (large) 22.dp else 18.dp
+    val checkedOffset: Dp = if (large) 22.dp else 20.dp
 
     Box(
         modifier = modifier
@@ -308,8 +311,8 @@ fun NexaPillSwitch(
         ) {
             Box(
                 modifier = Modifier
-                    .offset(x = if (checked) 20.dp else 0.dp)
-                    .size(18.dp)
+                    .offset(x = if (checked) checkedOffset else 0.dp)
+                    .size(thumbSize)
                     .clip(CircleShape)
                     .background(thumbColor)
             )
@@ -421,4 +424,81 @@ fun NexaFolderLockIcon(
     }
 }
 
+/**
+ * Sleek modern rounded Select-All icon matching NexaFolderLockIcon stroke weight.
+ */
+@Composable
+fun NexaSelectAllIcon(
+    tint: Color,
+    modifier: Modifier = Modifier.size(21.dp)
+) {
+    Canvas(modifier = modifier) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val stroke = 1.85f * sx
+        val strokeStyle = Stroke(
+            width = stroke,
+            cap = StrokeCap.Round,
+            join = androidx.compose.ui.graphics.StrokeJoin.Round
+        )
+
+        // Primary rounded square
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(3.4f * sx, 3.4f * sy),
+            size = Size(13.2f * sx, 13.2f * sy),
+            cornerRadius = CornerRadius(3.4f * sx, 3.4f * sy),
+            style = strokeStyle
+        )
+
+        // Crisp checkmark centered inside primary square
+        val check = Path().apply {
+            moveTo(6.9f * sx, 10.1f * sy)
+            lineTo(9.1f * sx, 12.3f * sy)
+            lineTo(13.2f * sx, 7.8f * sy)
+        }
+        drawPath(check, color = tint, style = strokeStyle)
+
+        // Subtle outer stacked corner bracket representing multiple/all selection
+        val backCorner = Path().apply {
+            moveTo(20.6f * sx, 8.2f * sy)
+            lineTo(20.6f * sx, 16.9f * sy)
+            cubicTo(
+                20.6f * sx, 19.0f * sy,
+                19.0f * sx, 20.6f * sy,
+                16.9f * sx, 20.6f * sy
+            )
+            lineTo(8.2f * sx, 20.6f * sy)
+        }
+        drawPath(backCorner, color = tint.copy(alpha = tint.alpha * 0.85f), style = strokeStyle)
+    }
+}
+
+/**
+ * Sleek modern stemless back chevron icon used across Player, Library, Settings, and Vault.
+ */
+@Composable
+fun NexaBackChevronIcon(
+    tint: Color,
+    modifier: Modifier = Modifier.size(22.dp)
+) {
+    Canvas(modifier = modifier) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val path = Path().apply {
+            moveTo(14.8f * sx, 5.5f * sy)
+            lineTo(8.2f * sx, 12.0f * sy)
+            lineTo(14.8f * sx, 18.5f * sy)
+        }
+        drawPath(
+            path = path,
+            color = tint,
+            style = Stroke(
+                width = 2.05f * sx,
+                cap = StrokeCap.Round,
+                join = androidx.compose.ui.graphics.StrokeJoin.Round
+            )
+        )
+    }
+}
 

@@ -333,3 +333,52 @@ fun NexaSearchIcon(
     }
 }
 
+/**
+ * Modern Share icon with a sleek curved forward-out arrow and open rounded tray.
+ */
+@Composable
+fun NexaShareIcon(
+    tint: Color,
+    modifier: Modifier = Modifier.size(20.dp)
+) {
+    Canvas(modifier = modifier) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val stroke = 1.9f * sx
+        val strokeStyle = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        // Sleek open rounded container tray (open at top-right for the curved arrow)
+        val tray = Path().apply {
+            moveTo(10.8f * sx, 5.2f * sy)
+            lineTo(7.4f * sx, 5.2f * sy)
+            quadraticTo(4.5f * sx, 5.2f * sy, 4.5f * sx, 8.1f * sy)
+            lineTo(4.5f * sx, 16.4f * sy)
+            quadraticTo(4.5f * sx, 19.3f * sy, 7.4f * sx, 19.3f * sy)
+            lineTo(16.2f * sx, 19.3f * sy)
+            quadraticTo(19.1f * sx, 19.3f * sy, 19.1f * sx, 16.4f * sy)
+            lineTo(19.1f * sx, 13.8f * sy)
+        }
+        drawPath(tray, color = tint, style = strokeStyle)
+
+        // Graceful curved forward-out arrow
+        val arrowShaft = Path().apply {
+            moveTo(9.6f * sx, 14.4f * sy)
+            cubicTo(
+                10.3f * sx, 9.8f * sy,
+                13.5f * sx, 6.7f * sy,
+                19.2f * sx, 5.6f * sy
+            )
+        }
+        drawPath(arrowShaft, color = tint, style = strokeStyle)
+
+        // Crisp rounded arrowhead
+        val arrowHead = Path().apply {
+            moveTo(14.5f * sx, 4.7f * sy)
+            lineTo(19.4f * sx, 5.5f * sy)
+            lineTo(17.9f * sx, 10.0f * sy)
+        }
+        drawPath(arrowHead, color = tint, style = strokeStyle)
+    }
+}
+
+

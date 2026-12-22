@@ -162,6 +162,9 @@ interface KinoXDao {
     @Query("SELECT * FROM vault_videos WHERE id = :id LIMIT 1")
     suspend fun getVaultVideoById(id: String): VaultVideoEntity?
 
+    @Query("UPDATE vault_videos SET encryptedThumbPath = :thumbPath WHERE id = :id")
+    suspend fun updateVaultThumbPath(id: String, thumbPath: String)
+
     // Bookmarks
     @Query("SELECT * FROM bookmarks WHERE videoUri = :videoUri ORDER BY positionMs ASC")
     fun observeBookmarksForVideo(videoUri: String): Flow<List<BookmarkEntity>>

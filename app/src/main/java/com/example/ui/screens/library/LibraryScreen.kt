@@ -11,6 +11,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -36,7 +38,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.rounded.Close
@@ -69,6 +70,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -93,9 +95,12 @@ import com.example.player.FolderViewSize
 import com.example.player.HomeQuickFilter
 import com.example.player.SortOrder
 import com.example.ui.theme.InterFamily
+import com.example.ui.theme.NexaBackChevronIcon
 import com.example.ui.theme.NexaFolderLockIcon
 import com.example.ui.theme.NexaPlayTriangleIcon
 import com.example.ui.theme.NexaSearchIcon
+import com.example.ui.theme.NexaSelectAllIcon
+import com.example.ui.theme.NexaShareIcon
 import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.NexaTrashIcon
 import com.example.ui.theme.onAccentColor
@@ -175,11 +180,21 @@ fun LibraryScreen(
 
     var selectedFolderUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedVideoUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var manualFolderSelectionMode by remember { mutableStateOf(false) }
+    var manualVideoSelectionMode by remember { mutableStateOf(false) }
     var sortResetNonce by remember { mutableIntStateOf(0) }
     var isScrollControlsVisible by remember { mutableStateOf(true) }
     var accumulatedScrollDelta by remember { mutableFloatStateOf(0f) }
     var lastToggleTimeMs by remember { mutableLongStateOf(0L) }
     var isListAtTop by remember { mutableStateOf(true) }
+
+    val clearSelectionState: () -> Unit = {
+        selectionOverflowExpanded = false
+        manualFolderSelectionMode = false
+        manualVideoSelectionMode = false
+        selectedFolderUris = emptySet()
+        selectedVideoUris = emptySet()
+    }
 
     val density = LocalDensity.current
     val hideThresholdPx = with(density) { 28.dp.toPx() }
@@ -223,8 +238,10 @@ fun LibraryScreen(
     val isHomeRoot = selectedFolder == null && selectedPlaylist == null
     val isHomeDefault = isHomeRoot && activeQuickFilter == null
     val showAllVideos = settings.homeShowAllVideos
-    val isFolderSelectionMode = selectedFolderUris.isNotEmpty()
-    val isVideoSelectionMode = selectedVideoUris.isNotEmpty()
+    val isShowingFoldersList = isHomeRoot && activeQuickFilter == null && !showAllVideos
+    val isFolderSelectionMode = selectedFolderUris.isNotEmpty() || (manualFolderSelectionMode && isShowingFoldersList)
+    val isVideoSelectionMode = selectedVideoUris.isNotEmpty() ||
+        (manualVideoSelectionMode && !isShowingFoldersList && activeQuickFilter != HomeQuickFilter.PLAYLISTS)
     val isAnySelectionMode = isFolderSelectionMode || isVideoSelectionMode
 
     val currentVisibleVideos: List<VideoEntity> = remember(
@@ -290,8 +307,7 @@ fun LibraryScreen(
         actionTarget != null -> BackHandler { actionTarget = null }
         sortSheetOpen -> BackHandler { sortSheetOpen = false }
         isAnySelectionMode -> BackHandler {
-            selectedFolderUris = emptySet()
-            selectedVideoUris = emptySet()
+            clearSelectionState()
         }
         searchExpanded -> BackHandler {
             searchExpanded = false
@@ -307,8 +323,7 @@ fun LibraryScreen(
     }
 
     LaunchedEffect(selectedFolder?.treeUri, selectedPlaylist?.id, activeQuickFilter, showAllVideos) {
-        selectedFolderUris = emptySet()
-        selectedVideoUris = emptySet()
+        clearSelectionState()
         isScrollControlsVisible = true
         isListAtTop = true
         accumulatedScrollDelta = 0f
@@ -330,7 +345,15 @@ fun LibraryScreen(
             .fillMaxSize()
             .background(palette.bgPlain)
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (selectedFolder != null || selectedPlaylist != null) {
+                        Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                    } else Modifier
+                )
+        ) {
             // --- TOP HEADER OR SELECTION TOOLBAR (STICKY) ---
             if (isAnySelectionMode) {
                 Row(
@@ -338,135 +361,162 @@ fun LibraryScreen(
                         .fillMaxWidth()
                         .zIndex(2f)
                         .background(palette.bgPlain)
-                        .padding(start = 6.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)
+                        .padding(start = 6.dp, end = 2.dp, top = 12.dp, bottom = 4.dp)
                         .heightIn(min = 48.dp)
                         .testTag("selection_toolbar"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = {
-                        selectionOverflowExpanded = false
-                        selectedFolderUris = emptySet()
-                        selectedVideoUris = emptySet()
-                    }) {
+                    IconButton(onClick = { clearSelectionState() }) {
                         Icon(Icons.Rounded.Close, contentDescription = "Cancel selection", tint = palette.inkPrimary)
                     }
                     val count = if (isFolderSelectionMode) selectedFolderUris.size else selectedVideoUris.size
+                    val allSelectedNow = if (isFolderSelectionMode) {
+                        folders.isNotEmpty() && selectedFolderUris.size >= folders.size
+                    } else {
+                        currentVisibleVideos.isNotEmpty() && selectedVideoUris.size >= currentVisibleVideos.size
+                    }
+                    val toggleSelectAll: () -> Unit = {
+                        if (isFolderSelectionMode) {
+                            selectedFolderUris = if (allSelectedNow) emptySet()
+                            else folders.map { it.treeUri }.toSet()
+                        } else {
+                            selectedVideoUris = if (allSelectedNow) emptySet()
+                            else currentVisibleVideos.map { it.uri }.toSet()
+                        }
+                    }
                     Text(
                         text = "$count Selected",
                         fontFamily = InterFamily,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 19.sp,
                         color = palette.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .weight(1f)
-                            .padding(start = 4.dp)
+                            .padding(start = 2.dp)
                     )
-                    IconButton(
-                        onClick = {
-                            val vids = if (isFolderSelectionMode) {
-                                rawVideos.filter { it.folderUri in selectedFolderUris }
-                            } else {
-                                currentVisibleVideos.filter { it.uri in selectedVideoUris }
-                            }
-                            if (vids.isNotEmpty()) vaultConfirmVideos = vids
-                        },
-                        modifier = Modifier
-                            .semantics { contentDescription = "Move selected to Private Vault" }
-                            .testTag("selection_move_to_vault")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy((-6).dp)
                     ) {
-                        NexaFolderLockIcon(
-                            tint = palette.inkPrimary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            if (isFolderSelectionMode) {
-                                val targets = folders.filter { it.treeUri in selectedFolderUris }
-                                val totalFiles = targets.sumOf { it.videoCount }
-                                confirmDialogState = LibraryConfirmState(
-                                    title = "Delete permanently",
-                                    message = "$totalFiles video(s) from ${targets.size} selected folder(s) will be permanently deleted from your device.",
-                                    confirmLabel = "Delete",
-                                    isDestructive = true,
-                                    onConfirm = {
-                                        onDeleteFoldersBatch(targets)
-                                        selectedFolderUris = emptySet()
-                                    }
-                                )
-                            } else if (selectedPlaylist != null) {
-                                val targets = currentVisibleVideos.filter { it.uri in selectedVideoUris }
-                                confirmDialogState = LibraryConfirmState(
-                                    title = "Remove from playlist",
-                                    message = "Remove ${targets.size} video(s) from \"${selectedPlaylist.name}\"?",
-                                    confirmLabel = "Remove",
-                                    isDestructive = true,
-                                    onConfirm = {
-                                        targets.forEach { onRemoveVideoFromPlaylist(selectedPlaylist.id, it.uri) }
-                                        selectedVideoUris = emptySet()
-                                    }
-                                )
-                            } else {
-                                val targets = currentVisibleVideos.filter { it.uri in selectedVideoUris }
-                                val msg = if (targets.size == 1) "1 video will be permanently deleted from your device."
-                                else "${targets.size} videos will be permanently deleted from your device."
-                                confirmDialogState = LibraryConfirmState(
-                                    title = "Delete permanently",
-                                    message = msg,
-                                    confirmLabel = "Delete",
-                                    isDestructive = true,
-                                    onConfirm = {
-                                        onDeleteVideosBatch(targets)
-                                        selectedVideoUris = emptySet()
-                                    }
-                                )
-                            }
-                        },
-                        modifier = Modifier
-                            .semantics { contentDescription = "Delete selected" }
-                            .testTag("selection_delete")
-                    ) {
-                        NexaTrashIcon(
-                            tint = palette.inkPrimary,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                    Box {
                         IconButton(
-                            onClick = { selectionOverflowExpanded = true },
-                            modifier = Modifier.testTag("selection_more")
-                        ) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = "More selection options", tint = palette.inkPrimary)
-                        }
-                        DropdownMenu(
-                            expanded = selectionOverflowExpanded,
-                            onDismissRequest = { selectionOverflowExpanded = false },
-                            containerColor = palette.surfaceElevated
-                        ) {
-                            val allSelectedNow = if (isFolderSelectionMode) {
-                                folders.isNotEmpty() && selectedFolderUris.size >= folders.size
-                            } else {
-                                currentVisibleVideos.isNotEmpty() && selectedVideoUris.size >= currentVisibleVideos.size
-                            }
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (allSelectedNow) "Deselect all" else "Select all",
-                                        fontFamily = InterFamily,
-                                        color = palette.inkPrimary
-                                    )
-                                },
-                                onClick = {
-                                    selectionOverflowExpanded = false
-                                    if (isFolderSelectionMode) {
-                                        selectedFolderUris = if (allSelectedNow) emptySet()
-                                        else folders.map { it.treeUri }.toSet()
-                                    } else {
-                                        selectedVideoUris = if (allSelectedNow) emptySet()
-                                        else currentVisibleVideos.map { it.uri }.toSet()
-                                    }
+                            onClick = toggleSelectAll,
+                            modifier = Modifier
+                                .semantics {
+                                    contentDescription = if (allSelectedNow) "Deselect all" else "Select all"
                                 }
+                                .testTag("selection_select_all")
+                        ) {
+                            NexaSelectAllIcon(
+                                tint = if (allSelectedNow) accentColor else palette.inkPrimary,
+                                modifier = Modifier.size(21.dp)
                             )
+                        }
+                        IconButton(
+                            onClick = {
+                                val vids = if (isFolderSelectionMode) {
+                                    rawVideos.filter { it.folderUri in selectedFolderUris }
+                                } else {
+                                    currentVisibleVideos.filter { it.uri in selectedVideoUris }
+                                }
+                                if (vids.isNotEmpty()) vaultConfirmVideos = vids
+                            },
+                            modifier = Modifier
+                                .semantics { contentDescription = "Move selected to Private Vault" }
+                                .testTag("selection_move_to_vault")
+                        ) {
+                            NexaFolderLockIcon(
+                                tint = palette.inkPrimary,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (count == 0) {
+                                    Toast.makeText(context, "No items selected", Toast.LENGTH_SHORT).show()
+                                    return@IconButton
+                                }
+                                if (isFolderSelectionMode) {
+                                    val targets = folders.filter { it.treeUri in selectedFolderUris }
+                                    val totalFiles = targets.sumOf { it.videoCount }
+                                    confirmDialogState = LibraryConfirmState(
+                                        title = "Delete permanently",
+                                        message = "$totalFiles video(s) from ${targets.size} selected folder(s) will be permanently deleted from your device.",
+                                        confirmLabel = "Delete",
+                                        isDestructive = true,
+                                        onConfirm = {
+                                            onDeleteFoldersBatch(targets)
+                                            clearSelectionState()
+                                        }
+                                    )
+                                } else if (selectedPlaylist != null) {
+                                    val targets = currentVisibleVideos.filter { it.uri in selectedVideoUris }
+                                    confirmDialogState = LibraryConfirmState(
+                                        title = "Remove from playlist",
+                                        message = "Remove ${targets.size} video(s) from \"${selectedPlaylist.name}\"?",
+                                        confirmLabel = "Remove",
+                                        isDestructive = true,
+                                        onConfirm = {
+                                            targets.forEach { onRemoveVideoFromPlaylist(selectedPlaylist.id, it.uri) }
+                                            clearSelectionState()
+                                        }
+                                    )
+                                } else {
+                                    val targets = currentVisibleVideos.filter { it.uri in selectedVideoUris }
+                                    val msg = if (targets.size == 1) "1 video will be permanently deleted from your device."
+                                    else "${targets.size} videos will be permanently deleted from your device."
+                                    confirmDialogState = LibraryConfirmState(
+                                        title = "Delete permanently",
+                                        message = msg,
+                                        confirmLabel = "Delete",
+                                        isDestructive = true,
+                                        onConfirm = {
+                                            onDeleteVideosBatch(targets)
+                                            clearSelectionState()
+                                        }
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .semantics { contentDescription = "Delete selected" }
+                                .testTag("selection_delete")
+                        ) {
+                            NexaTrashIcon(
+                                tint = palette.inkPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Box {
+                            IconButton(
+                                onClick = { selectionOverflowExpanded = true },
+                                modifier = Modifier.testTag("selection_more")
+                            ) {
+                                Icon(
+                                    Icons.Filled.MoreVert,
+                                    contentDescription = "More selection options",
+                                    tint = palette.inkPrimary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = selectionOverflowExpanded,
+                                onDismissRequest = { selectionOverflowExpanded = false },
+                                containerColor = palette.surfaceElevated
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (allSelectedNow) "Deselect all" else "Select all",
+                                            fontFamily = InterFamily,
+                                            color = palette.inkPrimary
+                                        )
+                                    },
+                                    onClick = {
+                                        selectionOverflowExpanded = false
+                                        toggleSelectAll()
+                                    }
+                                )
                             DropdownMenuItem(
                                 text = { Text("Play in background", fontFamily = InterFamily, color = palette.inkPrimary) },
                                 onClick = {
@@ -476,8 +526,7 @@ fun LibraryScreen(
                                     } else {
                                         currentVisibleVideos.filter { it.uri in selectedVideoUris }
                                     }
-                                    selectedFolderUris = emptySet()
-                                    selectedVideoUris = emptySet()
+                                    clearSelectionState()
                                     vids.firstOrNull()?.let { onPlayInBackground(it, vids) }
                                 }
                             )
@@ -485,6 +534,10 @@ fun LibraryScreen(
                                 text = { Text("Hide", fontFamily = InterFamily, color = palette.inkPrimary) },
                                 onClick = {
                                     selectionOverflowExpanded = false
+                                    if (count == 0) {
+                                        Toast.makeText(context, "No items selected", Toast.LENGTH_SHORT).show()
+                                        return@DropdownMenuItem
+                                    }
                                     if (isFolderSelectionMode) {
                                         val targets = folders.filter { it.treeUri in selectedFolderUris }
                                         confirmDialogState = LibraryConfirmState(
@@ -494,7 +547,7 @@ fun LibraryScreen(
                                             confirmLabel = "Hide",
                                             isDestructive = false,
                                             onConfirm = {
-                                                selectedFolderUris = emptySet()
+                                                clearSelectionState()
                                                 onHideFolders(targets)
                                             }
                                         )
@@ -507,7 +560,7 @@ fun LibraryScreen(
                                             confirmLabel = "Hide",
                                             isDestructive = false,
                                             onConfirm = {
-                                                selectedVideoUris = emptySet()
+                                                clearSelectionState()
                                                 onHideVideos(targets)
                                             }
                                         )
@@ -571,6 +624,7 @@ fun LibraryScreen(
                                     if (uris.isNotEmpty()) playlistTargetUris = uris
                                 }
                             )
+                            }
                         }
                     }
                 }
@@ -580,7 +634,12 @@ fun LibraryScreen(
                         .fillMaxWidth()
                         .zIndex(2f)
                         .background(palette.bgPlain)
-                        .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)
+                        .padding(
+                            start = if (selectedFolder != null || selectedPlaylist != null) 4.dp else 16.dp,
+                            end = 8.dp,
+                            top = 12.dp,
+                            bottom = if (selectedFolder != null) 2.dp else 4.dp
+                        )
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -592,45 +651,36 @@ fun LibraryScreen(
                                     onClick = { onOpenFolder(null) },
                                     modifier = Modifier.testTag("folder_back_button")
                                 ) {
-                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to All Folders", tint = palette.inkSilver)
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = selectedFolder.name,
-                                        fontFamily = InterFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 19.sp,
-                                        color = palette.inkPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val totalBytes = folderSizesBytes[selectedFolder.treeUri] ?: 0L
-                                    val sizeLabel = if (totalBytes > 0L) " · ${formatFileSize(totalBytes)}" else ""
-                                    val totalInFolder = remember(rawVideos, selectedFolder.treeUri) {
-                                        rawVideos.count { it.folderUri == selectedFolder.treeUri }
-                                    }
-                                    val countText = if (searchQuery.isNotBlank()) {
-                                        "${folderVideos.size} of $totalInFolder videos$sizeLabel"
-                                    } else {
-                                        "${folderVideos.size} videos$sizeLabel"
-                                    }
-                                    Text(
-                                        text = countText,
-                                        fontFamily = InterFamily,
-                                        fontWeight = FontWeight.Normal,
-                                        fontSize = 12.sp,
-                                        color = palette.inkSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                    NexaBackChevronIcon(
+                                        tint = palette.inkPrimary,
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .semantics { contentDescription = "Back to All Folders" }
                                     )
                                 }
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text(
+                                    text = selectedFolder.name,
+                                    fontFamily = InterFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 19.sp,
+                                    color = palette.inkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                             selectedPlaylist != null -> {
                                 IconButton(
                                     onClick = { onOpenPlaylist(null) },
                                     modifier = Modifier.testTag("playlist_back_button")
                                 ) {
-                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to playlists", tint = palette.inkSilver)
+                                    NexaBackChevronIcon(
+                                        tint = palette.inkSilver,
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .semantics { contentDescription = "Back to playlists" }
+                                    )
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -712,41 +762,24 @@ fun LibraryScreen(
                             ) {
                                 if (selectedFolder != null) {
                                     DropdownMenuItem(
+                                        leadingIcon = {
+                                            NexaSelectAllIcon(
+                                                tint = palette.inkPrimary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        text = { Text("Select", fontFamily = InterFamily, color = palette.inkPrimary) },
+                                        onClick = {
+                                            topMenuExpanded = false
+                                            manualVideoSelectionMode = true
+                                        }
+                                    )
+                                    DropdownMenuItem(
                                         leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null, tint = accentColor) },
-                                        text = { Text("Refresh Folder", fontFamily = InterFamily, color = palette.inkPrimary) },
+                                        text = { Text("Refresh", fontFamily = InterFamily, color = palette.inkPrimary) },
                                         onClick = {
                                             topMenuExpanded = false
                                             onRescanFolder(selectedFolder)
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Rename Folder", fontFamily = InterFamily, color = palette.inkSilver) },
-                                        onClick = {
-                                            topMenuExpanded = false
-                                            renameTarget = ActionSheetTarget.FolderTarget(
-                                                selectedFolder,
-                                                folderSizesBytes[selectedFolder.treeUri] ?: 0L
-                                            )
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Move to Private Vault", fontFamily = InterFamily, color = palette.inkSilver) },
-                                        onClick = {
-                                            topMenuExpanded = false
-                                            if (folderVideos.isNotEmpty()) vaultConfirmVideos = folderVideos
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Hide Folder", fontFamily = InterFamily, color = palette.inkSecondary) },
-                                        onClick = {
-                                            topMenuExpanded = false
-                                            confirmDialogState = LibraryConfirmState(
-                                                title = "Hide folder",
-                                                message = "Hide \"${selectedFolder.name}\" from KinoX? You can unhide it anytime in Settings.",
-                                                confirmLabel = "Hide",
-                                                isDestructive = false,
-                                                onConfirm = { onHideFolder(selectedFolder) }
-                                            )
                                         }
                                     )
                                 } else {
@@ -754,7 +787,7 @@ fun LibraryScreen(
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
-                                                    "Allow Video Access",
+                                                    "Allow All Files Access",
                                                     fontFamily = InterFamily,
                                                     color = accentColor,
                                                     fontWeight = FontWeight.SemiBold
@@ -766,12 +799,53 @@ fun LibraryScreen(
                                             }
                                         )
                                     }
+                                    if (activeQuickFilter != HomeQuickFilter.PLAYLISTS) {
+                                        DropdownMenuItem(
+                                            leadingIcon = {
+                                                NexaSelectAllIcon(
+                                                    tint = palette.inkPrimary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            },
+                                            text = { Text("Select", fontFamily = InterFamily, color = palette.inkPrimary) },
+                                            onClick = {
+                                                topMenuExpanded = false
+                                                if (isShowingFoldersList) {
+                                                    manualFolderSelectionMode = true
+                                                } else {
+                                                    manualVideoSelectionMode = true
+                                                }
+                                            }
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null, tint = accentColor) },
-                                        text = { Text("Scan Media", fontFamily = InterFamily, color = palette.inkPrimary) },
+                                        text = { Text("Refresh", fontFamily = InterFamily, color = palette.inkPrimary) },
                                         onClick = {
                                             topMenuExpanded = false
                                             onRescanAll()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        leadingIcon = {
+                                            NexaShareIcon(
+                                                tint = palette.inkSilver,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        },
+                                        text = { Text("Share App", fontFamily = InterFamily, color = palette.inkPrimary) },
+                                        onClick = {
+                                            topMenuExpanded = false
+                                            runCatching {
+                                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "text/plain"
+                                                    putExtra(Intent.EXTRA_SUBJECT, "KinoX")
+                                                    putExtra(Intent.EXTRA_TEXT, "Check out KinoX — a fast, modern video player with Private Vault.")
+                                                }
+                                                context.startActivity(Intent.createChooser(shareIntent, "Share"))
+                                            }.onFailure {
+                                                Toast.makeText(context, "Share is not available on this device", Toast.LENGTH_SHORT).show()
+                                            }
                                         }
                                     )
                                     DropdownMenuItem(
@@ -806,7 +880,7 @@ fun LibraryScreen(
                 }
             }
 
-            if (selectedFolder != null || selectedPlaylist != null) {
+            if (selectedPlaylist != null) {
                 HorizontalDivider(
                     color = palette.lineSubtle,
                     thickness = 0.8.dp,
@@ -962,6 +1036,31 @@ fun LibraryScreen(
                                 )
                             }
                         }
+                    } else if (selectedFolder != null) {
+                        val totalBytes = folderSizesBytes[selectedFolder.treeUri] ?: 0L
+                        val sizeLabel = if (totalBytes > 0L) " • ${formatFileSize(totalBytes)}" else ""
+                        val totalInFolder = remember(rawVideos, selectedFolder.treeUri) {
+                            rawVideos.count { it.folderUri == selectedFolder.treeUri }
+                        }
+                        val videoWord = if (folderVideos.size == 1 && searchQuery.isBlank()) "video" else "videos"
+                        val countText = if (searchQuery.isNotBlank()) {
+                            "${folderVideos.size} of $totalInFolder $videoWord$sizeLabel"
+                        } else {
+                            "${folderVideos.size} $videoWord$sizeLabel"
+                        }
+                        Text(
+                            text = countText,
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 13.sp,
+                            color = palette.inkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                                .testTag("folder_meta_summary")
+                        )
                     } else {
                         Spacer(modifier = Modifier.width(1.dp))
                     }
@@ -971,7 +1070,7 @@ fun LibraryScreen(
                             .heightIn(min = 38.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { sortSheetOpen = true }
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .padding(horizontal = 6.dp, vertical = 6.dp)
                             .testTag("library_sort_button"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1002,6 +1101,12 @@ fun LibraryScreen(
                     }
                 }
             }
+                        if (selectedFolder != null) {
+                            HorizontalDivider(
+                                color = palette.lineSubtle,
+                                thickness = 1.dp
+                            )
+                        }
                     }
                 }
             }
@@ -1049,6 +1154,7 @@ fun LibraryScreen(
                         folderNamesByUri = folderNamesByUri,
                         detailedBadges = settings.detailedVideoBadges,
                         selectedVideoUris = selectedVideoUris,
+                        isSelectionMode = isVideoSelectionMode,
                         imageLoader = videoImageLoader,
                         accentColor = accentColor,
                         sortOrder = settings.sortOrder,
@@ -1107,6 +1213,7 @@ fun LibraryScreen(
                             folderNamesByUri = folderNamesByUri,
                             detailedBadges = settings.detailedVideoBadges,
                             selectedVideoUris = selectedVideoUris,
+                            isSelectionMode = isVideoSelectionMode,
                             imageLoader = videoImageLoader,
                             accentColor = accentColor,
                             sortOrder = settings.sortOrder,
@@ -1141,6 +1248,7 @@ fun LibraryScreen(
                         folderNamesByUri = folderNamesByUri,
                         detailedBadges = settings.detailedVideoBadges,
                         selectedVideoUris = selectedVideoUris,
+                        isSelectionMode = isVideoSelectionMode,
                         imageLoader = videoImageLoader,
                         accentColor = accentColor,
                         sortOrder = settings.sortOrder,
@@ -1168,6 +1276,7 @@ fun LibraryScreen(
                         folderNamesByUri = folderNamesByUri,
                         detailedBadges = settings.detailedVideoBadges,
                         selectedVideoUris = selectedVideoUris,
+                        isSelectionMode = isVideoSelectionMode,
                         imageLoader = videoImageLoader,
                         accentColor = accentColor,
                         sortOrder = settings.sortOrder,
@@ -1195,6 +1304,7 @@ fun LibraryScreen(
                         folderNamesByUri = folderNamesByUri,
                         detailedBadges = settings.detailedVideoBadges,
                         selectedVideoUris = selectedVideoUris,
+                        isSelectionMode = isVideoSelectionMode,
                         imageLoader = videoImageLoader,
                         accentColor = accentColor,
                         sortOrder = settings.sortOrder,
@@ -1222,6 +1332,7 @@ fun LibraryScreen(
                         folderNamesByUri = folderNamesByUri,
                         detailedBadges = settings.detailedVideoBadges,
                         selectedVideoUris = selectedVideoUris,
+                        isSelectionMode = isVideoSelectionMode,
                         imageLoader = videoImageLoader,
                         accentColor = accentColor,
                         sortOrder = settings.sortOrder,
@@ -1260,6 +1371,7 @@ fun LibraryScreen(
                         folderNamesByUri = folderNamesByUri,
                         detailedBadges = settings.detailedVideoBadges,
                         selectedVideoUris = selectedVideoUris,
+                        isSelectionMode = isVideoSelectionMode,
                         imageLoader = videoImageLoader,
                         accentColor = accentColor,
                         sortOrder = settings.sortOrder,
@@ -1292,6 +1404,7 @@ fun LibraryScreen(
                         hasMediaPermission = hasMediaPermission,
                         isScanning = isScanning,
                         selectedFolderUris = selectedFolderUris,
+                        isSelectionMode = isFolderSelectionMode,
                         accentColor = accentColor,
                         scrollKey = "folders_list",
                         onGetSavedScroll = onGetSavedScroll,
@@ -1313,31 +1426,37 @@ fun LibraryScreen(
             }
         }
 
-        // --- FLOATING RESUME FAB (Slides down out of view on scroll) ---
+        // --- FLOATING RESUME FAB (Shrinks inward/downward in place, identical position on Home & inside folders) ---
         val showResumeFab = resumeCandidate != null &&
             isScrollControlsVisible &&
             !searchExpanded &&
             !sortSheetOpen &&
             actionTarget == null &&
             !isAnySelectionMode
+        val isSubScreen = selectedFolder != null || selectedPlaylist != null
         AnimatedVisibility(
             visible = showResumeFab,
-            enter = slideInVertically(
+            enter = scaleIn(
                 animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                initialOffsetY = { it + 64 }
-            ) + fadeIn(animationSpec = tween(durationMillis = 180)),
-            exit = slideOutVertically(
-                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-                targetOffsetY = { it + 64 }
-            ) + fadeOut(animationSpec = tween(durationMillis = 160)),
+                initialScale = 0.2f,
+                transformOrigin = TransformOrigin(0.5f, 0.92f)
+            ) + fadeIn(animationSpec = tween(durationMillis = 160)),
+            exit = scaleOut(
+                animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                targetScale = 0.2f,
+                transformOrigin = TransformOrigin(0.5f, 0.92f)
+            ) + fadeOut(animationSpec = tween(durationMillis = 150)),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .then(
-                    if (selectedFolder != null || selectedPlaylist != null) {
-                        Modifier.windowInsetsPadding(WindowInsets.navigationBars)
-                    } else Modifier
+                    if (isSubScreen) {
+                        Modifier
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .padding(end = 20.dp, bottom = 77.dp)
+                    } else {
+                        Modifier.padding(end = 20.dp, bottom = 16.dp)
+                    }
                 )
-                .padding(end = 20.dp, bottom = 16.dp)
         ) {
             val candidate = resumeCandidate
             if (candidate != null) {
@@ -1410,6 +1529,13 @@ fun LibraryScreen(
                 onRename = { renameTarget = target },
                 onProperties = {
                     propertiesTarget = PropertiesDialogTarget.SingleTarget(target)
+                },
+                onShare = {
+                    val vids = when (target) {
+                        is ActionSheetTarget.FolderTarget -> rawVideos.filter { it.folderUri == target.folder.treeUri }
+                        is ActionSheetTarget.VideoTarget -> listOf(target.video)
+                    }
+                    shareSelectedVideos(context, vids)
                 },
                 onMoveToVault = {
                     val vids = when (target) {
@@ -1534,8 +1660,7 @@ fun LibraryScreen(
             count = vids.size,
             accentColor = accentColor,
             onConfirm = {
-                selectedFolderUris = emptySet()
-                selectedVideoUris = emptySet()
+                clearSelectionState()
                 onMoveVideosToVault(vids)
             },
             onDismiss = { vaultConfirmVideos = null }

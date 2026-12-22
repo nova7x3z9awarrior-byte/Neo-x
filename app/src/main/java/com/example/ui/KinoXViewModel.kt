@@ -51,7 +51,8 @@ data class ActivePlaybackQueue(
     val items: List<VideoEntity> = emptyList(),
     val currentIndex: Int = 0,
     val startAudioOnly: Boolean = false,
-    val isBackgroundMinimized: Boolean = false
+    val isBackgroundMinimized: Boolean = false,
+    val playbackSessionId: Long = 0L
 ) {
     val currentVideo: VideoEntity? get() = items.getOrNull(currentIndex)
     val hasNext: Boolean get() = currentIndex in 0 until (items.size - 1)
@@ -134,6 +135,20 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _vaultLockoutRemainingMs = MutableStateFlow(0L)
     val vaultLockoutRemainingMs: StateFlow<Long> = _vaultLockoutRemainingMs.asStateFlow()
+
+    private val _appLockLockoutRemainingMs = MutableStateFlow(0L)
+    val appLockLockoutRemainingMs: StateFlow<Long> = _appLockLockoutRemainingMs.asStateFlow()
+
+    private val _isPlayerActivelyPlaying = MutableStateFlow(false)
+    val isPlayerActivelyPlaying: StateFlow<Boolean> = _isPlayerActivelyPlaying.asStateFlow()
+
+    private val _isPlayerAudioOnly = MutableStateFlow(false)
+    val isPlayerAudioOnly: StateFlow<Boolean> = _isPlayerAudioOnly.asStateFlow()
+
+    private val _activeVideoDimensions = MutableStateFlow(16 to 9)
+    val activeVideoDimensions: StateFlow<Pair<Int, Int>> = _activeVideoDimensions.asStateFlow()
+
+    private var nextPlaybackSessionId = 0L
 
     @Volatile
     var sessionGeneration: Int = 0
@@ -353,6 +368,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             vaultManager.wipeTempPlaybackCache()
             refreshVaultLockout()
+            refreshAppLockLockout()
             runCatching { repository.ensureDemoVideosSeeded() }
         }
     }
@@ -688,8 +704,8 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
             when (val outcome = runCatching { repository.moveVideosToVaultBatch(videos) }
                 .getOrDefault(MediaRepository.VaultBatchMoveOutcome.Failed)) {
                 is MediaRepository.VaultBatchMoveOutcome.Success -> {
-                    if (!outcome.originalDeleted) {
-                        val msg = "Encrypted ${outcome.movedCount} video(s) into Vault; original file(s) could not be deleted from device."
+                    if (outcome.remainingOriginalsCount > 0) {
+                        val msg = "Encrypted ${outcome.movedCount} video(s) into Vault; ${outcome.remainingOriginalsCount} original(s) could not be deleted and remain in Library."
                         _vaultError.value = msg
                         _uiMessage.tryEmit(msg)
                     } else {
@@ -838,22 +854,66 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun resetPinWithRecovery(recoverySecret: String, newPin: String, onResult: (Boolean) -> Unit = {}) {
+    fun resetPinWithRecovery(
+        recoverySecret: String,
+        newPin: String,
+        onResult: (VaultAuthResult) -> Unit = {}
+    ) {
         viewModelScope.launch {
             _isVaultBusy.value = true
-            val ok = try {
-                runCatching { vaultManager.resetPinWithRecovery(recoverySecret, newPin) }.getOrDefault(false)
+            val result = try {
+                runCatching { vaultManager.resetPinWithRecoveryDetailed(recoverySecret, newPin) }
+                    .getOrDefault(VaultAuthResult.KeystoreError)
             } finally {
                 _isVaultBusy.value = false
             }
-            if (ok) {
-                _isVaultLocked.value = false
-                _vaultLockoutRemainingMs.value = 0L
-                _vaultError.value = null
-            } else {
-                _vaultError.value = "Recovery key did not match or PIN is invalid."
+            when (result) {
+                is VaultAuthResult.Success -> {
+                    _isVaultLocked.value = false
+                    _vaultLockoutRemainingMs.value = 0L
+                    _vaultError.value = null
+                }
+                is VaultAuthResult.LockedOut -> {
+                    _vaultLockoutRemainingMs.value = vaultManager.getRemainingLockoutMs()
+                        .coerceAtLeast(result.remainingSeconds * 1000L)
+                    _vaultError.value = "Too many attempts. Try again in ${result.remainingSeconds}s."
+                }
+                is VaultAuthResult.InvalidPin -> {
+                    _vaultError.value = "Incorrect recovery key (${result.attemptsRemaining} attempts left)."
+                }
+                is VaultAuthResult.KeystoreError -> {
+                    _vaultError.value = "Recovery key did not match or PIN is invalid."
+                }
             }
+            onResult(result)
+        }
+    }
+
+    fun refreshAppLockLockout() {
+        viewModelScope.launch {
+            _appLockLockoutRemainingMs.value = runCatching { vaultManager.getRemainingAppLockLockoutMs() }.getOrDefault(0L)
+        }
+    }
+
+    fun setAppLockPin(pin: String, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val ok = runCatching { vaultManager.setAppLockPin(pin) }.getOrDefault(false)
+            if (ok) _appLockLockoutRemainingMs.value = 0L
             onResult(ok)
+        }
+    }
+
+    fun verifyAppLockPin(pin: String, onResult: (VaultAuthResult) -> Unit) {
+        viewModelScope.launch {
+            val res = runCatching { vaultManager.verifyAppLockPin(pin) }
+                .getOrDefault(VaultAuthResult.KeystoreError)
+            if (res is VaultAuthResult.LockedOut) {
+                _appLockLockoutRemainingMs.value = vaultManager.getRemainingAppLockLockoutMs()
+                    .coerceAtLeast(res.remainingSeconds * 1000L)
+            } else if (res is VaultAuthResult.Success) {
+                _appLockLockoutRemainingMs.value = 0L
+            }
+            onResult(res)
         }
     }
 
@@ -892,7 +952,11 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     suspend fun loadVaultThumbnail(item: VaultVideoEntity): Bitmap? =
-        runCatching { vaultManager.getDecryptedThumbnail(item) }.getOrNull()
+        runCatching {
+            vaultManager.getDecryptedThumbnail(item) { recoveredPath ->
+                repository.updateVaultThumbPath(item.id, recoveredPath)
+            }
+        }.getOrNull()
 
     fun moveVideoToVault(video: VideoEntity) = moveVideosToVault(listOf(video))
 
@@ -906,12 +970,20 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isVaultBusy.value = true
             try {
-                runCatching { repository.finalizePendingBatchVaultMove(prompt.vaultItems, prompt.originalVideos) }
-                _vaultError.value = null
-                _uiMessage.tryEmit(
-                    if (prompt.vaultItems.size == 1) "Moved 1 video to Private Vault"
-                    else "Moved ${prompt.vaultItems.size} videos to Private Vault"
-                )
+                val outcome = runCatching {
+                    repository.finalizePendingBatchVaultMove(prompt.vaultItems, prompt.originalVideos)
+                }.getOrNull()
+                if (outcome != null && outcome.remainingOriginalsCount > 0) {
+                    val msg = "Encrypted ${outcome.movedCount} video(s) into Vault; ${outcome.remainingOriginalsCount} original(s) could not be deleted and remain in Library."
+                    _vaultError.value = msg
+                    _uiMessage.tryEmit(msg)
+                } else {
+                    _vaultError.value = null
+                    _uiMessage.tryEmit(
+                        if (prompt.vaultItems.size == 1) "Moved 1 video to Private Vault"
+                        else "Moved ${prompt.vaultItems.size} videos to Private Vault"
+                    )
+                }
             } finally {
                 _isVaultBusy.value = false
             }
@@ -1049,12 +1121,29 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     fun startPlayback(video: VideoEntity, queueList: List<VideoEntity>, audioOnly: Boolean = false) {
         val list = if (queueList.isEmpty()) listOf(video) else queueList
         val idx = list.indexOfFirst { it.uri == video.uri }.coerceAtLeast(0)
+        val sessionId = ++nextPlaybackSessionId
+        _isPlayerAudioOnly.value = audioOnly
+        _activeVideoDimensions.value = (video.width.takeIf { it > 0 } ?: 16) to (video.height.takeIf { it > 0 } ?: 9)
         _playbackQueue.value = ActivePlaybackQueue(
             items = list,
             currentIndex = idx,
             startAudioOnly = audioOnly,
-            isBackgroundMinimized = audioOnly
+            isBackgroundMinimized = audioOnly,
+            playbackSessionId = sessionId
         )
+    }
+
+    fun updateLivePlayerStatus(
+        isPlaying: Boolean,
+        isAudioOnly: Boolean,
+        width: Int,
+        height: Int
+    ) {
+        _isPlayerActivelyPlaying.value = isPlaying
+        _isPlayerAudioOnly.value = isAudioOnly
+        if (width > 0 && height > 0) {
+            _activeVideoDimensions.value = width to height
+        }
     }
 
     fun playNextInQueue(): VideoEntity? {
@@ -1092,6 +1181,8 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closePlayer() {
         _playbackQueue.value = null
+        _isPlayerActivelyPlaying.value = false
+        _isPlayerAudioOnly.value = false
         vaultManager.wipeTempPlaybackCache()
     }
 
@@ -1187,6 +1278,11 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         preferences.setHomeShowAllVideos(showAll)
     }
     fun updateBackgroundAudio(enabled: Boolean) = viewModelScope.launch { preferences.setBackgroundAudio(enabled) }
+    fun updatePipAutoEnabled(enabled: Boolean) = viewModelScope.launch { preferences.setPipAutoEnabled(enabled) }
+    fun markPipPermissionPromptHandled(allowAutoPip: Boolean) = viewModelScope.launch {
+        preferences.setPipPermissionPromptHandled(true)
+        preferences.setPipAutoEnabled(allowAutoPip)
+    }
     fun updatePauseOnUnplug(enabled: Boolean) = viewModelScope.launch { preferences.setPauseOnUnplug(enabled) }
     fun updateSleepTimerDefault(action: SleepTimerAction) = viewModelScope.launch { preferences.setSleepTimerDefault(action) }
     fun updateAutoLoadSubtitles(enabled: Boolean) = viewModelScope.launch { preferences.setAutoLoadSubtitles(enabled) }

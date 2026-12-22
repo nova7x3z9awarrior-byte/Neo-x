@@ -539,7 +539,8 @@ internal fun KinoXDotSeekBar(
     accentColor: Color,
     onScrub: (Float) -> Unit,
     onScrubFinished: (Float) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    scaleFactor: Float = 1.0f
 ) {
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(progress) }
@@ -547,6 +548,7 @@ internal fun KinoXDotSeekBar(
     val latestOnScrubFinished by rememberUpdatedState(onScrubFinished)
     val displayedProgress = (if (isDragging) dragFraction else progress).coerceIn(0f, 1f)
     val trackBgColor = remember { Color.White.copy(alpha = 0.28f) }
+    val safeScale = scaleFactor.coerceIn(0.65f, 1.50f)
 
     Canvas(
         modifier = modifier
@@ -585,17 +587,16 @@ internal fun KinoXDotSeekBar(
                 )
             }
     ) {
-        val trackHeight = (if (isDragging) 5.5.dp else 4.dp).toPx()
+        val trackHeight = (if (isDragging) 5.2.dp else 3.8.dp).toPx() * safeScale
         val trackTop = (size.height - trackHeight) / 2f
         val corner = CornerRadius(trackHeight / 2f, trackHeight / 2f)
-        val borderPx = 3.dp.toPx()
-        val outerRadius = (if (isDragging) 9.dp else 8.dp).toPx()
-        val innerRadius = (outerRadius - borderPx / 2f).coerceAtLeast(2f)
+        val borderPx = 2.0.dp.toPx() * safeScale
+        val outerRadius = (if (isDragging) 8.4.dp else 7.2.dp).toPx() * safeScale
         val usableWidth = (size.width - outerRadius * 2f).coerceAtLeast(0f)
         val cx = outerRadius + usableWidth * displayedProgress
         val cy = size.height / 2f
 
-        // Inactive track: rgba(255, 255, 255, 0.28)
+        // Inactive track: unchanged rgba(255, 255, 255, 0.28)
         drawRoundRect(
             color = trackBgColor,
             topLeft = Offset(0f, trackTop),
@@ -603,7 +604,7 @@ internal fun KinoXDotSeekBar(
             cornerRadius = corner
         )
 
-        // Active fill
+        // Active fill in theme accentColor (Indigo by default)
         if (cx > 0f) {
             drawRoundRect(
                 color = accentColor,
@@ -613,13 +614,13 @@ internal fun KinoXDotSeekBar(
             )
         }
 
-        // Thumb with soft contrast halo + ring
+        // Perfectly round thumb dot: accentColor fill with crisp white stroke ring
         val center = Offset(cx, cy)
-        drawCircle(color = Color.Black.copy(alpha = 0.35f), radius = outerRadius + 1.5.dp.toPx(), center = center)
-        drawCircle(color = Color.White, radius = innerRadius, center = center)
+        drawCircle(color = Color.Black.copy(alpha = 0.30f), radius = outerRadius + 1.4.dp.toPx(), center = center)
+        drawCircle(color = accentColor, radius = outerRadius, center = center)
         drawCircle(
-            color = accentColor,
-            radius = innerRadius,
+            color = Color.White,
+            radius = outerRadius,
             center = center,
             style = Stroke(width = borderPx)
         )

@@ -323,7 +323,11 @@ class KinoXMpvView @JvmOverloads constructor(
         mpv.observeProperty("video-params/h", MPV.mpvFormat.MPV_FORMAT_INT64)
     }
 
-    fun loadMedia(uriString: String, startPositionSec: Double = 0.0) {
+    fun loadMedia(
+        uriString: String,
+        startPositionSec: Double = 0.0,
+        startDetachedAudio: Boolean = false
+    ) {
         if (!isEngineInitialized || isDestroyed) return
         if (uriString.isBlank()) {
             _playbackState.update {
@@ -380,7 +384,11 @@ class KinoXMpvView @JvmOverloads constructor(
         val loadOk = synchronized(mpvLock) {
             if (!isEngineInitialized || isDestroyed) return@synchronized false
             runCatching {
-                if (isSurfaceAttached) {
+                if (isSurfaceAttached || startDetachedAudio) {
+                    if (!isSurfaceAttached) {
+                        mpv.setPropertyString("vo", "null")
+                        mpv.setOptionString("force-window", "no")
+                    }
                     val startOpt = if (pendingStartSec > 0.5) {
                         String.format(Locale.US, "%.2f", pendingStartSec)
                     } else {
@@ -389,6 +397,7 @@ class KinoXMpvView @JvmOverloads constructor(
                     mpv.setPropertyString("start", startOpt)
                     mpv.command("loadfile", targetPath)
                     mpv.setPropertyBoolean("pause", false)
+                    pendingFilePath = null
                 } else {
                     pendingFilePath = targetPath
                 }
