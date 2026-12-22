@@ -11,12 +11,10 @@ import androidx.documentfile.provider.DocumentFile
 import com.example.data.local.FolderEntity
 import com.example.data.local.VideoEntity
 import com.example.ui.theme.FolderPalette
-import java.io.File
-import java.io.FileOutputStream
 
 /**
  * Pure IO helper for scanning device MediaStore, SAF document trees,
- * extracting video metadata, and materializing bundled demo videos.
+ * and extracting video metadata.
  */
 internal class MediaScanner(private val context: Context) {
 
@@ -142,90 +140,6 @@ internal class MediaScanner(private val context: Context) {
         return ScanResult(videos = scannedVideos, folders = folders)
     }
 
-    fun prepareDemoVideos(
-        existingVideos: Map<String, VideoEntity>,
-        existingFolders: Map<String, FolderEntity>
-    ): ScanResult {
-        val demoDir = File(context.filesDir, "demo").apply { mkdirs() }
-        val specs = listOf(
-            DemoSpec(
-                assetName = "demo/kinox_landscape_demo.mp4",
-                fileName = "KinoX_Landscape_Demo.mp4",
-                folderUri = "demo://videos",
-                folderName = "Demo Videos",
-                colorIndex = 0,
-                title = "KinoX Cinema Demo (Dual Audio & Subs)",
-                fallbackDurationMs = 25_000L,
-                fallbackWidth = 1280,
-                fallbackHeight = 720
-            ),
-            DemoSpec(
-                assetName = "demo/kinox_portrait_demo.mp4",
-                fileName = "KinoX_Portrait_Demo.mp4",
-                folderUri = "demo://shorts",
-                folderName = "Demo Shorts",
-                colorIndex = 2,
-                title = "KinoX Vertical Reel Demo",
-                fallbackDurationMs = 18_000L,
-                fallbackWidth = 720,
-                fallbackHeight = 1280
-            )
-        )
-
-        val now = System.currentTimeMillis()
-        val seededVideos = mutableListOf<VideoEntity>()
-        val seededFolders = mutableListOf<FolderEntity>()
-
-        for (spec in specs) {
-            val outFile = File(demoDir, spec.fileName)
-            if (!outFile.exists() || outFile.length() == 0L) {
-                runCatching {
-                    context.assets.open(spec.assetName).use { input ->
-                        FileOutputStream(outFile).use { output ->
-                            input.copyTo(output)
-                        }
-                    }
-                }
-            }
-            if (!outFile.exists() || outFile.length() == 0L) continue
-
-            val fileUri = Uri.fromFile(outFile)
-            val uriStr = fileUri.toString()
-            val extracted = extractVideoMetadata(
-                uri = fileUri,
-                folderUri = spec.folderUri,
-                titleOverride = spec.title,
-                sizeOverride = outFile.length(),
-                mimeOverride = "video/mp4"
-            )
-            val prevVideo = existingVideos[uriStr]
-            val finalVideo = extracted.copy(
-                title = spec.title,
-                durationMs = if (extracted.durationMs > 0L) extracted.durationMs else spec.fallbackDurationMs,
-                width = if (extracted.width > 0) extracted.width else spec.fallbackWidth,
-                height = if (extracted.height > 0) extracted.height else spec.fallbackHeight,
-                lastPositionMs = prevVideo?.lastPositionMs ?: 0L,
-                lastPlayedAt = prevVideo?.lastPlayedAt ?: 0L,
-                addedAt = prevVideo?.addedAt ?: now,
-                isFavorite = prevVideo?.isFavorite ?: false
-            )
-            seededVideos.add(finalVideo)
-
-            val prevFolder = existingFolders[spec.folderUri]
-            seededFolders.add(
-                FolderEntity(
-                    treeUri = spec.folderUri,
-                    name = spec.folderName,
-                    colorIndex = prevFolder?.colorIndex ?: spec.colorIndex,
-                    videoCount = 1,
-                    totalDurationMs = finalVideo.durationMs,
-                    addedAt = prevFolder?.addedAt ?: now
-                )
-            )
-        }
-        return ScanResult(videos = seededVideos, folders = seededFolders)
-    }
-
     fun scanDocumentTree(
         dir: DocumentFile,
         rootTreeUri: String,
@@ -332,18 +246,6 @@ internal class MediaScanner(private val context: Context) {
         val ext = doc.name.orEmpty().substringAfterLast('.', "").lowercase()
         return ext in VIDEO_EXTENSIONS
     }
-
-    private data class DemoSpec(
-        val assetName: String,
-        val fileName: String,
-        val folderUri: String,
-        val folderName: String,
-        val colorIndex: Int,
-        val title: String,
-        val fallbackDurationMs: Long,
-        val fallbackWidth: Int,
-        val fallbackHeight: Int
-    )
 
     companion object {
         private val VIDEO_EXTENSIONS = setOf(

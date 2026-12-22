@@ -196,7 +196,6 @@ class PlayerPreferencesRepository(private val context: Context) {
         val VIDEO_AUDIO_TRACKS_JSON = stringPreferencesKey("video_audio_tracks_json")
         val VIDEO_SUB_TRACKS_JSON = stringPreferencesKey("video_sub_tracks_json")
         val PLAYER_HUD_LAYOUT_JSON = stringPreferencesKey("player_hud_layout_v5_json")
-        val DEMO_DISMISSED = booleanPreferencesKey("demo_dismissed")
     }
 
     val settingsFlow: Flow<PlayerSettings> = context.dataStore.data.map { prefs ->
@@ -609,14 +608,6 @@ class PlayerPreferencesRepository(private val context: Context) {
 
     suspend fun clearHiddenVideoUris() = update {
         it[Keys.HIDDEN_VIDEO_URIS] = emptySet()
-    }
-
-    suspend fun isDemoDismissed(): Boolean {
-        return context.dataStore.data.first()[Keys.DEMO_DISMISSED] ?: false
-    }
-
-    suspend fun setDemoDismissed(dismissed: Boolean) = update {
-        it[Keys.DEMO_DISMISSED] = dismissed
     }
 
     private fun parseStringMap(json: String?): Map<String, String> {

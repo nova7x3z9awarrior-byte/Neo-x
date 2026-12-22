@@ -369,7 +369,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
             vaultManager.wipeTempPlaybackCache()
             refreshVaultLockout()
             refreshAppLockLockout()
-            runCatching { repository.ensureDemoVideosSeeded() }
+            runCatching { repository.clearLegacyDemoEntries() }
         }
     }
 
@@ -391,11 +391,10 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun scanDeviceFolders() {
-        if (_isScanning.value) return
+        if (!_hasMediaPermission.value || _isScanning.value) return
         viewModelScope.launch {
             _isScanning.value = true
             runCatching {
-                repository.ensureDemoVideosSeeded(force = false)
                 repository.scanDeviceMediaStore()
             }
             _isScanning.value = false

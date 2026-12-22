@@ -1150,8 +1150,8 @@ private fun MainShell(
 
             composable(KinoXRoutes.ME) {
                 MeScreen(
-                    rawVideos = rawVideos,
-                    folderNamesByUri = folderNamesByUri,
+                    rawVideos = if (hasMediaPermission) rawVideos else emptyList(),
+                    folderNamesByUri = if (hasMediaPermission) folderNamesByUri else emptyMap(),
                     vaultCount = vaultCount,
                     favoritesCount = favoriteVideos.size,
                     playlistsCount = playlists.size,
@@ -1194,8 +1194,8 @@ private fun MainShell(
                     vaultSearchQuery = vaultSearchQuery,
                     lockoutRemainingMs = vaultLockoutRemainingMs,
                     vaultVideos = vaultVideos,
-                    libraryVideos = rawVideos,
-                    libraryFolders = folders,
+                    libraryVideos = if (hasMediaPermission) rawVideos else emptyList(),
+                    libraryFolders = if (hasMediaPermission) folders else emptyList(),
                     folderSizesBytes = folderSizesBytes,
                     isBusy = isVaultBusy,
                     vaultError = vaultError,

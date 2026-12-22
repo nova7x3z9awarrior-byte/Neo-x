@@ -303,7 +303,7 @@ fun AllFilesAccessEmptyScreen(
             fontWeight = FontWeight.Normal,
             fontSize = 15.sp,
             lineHeight = 22.sp,
-            color = palette.inkPrimary.copy(alpha = 0.90f),
+            color = palette.inkSilver,
             textAlign = TextAlign.Center,
             modifier = Modifier.widthIn(max = 310.dp)
         )

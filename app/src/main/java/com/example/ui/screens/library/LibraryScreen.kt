@@ -94,6 +94,7 @@ import com.example.data.preferences.PlayerSettings
 import com.example.player.FolderViewSize
 import com.example.player.HomeQuickFilter
 import com.example.player.SortOrder
+import com.example.ui.components.AllFilesAccessEmptyScreen
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaBackChevronIcon
 import com.example.ui.theme.NexaFolderLockIcon
@@ -271,6 +272,7 @@ fun LibraryScreen(
     }
 
     val resumeCandidate: Pair<VideoEntity, List<VideoEntity>>? = remember(
+        hasMediaPermission,
         selectedFolder,
         selectedPlaylist,
         activeQuickFilter,
@@ -280,6 +282,7 @@ fun LibraryScreen(
         lastPlayedVideo,
         allVideos
     ) {
+        if (!hasMediaPermission) return@remember null
         when {
             selectedFolder != null -> {
                 val latest = folderVideos.filter { it.lastPlayedAt > 0L || it.lastPositionMs > 0L }
@@ -320,6 +323,20 @@ fun LibraryScreen(
 
     LaunchedEffect(searchExpanded) {
         if (searchExpanded) runCatching { searchFocusRequester.requestFocus() }
+    }
+
+    LaunchedEffect(hasMediaPermission) {
+        if (!hasMediaPermission) {
+            clearSelectionState()
+            searchExpanded = false
+            browseDropdownExpanded = false
+            sortSheetOpen = false
+            actionTarget = null
+            if (searchQuery.isNotEmpty()) onSearchQueryChange("")
+            if (selectedFolder != null) onOpenFolder(null)
+            if (selectedPlaylist != null) onOpenPlaylist(null)
+            if (activeQuickFilter != null) onSelectQuickFilter(null)
+        }
     }
 
     LaunchedEffect(selectedFolder?.treeUri, selectedPlaylist?.id, activeQuickFilter, showAllVideos) {
@@ -721,30 +738,32 @@ fun LibraryScreen(
                             }
                         }
 
-                        IconButton(
-                            onClick = {
+                        if (hasMediaPermission) {
+                            IconButton(
+                                onClick = {
+                                    if (searchExpanded) {
+                                        searchExpanded = false
+                                        onSearchQueryChange("")
+                                    } else {
+                                        searchExpanded = true
+                                    }
+                                },
+                                modifier = Modifier.testTag("header_search_button")
+                            ) {
                                 if (searchExpanded) {
-                                    searchExpanded = false
-                                    onSearchQueryChange("")
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Close search",
+                                        tint = accentColor
+                                    )
                                 } else {
-                                    searchExpanded = true
+                                    NexaSearchIcon(
+                                        tint = palette.inkSilver,
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .semantics { contentDescription = "Search folders and videos" }
+                                    )
                                 }
-                            },
-                            modifier = Modifier.testTag("header_search_button")
-                        ) {
-                            if (searchExpanded) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Close search",
-                                    tint = accentColor
-                                )
-                            } else {
-                                NexaSearchIcon(
-                                    tint = palette.inkSilver,
-                                    modifier = Modifier
-                                        .size(22.dp)
-                                        .semantics { contentDescription = "Search folders and videos" }
-                                )
                             }
                         }
 
@@ -799,7 +818,7 @@ fun LibraryScreen(
                                             }
                                         )
                                     }
-                                    if (activeQuickFilter != HomeQuickFilter.PLAYLISTS) {
+                                    if (hasMediaPermission && activeQuickFilter != HomeQuickFilter.PLAYLISTS) {
                                         DropdownMenuItem(
                                             leadingIcon = {
                                                 NexaSelectAllIcon(
@@ -818,14 +837,16 @@ fun LibraryScreen(
                                             }
                                         )
                                     }
-                                    DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null, tint = accentColor) },
-                                        text = { Text("Refresh", fontFamily = InterFamily, color = palette.inkPrimary) },
-                                        onClick = {
-                                            topMenuExpanded = false
-                                            onRescanAll()
-                                        }
-                                    )
+                                    if (hasMediaPermission) {
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null, tint = accentColor) },
+                                            text = { Text("Refresh", fontFamily = InterFamily, color = palette.inkPrimary) },
+                                            onClick = {
+                                                topMenuExpanded = false
+                                                onRescanAll()
+                                            }
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         leadingIcon = {
                                             NexaShareIcon(
@@ -889,7 +910,8 @@ fun LibraryScreen(
             }
 
             // --- COLLAPSIBLE SUB-HEADER (Quick-Filter Pills + Folders/All Videos toggle & Sort row) ---
-            val hasCollapsibleHeader = isHomeRoot || (activeQuickFilter != HomeQuickFilter.PLAYLISTS && selectedPlaylist == null)
+            val hasCollapsibleHeader = hasMediaPermission &&
+                (isHomeRoot || (activeQuickFilter != HomeQuickFilter.PLAYLISTS && selectedPlaylist == null))
             val showSubHeader = isScrollControlsVisible || searchExpanded || isAnySelectionMode || browseDropdownExpanded
             if (hasCollapsibleHeader) {
                 AnimatedVisibility(
@@ -1149,6 +1171,10 @@ fun LibraryScreen(
                     .nestedScroll(controlsNestedScrollConnection)
             ) {
                 when {
+                    !hasMediaPermission -> AllFilesAccessEmptyScreen(
+                        accentColor = accentColor,
+                        onAllowAccess = onRequestPermission
+                    )
                     selectedFolder != null -> VideoFlatList(
                         videos = folderVideos,
                         folderNamesByUri = folderNamesByUri,
@@ -1427,7 +1453,8 @@ fun LibraryScreen(
         }
 
         // --- FLOATING RESUME FAB (Shrinks inward/downward in place, identical position on Home & inside folders) ---
-        val showResumeFab = resumeCandidate != null &&
+        val showResumeFab = hasMediaPermission &&
+            resumeCandidate != null &&
             isScrollControlsVisible &&
             !searchExpanded &&
             !sortSheetOpen &&

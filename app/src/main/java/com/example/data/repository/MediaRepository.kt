@@ -27,7 +27,6 @@ class MediaRepository(
     private val vaultManager: PrivateVaultManager
 ) {
     private val scanner = MediaScanner(context)
-    private val demoSeedMutex = Mutex()
     private val scanMutex = Mutex()
 
     val foldersFlow: Flow<List<FolderEntity>> = dao.observeFolders()
@@ -56,26 +55,14 @@ class MediaRepository(
         }
     }
 
-    suspend fun ensureDemoVideosSeeded(force: Boolean = false) = withContext(Dispatchers.IO) {
-        demoSeedMutex.withLock {
-            val existingFolders = dao.getFoldersOnce().associateBy { it.treeUri }
-            val existingVideos = dao.getAllVideosOnce().associateBy { it.uri }
-            val hasDemoInDb = existingFolders.keys.any { it.startsWith("demo://") }
-            val dismissed = if (force) false else preferences.isDemoDismissed()
-            if (!force && (hasDemoInDb || dismissed)) return@withLock
-
-            if (force) preferences.setDemoDismissed(false)
-
-            val result = scanner.prepareDemoVideos(existingVideos, existingFolders)
-            if (result.folders.isNotEmpty()) dao.upsertFolders(result.folders)
-            if (result.videos.isNotEmpty()) dao.upsertVideos(result.videos)
-        }
+    suspend fun clearLegacyDemoEntries() = withContext(Dispatchers.IO) {
+        runCatching { dao.deleteLegacyDemoData() }
+        runCatching { java.io.File(context.filesDir, "demo").deleteRecursively() }
     }
 
     suspend fun rescanFolder(folder: FolderEntity) = withContext(Dispatchers.IO) {
         when {
             folder.treeUri.startsWith("mediastore://") -> scanDeviceMediaStore()
-            folder.treeUri.startsWith("demo://") -> ensureDemoVideosSeeded(force = true)
             folder.treeUri.startsWith("vault://") -> Unit
             else -> {
                 val treeUri = Uri.parse(folder.treeUri)
@@ -145,9 +132,6 @@ class MediaRepository(
     }
 
     suspend fun removeFolder(treeUri: String) = withContext(Dispatchers.IO) {
-        if (treeUri.startsWith("demo://")) {
-            preferences.setDemoDismissed(true)
-        }
         dao.deleteVideosInFolder(treeUri)
         dao.deleteFolder(treeUri)
     }
@@ -342,9 +326,6 @@ class MediaRepository(
             dao.deleteVideo(uri)
         }
         folderTreeUris.forEach { treeUri ->
-            if (treeUri.startsWith("demo://")) {
-                preferences.setDemoDismissed(true)
-            }
             dao.deleteVideosInFolder(treeUri)
             dao.deleteFolder(treeUri)
             affectedFolders.remove(treeUri)
