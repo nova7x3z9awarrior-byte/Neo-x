@@ -65,7 +65,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -114,6 +116,7 @@ internal fun PlayerSheetHost(
     activeSheet: ActivePlayerSheet,
     video: VideoEntity,
     playbackState: PlaybackUiState,
+    positionSecFlow: StateFlow<Double>,
     currentPosMs: Long,
     settings: PlayerSettings,
     accentColor: Color,
@@ -128,6 +131,7 @@ internal fun PlayerSheetHost(
     eqEnabled: Boolean,
     eqPreampDb: Float,
     eqBandsDb: List<Float>,
+    loudnessNorm: Boolean = false,
     picBrightness: Int,
     picContrast: Int,
     picSaturation: Int,
@@ -151,9 +155,10 @@ internal fun PlayerSheetHost(
     onAudioDelayChange: (Double) -> Unit,
     onMpvVolumeChange: (Int) -> Unit,
     onEqEnabledChange: (Boolean) -> Unit,
+    onLoudnessNormChange: (Boolean) -> Unit = {},
     onEqPreampChange: (Float) -> Unit,
     onEqBandChange: (Int, Float) -> Unit,
-    onEqPresetApply: (Float, List<Float>) -> Unit,
+    onEqPresetApply: (Float, List<Float>, Boolean) -> Unit,
     onSelectSubtitleTrack: (Int) -> Unit,
     onAddExternalSubtitle: () -> Unit,
     onSubDelayChange: (Double) -> Unit,
@@ -451,8 +456,10 @@ internal fun PlayerSheetHost(
                         mpvVolume = playbackState.mpvVolume,
                         volumeBoostEnabled = settings.volumeBoostEnabled,
                         maxVolumeLimit = settings.maxVolumeLimit,
+                        loudnessNormalization = loudnessNorm,
                         accentColor = accentColor,
                         onEnabledChange = onEqEnabledChange,
+                        onLoudnessNormChange = onLoudnessNormChange,
                         onPreampChange = onEqPreampChange,
                         onBandChange = onEqBandChange,
                         onMpvVolumeChange = onMpvVolumeChange,
@@ -555,18 +562,22 @@ internal fun PlayerSheetHost(
                         onSetB = onSetAbB,
                         onReset = onClearABRepeat
                     )
-                    ActivePlayerSheet.BOOKMARKS -> BookmarksSheetContent(
-                        isVaultItem = isVaultItem,
-                        bookmarks = bookmarks,
-                        currentPosMs = currentPosMs,
-                        accentColor = accentColor,
-                        onAddBookmark = onAddBookmark,
-                        onSeekTo = {
-                            onSeekToBookmark(it)
-                            onDismiss()
-                        },
-                        onDelete = onDeleteBookmark
-                    )
+                    ActivePlayerSheet.BOOKMARKS -> {
+                        val livePosSec by positionSecFlow.collectAsStateWithLifecycle()
+                        val livePosMs = (livePosSec * 1000.0).toLong().coerceAtLeast(0L)
+                        BookmarksSheetContent(
+                            isVaultItem = isVaultItem,
+                            bookmarks = bookmarks,
+                            currentPosMs = if (livePosMs > 0L) livePosMs else currentPosMs,
+                            accentColor = accentColor,
+                            onAddBookmark = onAddBookmark,
+                            onSeekTo = {
+                                onSeekToBookmark(it)
+                                onDismiss()
+                            },
+                            onDelete = onDeleteBookmark
+                        )
+                    }
                     ActivePlayerSheet.RESUME_MODE -> ResumeModeSheetContent(
                         currentMode = settings.resumeMode,
                         accentColor = accentColor,

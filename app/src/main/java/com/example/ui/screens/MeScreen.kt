@@ -21,9 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,9 +38,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.VideoEntity
-import com.example.player.HomeQuickFilter
 import com.example.ui.theme.InterFamily
-import com.example.ui.theme.NexaQuickFilterIcon
+import com.example.ui.theme.NexaFolderLockIcon
+import com.example.ui.theme.NexaSettingsGearIcon
 import com.example.ui.theme.NexaTheme
 import com.example.utils.formatFileSize
 import java.text.SimpleDateFormat
@@ -61,19 +59,29 @@ private data class WatchDayStat(
     val minutes: Int
 )
 
+private const val THREE_MINUTES_MS = 3L * 60L * 1000L
+private const val ONE_HOUR_MS = 60L * 60L * 1000L
+
+private data class StorageBucket(
+    val count: Int = 0,
+    val bytes: Long = 0L
+)
+
+private data class VideoStorageStats(
+    val movies: StorageBucket,
+    val longClips: StorageBucket,
+    val shorts: StorageBucket,
+    val hdVideos: StorageBucket,
+    val totalBytes: Long
+)
+
 @Composable
 fun MeScreen(
     rawVideos: List<VideoEntity>,
-    folderNamesByUri: Map<String, String>,
-    vaultCount: Int,
-    favoritesCount: Int,
-    playlistsCount: Int,
     dailyWatchMinutes: Map<String, Int>,
-    isVaultLocked: Boolean,
     hasVaultPin: Boolean,
     accentColor: Color,
     onOpenVault: () -> Unit,
-    onOpenQuickFilter: (HomeQuickFilter) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -82,39 +90,58 @@ fun MeScreen(
     val labelMuted = if (palette.isDark) Color(0xFF8E959E) else palette.inkSecondary
     val legendMuted = if (palette.isDark) Color(0xFF9EA6B0) else palette.inkSecondary
 
-    val storageStats = remember(rawVideos, folderNamesByUri) {
+    val storageStats = remember(rawVideos) {
+        var moviesCount = 0
         var moviesBytes = 0L
-        var musicBytes = 0L
-        var travelBytes = 0L
-        var otherBytes = 0L
+        var longCount = 0
+        var longBytes = 0L
+        var shortsCount = 0
+        var shortsBytes = 0L
+        var hdCount = 0
+        var hdBytes = 0L
 
         rawVideos.forEach { video ->
-            val folderName = video.folderUri?.let { folderNamesByUri[it] }.orEmpty().lowercase(Locale.US)
-            val titleLower = video.title.lowercase(Locale.US)
             val size = video.sizeBytes.coerceAtLeast(0L)
+            val duration = video.durationMs.coerceAtLeast(0L)
             when {
-                folderName.contains("movie") || folderName.contains("film") ||
-                    folderName.contains("anime") || folderName.contains("series") ||
-                    folderName.contains("4k") || video.height >= 2160 -> moviesBytes += size
+                duration >= ONE_HOUR_MS -> {
+                    moviesCount++
+                    moviesBytes += size
+                }
+                duration >= THREE_MINUTES_MS -> {
+                    longCount++
+                    longBytes += size
+                }
+                else -> {
+                    shortsCount++
+                    shortsBytes += size
+                }
+            }
 
-                folderName.contains("music") || folderName.contains("song") ||
-                    folderName.contains("audio") || folderName.contains("concert") ||
-                    titleLower.contains("music") -> musicBytes += size
-
-                folderName.contains("camera") || folderName.contains("dcim") ||
-                    folderName.contains("travel") || folderName.contains("download") ||
-                    folderName.contains("whatsapp") || folderName.contains("trip") ||
-                    folderName.contains("screen") -> travelBytes += size
-
-                else -> otherBytes += size
+            if (video.width > 0 && video.height > 0) {
+                val maxDim = maxOf(video.width, video.height)
+                val minDim = minOf(video.width, video.height)
+                if (maxDim >= 1260 || minDim >= 700) {
+                    hdCount++
+                    hdBytes += size
+                }
             }
         }
-        val total = moviesBytes + musicBytes + travelBytes + otherBytes
-        listOf(moviesBytes, musicBytes, travelBytes, otherBytes) to total
+
+        val total = moviesBytes + longBytes + shortsBytes
+        VideoStorageStats(
+            movies = StorageBucket(count = moviesCount, bytes = moviesBytes),
+            longClips = StorageBucket(count = longCount, bytes = longBytes),
+            shorts = StorageBucket(count = shortsCount, bytes = shortsBytes),
+            hdVideos = StorageBucket(count = hdCount, bytes = hdBytes),
+            totalBytes = total
+        )
     }
 
-    val categoryBytes = storageStats.first
-    val totalStorageBytes = storageStats.second
+    val durationSegmentBytes = remember(storageStats) {
+        listOf(storageStats.movies.bytes, storageStats.longClips.bytes, storageStats.shorts.bytes)
+    }
+    val totalStorageBytes = storageStats.totalBytes
     val totalStorageLabel = remember(totalStorageBytes) {
         if (totalStorageBytes <= 0L) "0 MB" else formatFileSize(totalStorageBytes)
     }
@@ -235,7 +262,7 @@ fun MeScreen(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val segmentColors = listOf(accentColor, VaultViolet, FavoritesRose, OtherBlue)
+                val segmentColors = listOf(accentColor, VaultViolet, FavoritesRose)
                 if (totalStorageBytes <= 0L) {
                     Box(
                         modifier = Modifier
@@ -245,9 +272,9 @@ fun MeScreen(
                             .background(if (palette.isDark) Color(0xFF26282E) else palette.pillBg)
                     )
                 } else {
-                    val activeSegments = categoryBytes.mapIndexedNotNull { index, bytes ->
+                    val activeSegments = durationSegmentBytes.mapIndexedNotNull { index, bytes ->
                         if (bytes > 0L) {
-                            val weight = (bytes.toFloat() / totalStorageBytes.toFloat()).coerceAtLeast(0.06f)
+                            val weight = (bytes.toFloat() / totalStorageBytes.toFloat()).coerceAtLeast(0.01f)
                             index to weight
                         } else null
                     }
@@ -269,43 +296,73 @@ fun MeScreen(
                 }
             }
 
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Duration Breakdown (mutually exclusive: sums to 100% of total video storage)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                StorageStatRow(
+                    color = accentColor,
+                    label = "Movies",
+                    hint = "1h+",
+                    bucket = storageStats.movies,
+                    labelColor = palette.inkPrimary,
+                    mutedColor = legendMuted,
+                    valueColor = palette.inkPrimary
+                )
+                StorageStatRow(
+                    color = VaultViolet,
+                    label = "Long Clips",
+                    hint = "3m+",
+                    bucket = storageStats.longClips,
+                    labelColor = palette.inkPrimary,
+                    mutedColor = legendMuted,
+                    valueColor = palette.inkPrimary
+                )
+                StorageStatRow(
+                    color = FavoritesRose,
+                    label = "Shorts",
+                    hint = "<3m",
+                    bucket = storageStats.shorts,
+                    labelColor = palette.inkPrimary,
+                    mutedColor = legendMuted,
+                    valueColor = palette.inkPrimary
+                )
+            }
+
+            Spacer(modifier = Modifier.height(11.dp))
+            HorizontalDivider(color = palette.lineSubtle, thickness = 0.8.dp)
             Spacer(modifier = Modifier.height(10.dp))
 
-            // 2x2 Legend
+            // HD Videos (separate resolution metric so duration bar never double-counts)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                StorageStatRow(
+                    color = OtherBlue,
+                    label = "HD Videos",
+                    hint = "720p+",
+                    bucket = storageStats.hdVideos,
+                    labelColor = palette.inkPrimary,
+                    mutedColor = legendMuted,
+                    valueColor = palette.inkPrimary
+                )
+                val hdFraction = if (totalStorageBytes > 0L) {
+                    (storageStats.hdVideos.bytes.toFloat() / totalStorageBytes.toFloat()).coerceIn(0f, 1f)
+                } else 0f
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(CircleShape)
+                        .background(if (palette.isDark) Color(0xFF22252B) else palette.pillBg)
                 ) {
-                    StorageLegendItem(
-                        color = accentColor,
-                        label = "Movies & 4K",
-                        textColor = legendMuted,
-                        modifier = Modifier.weight(1f)
-                    )
-                    StorageLegendItem(
-                        color = VaultViolet,
-                        label = "Music Videos",
-                        textColor = legendMuted,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    StorageLegendItem(
-                        color = FavoritesRose,
-                        label = "Travel & Camera",
-                        textColor = legendMuted,
-                        modifier = Modifier.weight(1f)
-                    )
-                    StorageLegendItem(
-                        color = OtherBlue,
-                        label = "Other Videos",
-                        textColor = legendMuted,
-                        modifier = Modifier.weight(1f)
-                    )
+                    if (hdFraction > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(hdFraction.coerceAtLeast(0.02f))
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .background(OtherBlue)
+                        )
+                    }
                 }
             }
         }
@@ -365,9 +422,9 @@ fun MeScreen(
                 weekDays.forEachIndexed { idx, stat ->
                     val isActive = idx == selectedDayIndex
                     val barFraction = if (stat.minutes <= 0) {
-                        0.16f
+                        0.04f
                     } else {
-                        (stat.minutes.toFloat() / maxDayMinutes.toFloat()).coerceIn(0.22f, 1f)
+                        (stat.minutes.toFloat() / maxDayMinutes.toFloat()).coerceIn(0.12f, 1f)
                     }
                     val inactiveBarColor = if (palette.isDark) Color(0xFF26282E) else palette.pillBg
                     Column(
@@ -413,17 +470,12 @@ fun MeScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            val vaultSubtitle = when {
-                !hasVaultPin -> "Set up PIN"
-                isVaultLocked -> "$vaultCount locked"
-                else -> "$vaultCount unlocked"
-            }
+            val vaultSubtitle = if (!hasVaultPin) "Set up PIN" else "PIN protected"
             QuickAccessTile(
                 icon = {
-                    NexaQuickFilterIcon(
-                        filter = HomeQuickFilter.PRIVATE_VAULT,
+                    NexaFolderLockIcon(
                         tint = Color.White,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 },
                 title = "Private Vault",
@@ -438,9 +490,7 @@ fun MeScreen(
             )
             QuickAccessTile(
                 icon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = "Settings",
+                    NexaSettingsGearIcon(
                         tint = accentColor,
                         modifier = Modifier.size(20.dp)
                     )
@@ -462,16 +512,20 @@ fun MeScreen(
 }
 
 @Composable
-private fun StorageLegendItem(
+private fun StorageStatRow(
     color: Color,
     label: String,
-    textColor: Color,
+    hint: String,
+    bucket: StorageBucket,
+    labelColor: Color,
+    mutedColor: Color,
+    valueColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val sizeText = if (bucket.bytes <= 0L) "0 MB" else formatFileSize(bucket.bytes)
     Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
@@ -479,13 +533,34 @@ private fun StorageLegendItem(
                 .clip(CircleShape)
                 .background(color)
         )
+        Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = label,
             fontFamily = InterFamily,
-            fontSize = 11.5.sp,
-            color = textColor,
+            fontWeight = FontWeight.Medium,
+            fontSize = 12.5.sp,
+            color = labelColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = hint,
+            fontFamily = InterFamily,
+            fontWeight = FontWeight.Normal,
+            fontSize = 11.sp,
+            color = mutedColor,
+            maxLines = 1,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = "${bucket.count}  ·  $sizeText",
+            fontFamily = InterFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.sp,
+            color = valueColor,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
@@ -526,6 +601,7 @@ private fun QuickAccessTile(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = subtitle,
                 fontFamily = InterFamily,

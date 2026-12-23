@@ -142,12 +142,8 @@ internal fun VaultFolderPickerScreen(
 
     val activeFolder = openFolder
 
-    val selectableVideosInScope = remember(activeFolder, currentFolderVideos, visibleFolders, videosByFolder) {
-        if (activeFolder != null) {
-            currentFolderVideos
-        } else {
-            visibleFolders.flatMap { folder -> videosByFolder[folder.treeUri].orEmpty() }
-        }
+    val selectableVideosInScope = remember(activeFolder, currentFolderVideos) {
+        if (activeFolder != null) currentFolderVideos else emptyList()
     }
 
     val allInScopeSelected = selectableVideosInScope.isNotEmpty() &&
@@ -171,6 +167,7 @@ internal fun VaultFolderPickerScreen(
                 search = ""
             }
             activeFolder != null -> {
+                selectedUris = emptySet()
                 openFolder = null
                 search = ""
             }
@@ -241,23 +238,25 @@ internal fun VaultFolderPickerScreen(
                     )
                 }
 
-                IconButton(
-                    onClick = toggleSelectAll,
-                    enabled = selectableVideosInScope.isNotEmpty(),
-                    modifier = Modifier
-                        .semantics {
-                            contentDescription = if (allInScopeSelected) "Deselect all" else "Select all"
-                        }
-                        .testTag("vault_picker_select_all")
-                ) {
-                    NexaSelectAllIcon(
-                        tint = when {
-                            selectableVideosInScope.isEmpty() -> palette.inkSecondary.copy(alpha = 0.45f)
-                            allInScopeSelected -> accentColor
-                            else -> palette.inkPrimary
-                        },
-                        modifier = Modifier.size(22.dp)
-                    )
+                if (activeFolder != null) {
+                    IconButton(
+                        onClick = toggleSelectAll,
+                        enabled = selectableVideosInScope.isNotEmpty(),
+                        modifier = Modifier
+                            .semantics {
+                                contentDescription = if (allInScopeSelected) "Deselect all" else "Select all"
+                            }
+                            .testTag("vault_picker_select_all")
+                    ) {
+                        NexaSelectAllIcon(
+                            tint = when {
+                                selectableVideosInScope.isEmpty() -> palette.inkSecondary.copy(alpha = 0.45f)
+                                allInScopeSelected -> accentColor
+                                else -> palette.inkPrimary
+                            },
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
             }
 
@@ -434,6 +433,7 @@ internal fun VaultFolderPickerScreen(
                                 colorIndex = index,
                                 accentColor = accentColor,
                                 onClick = {
+                                    selectedUris = emptySet()
                                     openFolder = folder
                                     search = ""
                                     searchExpanded = false
@@ -712,7 +712,7 @@ private fun VaultPickerVideoRow(
             Text(
                 text = video.title,
                 fontFamily = InterFamily,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Normal,
                 fontSize = 14.5.sp,
                 lineHeight = 19.sp,
                 color = if (isSelected) accentColor else palette.inkPrimary,

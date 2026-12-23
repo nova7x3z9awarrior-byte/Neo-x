@@ -106,6 +106,7 @@ import coil.memory.MemoryCache
 import com.example.data.local.VideoEntity
 import com.example.data.preferences.PlayerSettings
 import com.example.data.vault.BiometricHelper
+import com.example.data.vault.VaultContentProvider
 import com.example.player.PipHelper
 import com.example.player.PlaybackServiceBridge
 import com.example.player.VideoOrientationMode
@@ -126,6 +127,7 @@ import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.onAccentColor
 import com.example.ui.theme.resolveIsDark
 import com.example.utils.VideoThumbnailFetcher
+import com.example.utils.formatLockoutSeconds
 import java.io.File
 
 private object KinoXRoutes {
@@ -178,9 +180,7 @@ class MainActivity : FragmentActivity() {
             }
 
             val latestIsVaultPlaying by rememberUpdatedState(
-                playbackQueue?.currentVideo?.uri?.let {
-                    it.contains("/vault_play/") || it.contains(".vault/")
-                } == true
+                VaultContentProvider.isVaultUri(playbackQueue?.currentVideo?.uri, packageName)
             )
             val latestIsInPip by rememberUpdatedState(isInPipMode)
             val latestAppLockEnabled by rememberUpdatedState(settings.appLockEnabled)
@@ -403,7 +403,7 @@ class MainActivity : FragmentActivity() {
                     val activeQueue = playbackQueue
                     val isPlayingNonVaultInBackground = activeQueue != null &&
                         !latestIsVaultPlaying &&
-                        (activeQueue.isBackgroundMinimized || isPlayerAudioOnly || settings.backgroundAudio)
+                        (activeQueue.isBackgroundMinimized || isPlayerAudioOnly)
                     val pausePlayerForAppLock = needsAppGate && !isPlayingNonVaultInBackground
                     if (activeQueue != null) {
                         PlayerScreen(
@@ -445,6 +445,12 @@ class MainActivity : FragmentActivity() {
                             onSubOffsetChange = viewModel::updateSubtitleOffset,
                             onResetSubPosition = viewModel::resetSubtitlePosition,
                             onLogWatchMinutes = viewModel::logWatchMinutes,
+                            onLogWatchSeconds = viewModel::logWatchSeconds,
+                            onSaveEqSettings = viewModel::updateEqSettings,
+                            onSaveLoudnessNormalization = viewModel::updateLoudnessNormalization,
+                            onSaveNightMode = viewModel::updateNightMode,
+                            onSaveDeinterlaceMode = viewModel::updateDeinterlaceMode,
+                            onSavePictureFilters = viewModel::updatePictureFilters,
                             onSaveAudioTrackId = viewModel::saveAudioTrackId,
                             onGetSavedAudioTrackId = viewModel::getSavedAudioTrackId,
                             onSaveSubtitleTrackId = viewModel::saveSubtitleTrackId,
@@ -548,7 +554,7 @@ class MainActivity : FragmentActivity() {
                                             cb(null)
                                         }
                                         is VaultAuthResult.LockedOut -> {
-                                            val msg = "Too many attempts. Try again in ${res.remainingSeconds}s."
+                                            val msg = "Too many attempts. Try again in ${formatLockoutSeconds(res.remainingSeconds)}."
                                             appLockError = msg
                                             cb(msg)
                                         }
@@ -591,6 +597,11 @@ class MainActivity : FragmentActivity() {
                                     },
                                     onCancelOrError = { err -> appLockError = err }
                                 )
+                            },
+                            onEmergencyUnlock = {
+                                appUnlocked = true
+                                appLockError = null
+                                viewModel.updateAppLockEnabled(false)
                             }
                         )
                     }
@@ -613,7 +624,7 @@ class MainActivity : FragmentActivity() {
         ) {
             val q = viewModel.playbackQueue.value ?: return
             val uri = q.currentVideo?.uri.orEmpty()
-            val isVault = uri.contains("/vault_play/") || uri.contains(".vault/")
+            val isVault = VaultContentProvider.isVaultUri(uri, packageName)
             val settings = viewModel.settings.value
             val needsGate = settings.appLockEnabled && !appUnlocked
             if (!q.isBackgroundMinimized &&
@@ -673,7 +684,11 @@ class MainActivity : FragmentActivity() {
         runCatching {
             if (intent?.action == Intent.ACTION_VIEW) {
                 val dataUri = intent.data ?: return
-                if (dataUri.scheme.equals("file", ignoreCase = true)) {
+                val scheme = dataUri.scheme?.lowercase().orEmpty()
+                if (scheme !in ALLOWED_EXTERNAL_SCHEMES) return
+                // Never let external intents point at our own internal Vault ContentProvider
+                if (VaultContentProvider.isVaultUri(dataUri, packageName)) return
+                if (scheme == "file") {
                     val rawPath = dataUri.path ?: return
                     val canonical = File(rawPath).canonicalPath
                     val appDataDir = File(applicationInfo.dataDir).canonicalPath
@@ -684,6 +699,10 @@ class MainActivity : FragmentActivity() {
                 viewModel.openExternalUri(dataUri)
             }
         }
+    }
+
+    companion object {
+        private val ALLOWED_EXTERNAL_SCHEMES = setOf("https", "rtsp", "rtmp", "content", "file")
     }
 }
 
@@ -698,7 +717,8 @@ private fun AppLockGateOverlay(
     onRefreshLockout: () -> Unit,
     onVerifyPin: (String, (String?) -> Unit) -> Unit,
     onBiometricUnlockClick: () -> Unit,
-    onDeviceCredentialUnlockClick: () -> Unit
+    onDeviceCredentialUnlockClick: () -> Unit,
+    onEmergencyUnlock: () -> Unit = {}
 ) {
     val palette = NexaTheme.colors
     var showPinEntry by remember(biometricAvailable, hasPinFallback) {
@@ -751,14 +771,15 @@ private fun AppLockGateOverlay(
             color = palette.inkPrimary
         )
         Spacer(modifier = Modifier.height(6.dp))
+        val lockoutLabel = formatLockoutSeconds(lockoutSec)
         val statusText = when {
-            isLockedOut -> "Too many failed attempts. Try again in ${lockoutSec}s."
+            isLockedOut -> "Too many failed attempts. Try again in $lockoutLabel."
             !localPinError.isNullOrBlank() -> localPinError!!
             !errorMessage.isNullOrBlank() -> errorMessage
             showPinEntry -> "Enter your 4-digit App Lock PIN"
             biometricAvailable -> "Verify biometric to unlock your library"
             deviceCredentialAvailable -> "Verify device passcode to unlock your library"
-            else -> "Unlock KinoX to continue"
+            else -> "No PIN or screen lock is currently configured on this device."
         }
         Text(
             text = statusText,
@@ -829,7 +850,7 @@ private fun AppLockGateOverlay(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (isLockedOut) "Locked (${lockoutSec}s)" else "Unlock with PIN",
+                    text = if (isLockedOut) "Locked ($lockoutLabel)" else "Unlock with PIN",
                     fontFamily = InterFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp,
@@ -912,6 +933,28 @@ private fun AppLockGateOverlay(
                         color = onAccent
                     )
                 }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(accentColor)
+                        .clickable(onClick = onEmergencyUnlock)
+                        .padding(horizontal = 24.dp, vertical = 13.dp)
+                        .testTag("app_lock_emergency_unlock_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val onAccent = onAccentColor(accentColor)
+                    Icon(Icons.Rounded.Lock, contentDescription = null, tint = onAccent, modifier = Modifier.size(20.dp))
+                    Text(
+                        text = "Continue & Disable Lock",
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = onAccent
+                    )
+                }
             }
         }
     }
@@ -984,6 +1027,7 @@ private fun MainShell(
                 viewModel.setMediaPermissionGranted(granted)
                 if (granted) {
                     showAllFilesDialog = false
+                    viewModel.silentScanIfNeeded()
                 }
             }
         }
@@ -1009,17 +1053,15 @@ private fun MainShell(
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val selectedPlaylistVideos by viewModel.selectedPlaylistVideos.collectAsStateWithLifecycle()
     val vaultVideos by viewModel.vaultVideos.collectAsStateWithLifecycle()
-    val vaultCount by viewModel.vaultCount.collectAsStateWithLifecycle()
     val vaultSearchQuery by viewModel.vaultSearchQuery.collectAsStateWithLifecycle()
     val vaultLockoutRemainingMs by viewModel.vaultLockoutRemainingMs.collectAsStateWithLifecycle()
     val isVaultLocked by viewModel.isVaultLocked.collectAsStateWithLifecycle()
+    val isDecoyVault by viewModel.isDecoyVault.collectAsStateWithLifecycle()
     val isVaultBusy by viewModel.isVaultBusy.collectAsStateWithLifecycle()
     val vaultError by viewModel.vaultError.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
     val hasMediaPermission by viewModel.hasMediaPermission.collectAsStateWithLifecycle()
-
-    val folderNamesByUri = remember(folders) { folders.associate { it.treeUri to it.name } }
 
     val showBottomBar = (currentRoute == KinoXRoutes.HOME && selectedFolder == null && selectedPlaylist == null) ||
         currentRoute == KinoXRoutes.ME
@@ -1151,24 +1193,12 @@ private fun MainShell(
             composable(KinoXRoutes.ME) {
                 MeScreen(
                     rawVideos = if (hasMediaPermission) rawVideos else emptyList(),
-                    folderNamesByUri = if (hasMediaPermission) folderNamesByUri else emptyMap(),
-                    vaultCount = vaultCount,
-                    favoritesCount = favoriteVideos.size,
-                    playlistsCount = playlists.size,
                     dailyWatchMinutes = settings.dailyWatchMinutes,
-                    isVaultLocked = isVaultLocked,
                     hasVaultPin = settings.hasVaultPin,
                     accentColor = accentColor,
                     onOpenVault = {
                         viewModel.lockVault()
                         navController.navigate(KinoXRoutes.VAULT) { launchSingleTop = true }
-                    },
-                    onOpenQuickFilter = { filter ->
-                        viewModel.openQuickFilterFromMe(filter)
-                        navController.navigate(KinoXRoutes.HOME) {
-                            popUpTo(KinoXRoutes.HOME) { inclusive = true }
-                            launchSingleTop = true
-                        }
                     },
                     onOpenSettings = {
                         navController.navigate(KinoXRoutes.SETTINGS) { launchSingleTop = true }
@@ -1188,8 +1218,10 @@ private fun MainShell(
                 PrivateVaultScreen(
                     hasVaultPin = settings.hasVaultPin,
                     isVaultLocked = isVaultLocked,
+                    isDecoyVault = isDecoyVault,
                     vaultBiometricEnabled = settings.vaultBiometricEnabled,
                     hasRecoverySecret = settings.hasRecoverySecret,
+                    hasDecoyPin = settings.hasDecoyPin,
                     vaultSortOrder = settings.vaultSortOrder,
                     vaultSearchQuery = vaultSearchQuery,
                     lockoutRemainingMs = vaultLockoutRemainingMs,
@@ -1206,6 +1238,8 @@ private fun MainShell(
                     onUnlockPin = viewModel::unlockVault,
                     onUnlockWithBiometric = viewModel::unlockVaultWithBiometric,
                     onChangePin = viewModel::changeVaultPin,
+                    onSetDecoyPin = viewModel::setDecoyVaultPin,
+                    onRemoveDecoyPin = viewModel::removeDecoyVaultPin,
                     onUpdateRecoverySecret = viewModel::updateRecoverySecret,
                     onResetPinWithRecovery = viewModel::resetPinWithRecovery,
                     onResetPinWithBiometric = viewModel::resetPinWithBiometric,

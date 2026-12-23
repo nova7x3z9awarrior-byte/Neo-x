@@ -8,19 +8,21 @@ import androidx.fragment.app.FragmentActivity
 
 object BiometricHelper {
 
-    fun canUseBiometricWeak(context: Context): Boolean {
+    fun canUseBiometricStrong(context: Context): Boolean {
         val manager = BiometricManager.from(context)
-        return manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
+        return manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) ==
             BiometricManager.BIOMETRIC_SUCCESS
     }
+
+    fun canUseBiometricWeak(context: Context): Boolean = canUseBiometricStrong(context)
 
     fun canUseDeviceCredential(context: Context): Boolean {
         val manager = BiometricManager.from(context)
         val authenticators = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-            BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
         } else {
             @Suppress("DEPRECATION")
-            BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
         }
         return manager.canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS
     }
@@ -33,8 +35,8 @@ object BiometricHelper {
         onSuccess: () -> Unit,
         onCancelOrError: (String?) -> Unit
     ) {
-        if (!canUseBiometricWeak(activity)) {
-            onCancelOrError("Biometric authentication is not available on this device.")
+        if (!canUseBiometricStrong(activity)) {
+            onCancelOrError("Strong biometric authentication is not available on this device.")
             return
         }
         val executor = ContextCompat.getMainExecutor(activity)
@@ -42,7 +44,7 @@ object BiometricHelper {
             .setTitle(title)
             .setSubtitle(subtitle)
             .setNegativeButtonText(negativeButtonText)
-            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .build()
 
         val prompt = BiometricPrompt(
@@ -82,7 +84,7 @@ object BiometricHelper {
             return
         }
         val executor = ContextCompat.getMainExecutor(activity)
-        val authenticators = BiometricManager.Authenticators.BIOMETRIC_WEAK or
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
             BiometricManager.Authenticators.DEVICE_CREDENTIAL
         @Suppress("DEPRECATION")
         val promptInfo = BiometricPrompt.PromptInfo.Builder()

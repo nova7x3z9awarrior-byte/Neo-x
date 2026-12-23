@@ -30,9 +30,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
@@ -54,6 +56,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -105,8 +108,10 @@ import com.example.utils.formatFileSize
 fun PrivateVaultScreen(
     hasVaultPin: Boolean,
     isVaultLocked: Boolean,
+    isDecoyVault: Boolean = false,
     vaultBiometricEnabled: Boolean,
     hasRecoverySecret: Boolean,
+    hasDecoyPin: Boolean = false,
     vaultSortOrder: SortOrder,
     vaultSearchQuery: String,
     lockoutRemainingMs: Long,
@@ -123,6 +128,8 @@ fun PrivateVaultScreen(
     onUnlockPin: (String) -> Unit,
     onUnlockWithBiometric: () -> Unit,
     onChangePin: (String, String, (Boolean) -> Unit) -> Unit,
+    onSetDecoyPin: (String, String, (com.example.data.vault.VaultAuthResult) -> Unit) -> Unit = { _, _, _ -> },
+    onRemoveDecoyPin: (String, (com.example.data.vault.VaultAuthResult) -> Unit) -> Unit = { _, _ -> },
     onUpdateRecoverySecret: (String, (Boolean) -> Unit) -> Unit,
     onResetPinWithRecovery: (String, String, (com.example.data.vault.VaultAuthResult) -> Unit) -> Unit,
     onResetPinWithBiometric: (String, (Boolean) -> Unit) -> Unit,
@@ -169,6 +176,7 @@ fun PrivateVaultScreen(
     var showLibraryPickerSheet by remember { mutableStateOf(false) }
     var showInfoDialog by remember { mutableStateOf(false) }
     var showChangePinDialog by remember { mutableStateOf(false) }
+    var showDecoyPinDialog by remember { mutableStateOf(false) }
     var showRecoveryKeyDialog by remember { mutableStateOf(false) }
     var confirmBulkDelete by remember { mutableStateOf(false) }
     var autoPromptedBio by remember { mutableStateOf(false) }
@@ -288,11 +296,13 @@ fun PrivateVaultScreen(
                                 modifier = Modifier.size(22.dp)
                             )
                         }
-                        IconButton(
-                            onClick = { showInfoDialog = true },
-                            modifier = Modifier.testTag("vault_info_button")
-                        ) {
-                            Icon(Icons.Rounded.Info, contentDescription = "Vault settings", tint = palette.inkPrimary)
+                        if (!isDecoyVault) {
+                            IconButton(
+                                onClick = { showInfoDialog = true },
+                                modifier = Modifier.testTag("vault_info_button")
+                            ) {
+                                Icon(Icons.Rounded.Info, contentDescription = "Vault settings", tint = palette.inkPrimary)
+                            }
                         }
                     }
                 }
@@ -650,7 +660,7 @@ fun PrivateVaultScreen(
         }
 
         // + FAB opens themed folder picker directly
-        if (!isVaultLocked && hasVaultPin && !isSelectionMode && !showSortSheet && !showLibraryPickerSheet && actionItem == null) {
+        if (!isVaultLocked && hasVaultPin && !isDecoyVault && !isSelectionMode && !showSortSheet && !showLibraryPickerSheet && actionItem == null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -703,7 +713,7 @@ fun PrivateVaultScreen(
         }
     }
 
-    if (showInfoDialog) {
+    if (showInfoDialog && !isDecoyVault) {
         AlertDialog(
             onDismissRequest = { showInfoDialog = false },
             containerColor = palette.surfaceElevated,
@@ -821,6 +831,36 @@ fun PrivateVaultScreen(
                         )
                         Text("4 digits", fontFamily = InterFamily, fontSize = 12.sp, color = palette.inkSecondary)
                     }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.pillBg)
+                            .clickable {
+                                showInfoDialog = false
+                                onClearError()
+                                showDecoyPinDialog = true
+                            }
+                            .padding(horizontal = 12.dp, vertical = 12.dp)
+                            .testTag("vault_decoy_pin_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "Decoy PIN",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 14.sp,
+                            color = palette.inkPrimary
+                        )
+                        Text(
+                            if (hasDecoyPin) "Active" else "Off",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            color = if (hasDecoyPin) accentColor else palette.inkSecondary
+                        )
+                    }
                     Text(
                         "NXC2 AES-256-CTR • Hardware KeyStore • Zero-disk streaming into libmpv • Restores to Movies/KinoX Vault.",
                         fontFamily = InterFamily,
@@ -864,6 +904,36 @@ fun PrivateVaultScreen(
             onDismiss = {
                 onClearError()
                 showChangePinDialog = false
+            }
+        )
+    }
+
+    if (showDecoyPinDialog && !isDecoyVault) {
+        DecoyPinDialog(
+            hasDecoyPin = hasDecoyPin,
+            accentColor = accentColor,
+            errorMessage = vaultError,
+            isBusy = isBusy,
+            onClearError = onClearError,
+            onSave = { currentRealPin, decoyPin ->
+                onClearError()
+                onSetDecoyPin(currentRealPin, decoyPin) { res ->
+                    if (res is com.example.data.vault.VaultAuthResult.Success) {
+                        showDecoyPinDialog = false
+                    }
+                }
+            },
+            onRemove = { currentRealPin ->
+                onClearError()
+                onRemoveDecoyPin(currentRealPin) { res ->
+                    if (res is com.example.data.vault.VaultAuthResult.Success) {
+                        showDecoyPinDialog = false
+                    }
+                }
+            },
+            onDismiss = {
+                onClearError()
+                showDecoyPinDialog = false
             }
         )
     }
@@ -1061,84 +1131,105 @@ private fun VaultSortSheet(
     onDismiss: () -> Unit
 ) {
     val palette = NexaTheme.colors
-    val backdropInteraction = remember { MutableInteractionSource() }
-    val sheetInteraction = remember { MutableInteractionSource() }
+    val sheetBg = if (palette.isDark) Color(0xFF16181B) else palette.surfaceElevated
+    val handleBg = if (palette.isDark) Color(0xFF3A3E46) else palette.borderPopover
+    val ringOff = if (palette.isDark) Color(0xFF3E434C) else palette.borderPopover
+    val dividerColor = if (palette.isDark) Color(0xFF22252B) else palette.lineSubtle
+    val checkInk = onAccentColor(accentColor)
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+    NexaBottomSheetDialog(
+        sheetBackground = sheetBg,
+        isDark = palette.isDark,
+        onDismiss = onDismiss,
+        scrimAlpha = 0.70f,
+        cornerRadius = 24.dp,
+        horizontalPadding = 16.dp,
+        topPadding = 10.dp,
+        bottomPadding = 8.dp,
+        bottomInsetExtra = 6.dp,
+        testTag = "vault_sort_sheet"
     ) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.48f))
-                .clickable(interactionSource = backdropInteraction, indication = null, onClick = onDismiss)
+                .align(Alignment.CenterHorizontally)
+                .width(40.dp)
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(handleBg)
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+            text = "Sort Vault",
+            fontFamily = InterFamily,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = palette.inkPrimary,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 6.dp)
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        HorizontalDivider(color = dividerColor, thickness = 1.dp)
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 380.dp)
+                .verticalScroll(rememberScrollState())
         ) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
-                    .background(palette.surfaceElevated)
-                    .clickable(interactionSource = sheetInteraction, indication = null, onClick = {})
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = 24.dp, vertical = 14.dp)
-            ) {
-                Box(
+            val entries = SortOrder.entries
+            entries.forEachIndexed { idx, order ->
+                val selected = order == currentOrder
+                Row(
                     modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .padding(bottom = 14.dp)
-                        .width(36.dp)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(palette.lineSubtle)
-                )
-                Text(
-                    text = "Sort Vault",
-                    fontFamily = InterFamily,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.inkSecondary,
-                    modifier = Modifier.padding(bottom = 10.dp)
-                )
-                SortOrder.entries.forEach { order ->
-                    val selected = order == currentOrder
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 46.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) palette.accentSoft else Color.Transparent)
-                            .clickable { onSelect(order) }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(20.dp)
-                                .border(2.dp, if (selected) accentColor else palette.inkSecondary.copy(alpha = 0.6f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (selected) {
-                                Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(accentColor))
-                            }
+                        .fillMaxWidth()
+                        .clickable {
+                            onSelect(order)
+                            onDismiss()
                         }
-                        Spacer(modifier = Modifier.width(14.dp))
-                        Text(
-                            text = order.label,
-                            fontFamily = InterFamily,
-                            fontSize = 14.5.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) accentColor else palette.inkPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        .padding(horizontal = 4.dp, vertical = 14.dp)
+                        .testTag("vault_sort_sheet_option_$idx"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = order.label,
+                        fontFamily = InterFamily,
+                        fontSize = 14.5.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (selected) palette.inkPrimary else palette.inkSilver,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) accentColor else Color.Transparent)
+                            .then(
+                                if (selected) Modifier
+                                else Modifier.border(2.dp, ringOff, CircleShape)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected",
+                                tint = checkInk,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
                     }
                 }
-                Spacer(modifier = Modifier.height(6.dp))
+                if (idx < entries.lastIndex) {
+                    HorizontalDivider(
+                        color = if (palette.isDark) Color(0xFF1E2025) else palette.lineSubtle,
+                        thickness = 0.75.dp
+                    )
+                }
             }
         }
     }
@@ -1293,3 +1384,118 @@ private fun ChangePinDialog(
     )
 }
 
+@Composable
+private fun DecoyPinDialog(
+    hasDecoyPin: Boolean,
+    accentColor: Color,
+    errorMessage: String?,
+    isBusy: Boolean,
+    onClearError: () -> Unit,
+    onSave: (String, String) -> Unit,
+    onRemove: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = NexaTheme.colors
+    var realPin by remember { mutableStateOf("") }
+    var decoyPin by remember { mutableStateOf("") }
+    var localError by remember { mutableStateOf<String?>(null) }
+    val displayError = localError ?: errorMessage
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.surfaceElevated,
+        title = {
+            Text(
+                text = if (hasDecoyPin) "Manage Decoy PIN" else "Set Decoy PIN",
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.inkPrimary
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Entering this PIN opens an empty vault without revealing your hidden videos.",
+                    fontFamily = InterFamily,
+                    fontSize = 12.5.sp,
+                    color = palette.inkSecondary
+                )
+                OutlinedTextField(
+                    value = realPin,
+                    onValueChange = {
+                        if (it.length <= 4 && it.all(Char::isDigit)) {
+                            realPin = it
+                            localError = null
+                            onClearError()
+                        }
+                    },
+                    label = { Text("Current Vault PIN", fontFamily = InterFamily) },
+                    singleLine = true,
+                    isError = !displayError.isNullOrBlank(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accentColor,
+                        unfocusedBorderColor = palette.borderPopover,
+                        focusedTextColor = palette.inkPrimary,
+                        unfocusedTextColor = palette.inkPrimary
+                    )
+                )
+                OutlinedTextField(
+                    value = decoyPin,
+                    onValueChange = {
+                        if (it.length <= 4 && it.all(Char::isDigit)) {
+                            decoyPin = it
+                            localError = null
+                            onClearError()
+                        }
+                    },
+                    label = { Text(if (hasDecoyPin) "New Decoy PIN (optional to remove)" else "4-digit Decoy PIN", fontFamily = InterFamily) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accentColor,
+                        unfocusedBorderColor = palette.borderPopover,
+                        focusedTextColor = palette.inkPrimary,
+                        unfocusedTextColor = palette.inkPrimary
+                    )
+                )
+                if (!displayError.isNullOrBlank()) {
+                    Text(displayError, fontFamily = InterFamily, fontSize = 12.sp, color = palette.danger)
+                }
+                if (hasDecoyPin) {
+                    TextButton(
+                        enabled = !isBusy,
+                        onClick = {
+                            if (realPin.length != 4) {
+                                localError = "Enter your 4-digit Vault PIN to remove."
+                            } else {
+                                onRemove(realPin)
+                            }
+                        },
+                        modifier = Modifier.align(Alignment.Start)
+                    ) {
+                        Text("Remove Decoy PIN", fontFamily = InterFamily, fontWeight = FontWeight.SemiBold, color = palette.danger)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !isBusy,
+                onClick = {
+                    when {
+                        realPin.length != 4 -> localError = "Enter your current 4-digit Vault PIN."
+                        decoyPin.length != 4 -> localError = "Decoy PIN must be exactly 4 digits."
+                        realPin == decoyPin -> localError = "Decoy PIN must be different from your Vault PIN."
+                        else -> onSave(realPin, decoyPin)
+                    }
+                }
+            ) {
+                Text("Save Decoy PIN", fontFamily = InterFamily, fontWeight = FontWeight.Bold, color = accentColor)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", fontFamily = InterFamily, color = palette.inkSecondary)
+            }
+        }
+    )
+}

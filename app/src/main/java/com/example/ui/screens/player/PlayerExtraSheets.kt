@@ -42,6 +42,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected as semanticsSelected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -413,11 +416,11 @@ internal fun SubtitleStyleSheetContent(
 ) {
     val colorSwatches = remember {
         listOf(
-            "#FFFFFFFF" to Color.White,
-            "#FFFF6B4A" to Color(0xFFFF6B4A),
-            "#FFFFD166" to Color(0xFFFFD166),
-            "#FF90E0EF" to Color(0xFF90E0EF),
-            "#FFC7C7CC" to Color(0xFFC7C7CC)
+            Triple("#FFFFFFFF", Color.White, "White subtitle color"),
+            Triple("#FFFF6B4A", Color(0xFFFF6B4A), "Coral subtitle color"),
+            Triple("#FFFFD166", Color(0xFFFFD166), "Yellow subtitle color"),
+            Triple("#FF90E0EF", Color(0xFF90E0EF), "Cyan subtitle color"),
+            Triple("#FFC7C7CC", Color(0xFFC7C7CC), "Gray subtitle color")
         )
     }
 
@@ -488,17 +491,21 @@ internal fun SubtitleStyleSheetContent(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        colorSwatches.forEach { (hex, col) ->
-            val selected = settings.subtitleColorHex.equals(hex, ignoreCase = true)
+        colorSwatches.forEach { (hex, col, label) ->
+            val isSelected = settings.subtitleColorHex.equals(hex, ignoreCase = true)
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .size(30.dp)
+                    .semantics {
+                        contentDescription = label
+                        semanticsSelected = isSelected
+                    }
                     .clip(CircleShape)
                     .background(col)
                     .border(
-                        width = if (selected) 2.5.dp else 1.dp,
-                        color = if (selected) SignalCoral else SurfaceBorder,
+                        width = if (isSelected) 2.5.dp else 1.dp,
+                        color = if (isSelected) SignalCoral else SurfaceBorder,
                         shape = CircleShape
                     )
                     .clickable { onColorChange(hex) }

@@ -24,8 +24,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -52,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,6 +64,7 @@ import com.example.data.vault.VaultAuthResult
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.onAccentColor
+import com.example.utils.formatLockoutSeconds
 import kotlinx.coroutines.delay
 
 @Composable
@@ -169,8 +174,9 @@ internal fun VaultPinGate(
         else -> "Enter your PIN"
     }
 
+    val lockoutLabel = formatLockoutSeconds(lockoutSeconds)
     val statusText = when {
-        isLockedOut -> "Too many attempts • Locked for ${lockoutSeconds}s"
+        isLockedOut -> "Too many attempts • Locked for $lockoutLabel"
         !localPinError.isNullOrBlank() -> localPinError
         !errorMessage.isNullOrBlank() -> errorMessage
         else -> null
@@ -340,13 +346,12 @@ internal fun VaultPinGate(
                 }
             }
 
-            // Forgot PIN link — blocked during active 60s lockout so recovery cannot bypass PIN lockout
+            // Forgot PIN link — strictly Recovery Key only (biometrics cannot overwrite the PIN)
             if (!isSetupMode) {
-                val canRecover = hasRecoverySecret || (biometricEnabled && biometricAvailable)
                 Spacer(modifier = Modifier.height(10.dp))
-                if (canRecover) {
+                if (hasRecoverySecret) {
                     Text(
-                        text = if (isLockedOut) "Recovery locked (${lockoutSeconds}s)" else "Forgot PIN? Use Recovery",
+                        text = if (isLockedOut) "Recovery locked ($lockoutLabel)" else "Forgot PIN? Use Recovery",
                         fontFamily = InterFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
@@ -359,7 +364,7 @@ internal fun VaultPinGate(
                     )
                 } else {
                     Text(
-                        text = "No recovery key or biometric set",
+                        text = "No recovery key set",
                         fontFamily = InterFamily,
                         fontWeight = FontWeight.Medium,
                         fontSize = 12.sp,
@@ -426,6 +431,8 @@ private fun RecoverySetupDialog(
     val palette = NexaTheme.colors
     var rec1 by remember { mutableStateOf("") }
     var rec2 by remember { mutableStateOf("") }
+    var showRec1 by remember { mutableStateOf(false) }
+    var showRec2 by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -443,7 +450,7 @@ private fun RecoverySetupDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Create a Recovery Key (at least 4 characters) to reset your Vault PIN if forgotten. If you skip without enabling biometric unlock, forgotten PINs cannot be recovered.",
+                    text = "Create a Recovery Key (at least 4 characters) to reset your Vault PIN if forgotten. If you skip, forgotten PINs cannot be reset.",
                     fontFamily = InterFamily,
                     fontSize = 13.sp,
                     color = palette.inkSecondary
@@ -456,6 +463,17 @@ private fun RecoverySetupDialog(
                     },
                     label = { Text("Recovery Key / PIN", fontFamily = InterFamily) },
                     singleLine = true,
+                    visualTransformation = if (showRec1) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { showRec1 = !showRec1 }) {
+                            Icon(
+                                imageVector = if (showRec1) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showRec1) "Hide recovery key" else "Show recovery key",
+                                tint = palette.inkSecondary
+                            )
+                        }
+                    },
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = accentColor,
                         unfocusedBorderColor = palette.borderPopover,
@@ -474,6 +492,17 @@ private fun RecoverySetupDialog(
                     },
                     label = { Text("Confirm Recovery Key / PIN", fontFamily = InterFamily) },
                     singleLine = true,
+                    visualTransformation = if (showRec2) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { showRec2 = !showRec2 }) {
+                            Icon(
+                                imageVector = if (showRec2) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showRec2) "Hide confirmation key" else "Show confirmation key",
+                                tint = palette.inkSecondary
+                            )
+                        }
+                    },
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = accentColor,
                         unfocusedBorderColor = palette.borderPopover,
@@ -550,8 +579,11 @@ private fun ForgotPinDialog(
 ) {
     val palette = NexaTheme.colors
     var recoveryKey by remember { mutableStateOf("") }
+    var showRecoveryKey by remember { mutableStateOf(false) }
     var newPin by remember { mutableStateOf("") }
+    var showNewPin by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
+    val lockoutLabel = formatLockoutSeconds(lockoutSeconds)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -567,14 +599,10 @@ private fun ForgotPinDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = when {
-                        isLockedOut -> "Too many attempts. Recovery is locked for ${lockoutSeconds}s."
-                        hasRecoverySecret && biometricAvailable ->
-                            "Enter your recovery key and a new 4-digit PIN, or verify with biometric."
-                        hasRecoverySecret ->
-                            "Enter your recovery key and a new 4-digit PIN."
-                        else ->
-                            "Enter a new 4-digit PIN and verify with biometric."
+                    text = if (isLockedOut) {
+                        "Too many attempts. Recovery is locked for $lockoutLabel."
+                    } else {
+                        "Enter your recovery key and choose a new 4-digit PIN."
                     },
                     fontFamily = InterFamily,
                     fontSize = 12.5.sp,
@@ -590,6 +618,17 @@ private fun ForgotPinDialog(
                         enabled = !isLockedOut,
                         label = { Text("Recovery key", fontFamily = InterFamily) },
                         singleLine = true,
+                        visualTransformation = if (showRecoveryKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            IconButton(onClick = { showRecoveryKey = !showRecoveryKey }) {
+                                Icon(
+                                    imageVector = if (showRecoveryKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = if (showRecoveryKey) "Hide recovery key" else "Show recovery key",
+                                    tint = palette.inkSecondary
+                                )
+                            }
+                        },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = accentColor,
                             unfocusedBorderColor = palette.borderPopover,
@@ -612,8 +651,17 @@ private fun ForgotPinDialog(
                     enabled = !isLockedOut,
                     label = { Text("New 4-digit PIN", fontFamily = InterFamily) },
                     singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
+                    visualTransformation = if (showNewPin) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    trailingIcon = {
+                        IconButton(onClick = { showNewPin = !showNewPin }) {
+                            Icon(
+                                imageVector = if (showNewPin) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showNewPin) "Hide PIN" else "Show PIN",
+                                tint = palette.inkSecondary
+                            )
+                        }
+                    },
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = accentColor,
                         unfocusedBorderColor = palette.borderPopover,
@@ -624,36 +672,6 @@ private fun ForgotPinDialog(
                         .fillMaxWidth()
                         .testTag("vault_forgot_new_pin_input")
                 )
-                if (biometricAvailable && !isLockedOut) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(palette.accentSoft)
-                            .clickable {
-                                if (newPin.length != 4) {
-                                    localError = "Enter your new 4-digit PIN first."
-                                } else {
-                                    onResetWithBiometric(newPin) { ok ->
-                                        if (!ok) localError = "Biometric verification failed."
-                                    }
-                                }
-                            }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(Icons.Rounded.Fingerprint, contentDescription = null, tint = accentColor, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Reset with Biometric",
-                            fontFamily = InterFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                            color = accentColor
-                        )
-                    }
-                }
                 if (!isLockedOut && !localError.isNullOrBlank()) {
                     Text(localError!!, fontFamily = InterFamily, fontSize = 12.sp, color = palette.danger)
                 }
@@ -671,7 +689,7 @@ private fun ForgotPinDialog(
                                 when (res) {
                                     is VaultAuthResult.Success -> Unit
                                     is VaultAuthResult.LockedOut ->
-                                        localError = "Too many attempts. Locked for ${res.remainingSeconds}s."
+                                        localError = "Too many attempts. Locked for ${formatLockoutSeconds(res.remainingSeconds)}."
                                     is VaultAuthResult.InvalidPin ->
                                         localError = "Incorrect recovery key (${res.attemptsRemaining} attempts left)."
                                     is VaultAuthResult.KeystoreError ->
@@ -683,7 +701,7 @@ private fun ForgotPinDialog(
                     modifier = Modifier.testTag("vault_forgot_reset_confirm")
                 ) {
                     Text(
-                        text = if (isLockedOut) "Locked (${lockoutSeconds}s)" else "Reset PIN",
+                        text = if (isLockedOut) "Locked ($lockoutLabel)" else "Reset PIN",
                         fontFamily = InterFamily,
                         fontWeight = FontWeight.Bold,
                         color = if (isLockedOut) palette.inkSecondary else accentColor

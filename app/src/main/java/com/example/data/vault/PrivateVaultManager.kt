@@ -114,6 +114,9 @@ class PrivateVaultManager(
     private var unlocked: Boolean = false
 
     @Volatile
+    private var decoyMode: Boolean = false
+
+    @Volatile
     private var legacyDataKey: SecretKeySpec? = null
 
     private val activeItemsMap = ConcurrentHashMap<String, VaultVideoEntity>()
@@ -128,6 +131,7 @@ class PrivateVaultManager(
     }
 
     init {
+        wipeTempPlaybackCache()
         VaultContentProvider.registerOpener { itemId ->
             val item = activeItemsMap[itemId] ?: return@registerOpener null
             openSeekableVaultFdBlocking(item)
@@ -142,8 +146,11 @@ class PrivateVaultManager(
 
     fun isUnlocked(): Boolean = unlocked
 
+    fun isDecoyMode(): Boolean = decoyMode
+
     fun lockVault() {
         unlocked = false
+        decoyMode = false
         legacyDataKey = null
         thumbCache.evictAll()
         wipeTempPlaybackCache()
@@ -186,6 +193,7 @@ class PrivateVaultManager(
             }
             preferences.saveVaultLockoutState(attempts = 0, lockoutUntilWallMs = 0L, lockoutUntilElapsedMs = 0L)
             legacyDataKey = runCatching { loadExistingLegacyDataKey() }.getOrNull()
+            decoyMode = false
             unlocked = true
             true
         }
@@ -234,21 +242,25 @@ class PrivateVaultManager(
         if (!matched) {
             val nextRecoveryAttempts = state.recoveryFailedAttempts + 1
             return@withContext if (nextRecoveryAttempts >= MAX_PIN_ATTEMPTS) {
+                val nextLevel = (state.lockoutLevel + 1).coerceAtLeast(1)
+                val durationMs = nextLevel * LOCKOUT_DURATION_MS
                 val nowWall = System.currentTimeMillis()
                 val nowElapsed = SystemClock.elapsedRealtime()
                 preferences.saveVaultLockoutState(
                     attempts = 0,
-                    lockoutUntilWallMs = nowWall + LOCKOUT_DURATION_MS,
-                    lockoutUntilElapsedMs = nowElapsed + LOCKOUT_DURATION_MS,
-                    recoveryAttempts = 0
+                    lockoutUntilWallMs = nowWall + durationMs,
+                    lockoutUntilElapsedMs = nowElapsed + durationMs,
+                    recoveryAttempts = 0,
+                    lockoutLevel = nextLevel
                 )
-                VaultAuthResult.LockedOut((LOCKOUT_DURATION_MS / 1000L).toInt())
+                VaultAuthResult.LockedOut((durationMs / 1000L).toInt())
             } else {
                 preferences.saveVaultLockoutState(
                     attempts = state.failedAttempts,
                     lockoutUntilWallMs = 0L,
                     lockoutUntilElapsedMs = 0L,
-                    recoveryAttempts = nextRecoveryAttempts
+                    recoveryAttempts = nextRecoveryAttempts,
+                    lockoutLevel = state.lockoutLevel
                 )
                 VaultAuthResult.InvalidPin(MAX_PIN_ATTEMPTS - nextRecoveryAttempts)
             }
@@ -268,6 +280,7 @@ class PrivateVaultManager(
             recoveryAttempts = 0
         )
         legacyDataKey = runCatching { loadExistingLegacyDataKey() }.getOrNull()
+        decoyMode = false
         unlocked = true
         true
     }
@@ -290,11 +303,7 @@ class PrivateVaultManager(
         if (applyNewPinAndUnlock(newPin)) VaultAuthResult.Success else VaultAuthResult.KeystoreError
     }
 
-    suspend fun resetPinWithBiometric(newPin: String): Boolean = withContext(Dispatchers.IO) {
-        if (getRemainingLockoutMs() > 0L) return@withContext false
-        if (!isValidPinFormat(newPin)) return@withContext false
-        applyNewPinAndUnlock(newPin)
-    }
+    suspend fun resetPinWithBiometric(newPin: String): Boolean = false
 
     suspend fun getRemainingAppLockLockoutMs(): Long = withContext(Dispatchers.IO) {
         val state = preferences.getAppLockLockoutState()
@@ -355,24 +364,28 @@ class PrivateVaultManager(
         if (!valid) {
             val nextAttempts = state.failedAttempts + 1
             return@withContext if (nextAttempts >= MAX_PIN_ATTEMPTS) {
+                val nextLevel = (state.lockoutLevel + 1).coerceAtLeast(1)
+                val durationMs = nextLevel * LOCKOUT_DURATION_MS
                 val nowWall = System.currentTimeMillis()
                 val nowElapsed = SystemClock.elapsedRealtime()
                 preferences.saveAppLockLockoutState(
                     attempts = 0,
-                    lockoutUntilWallMs = nowWall + LOCKOUT_DURATION_MS,
-                    lockoutUntilElapsedMs = nowElapsed + LOCKOUT_DURATION_MS
+                    lockoutUntilWallMs = nowWall + durationMs,
+                    lockoutUntilElapsedMs = nowElapsed + durationMs,
+                    lockoutLevel = nextLevel
                 )
-                VaultAuthResult.LockedOut((LOCKOUT_DURATION_MS / 1000L).toInt())
+                VaultAuthResult.LockedOut((durationMs / 1000L).toInt())
             } else {
                 preferences.saveAppLockLockoutState(
                     attempts = nextAttempts,
                     lockoutUntilWallMs = 0L,
-                    lockoutUntilElapsedMs = 0L
+                    lockoutUntilElapsedMs = 0L,
+                    lockoutLevel = state.lockoutLevel
                 )
                 VaultAuthResult.InvalidPin(MAX_PIN_ATTEMPTS - nextAttempts)
             }
         }
-        preferences.saveAppLockLockoutState(attempts = 0, lockoutUntilWallMs = 0L, lockoutUntilElapsedMs = 0L)
+        preferences.saveAppLockLockoutState(attempts = 0, lockoutUntilWallMs = 0L, lockoutUntilElapsedMs = 0L, lockoutLevel = 0)
         VaultAuthResult.Success
     }
 
@@ -391,11 +404,18 @@ class PrivateVaultManager(
             recoveryAttempts = 0
         )
         legacyDataKey = runCatching { loadExistingLegacyDataKey() }.getOrNull()
+        decoyMode = false
         unlocked = true
         return true
     }
 
-    suspend fun verifyPinAndUnlock(pin: String): VaultAuthResult = withContext(Dispatchers.IO) {
+    suspend fun verifyPinAndUnlock(pin: String): VaultAuthResult =
+        verifyPinAndUnlockInternal(pin, allowDecoy = true)
+
+    private suspend fun verifyPinAndUnlockInternal(
+        pin: String,
+        allowDecoy: Boolean
+    ): VaultAuthResult = withContext(Dispatchers.IO) {
         val remainingMs = getRemainingLockoutMs()
         if (remainingMs > 0L) {
             val remaining = ((remainingMs + 999L) / 1000L).toInt().coerceAtLeast(1)
@@ -411,25 +431,36 @@ class PrivateVaultManager(
         val salt = Base64.decode(storedSaltB64, Base64.NO_WRAP)
         val expectedHash = Base64.decode(storedHashB64, Base64.NO_WRAP)
         val actualHash = hashSecret(pin, salt, storedIterations)
-        val valid = MessageDigest.isEqual(expectedHash, actualHash)
-        if (!valid) {
+        val validReal = MessageDigest.isEqual(expectedHash, actualHash)
+        if (!validReal) {
+            if (allowDecoy && matchesDecoyPinInternal(pin)) {
+                preferences.saveVaultLockoutState(attempts = 0, lockoutUntilWallMs = 0L, lockoutUntilElapsedMs = 0L)
+                legacyDataKey = null
+                decoyMode = true
+                unlocked = true
+                return@withContext VaultAuthResult.Success
+            }
             val nextAttempts = state.failedAttempts + 1
             return@withContext if (nextAttempts >= MAX_PIN_ATTEMPTS) {
+                val nextLevel = (state.lockoutLevel + 1).coerceAtLeast(1)
+                val durationMs = nextLevel * LOCKOUT_DURATION_MS
                 val nowWall = System.currentTimeMillis()
                 val nowElapsed = SystemClock.elapsedRealtime()
                 preferences.saveVaultLockoutState(
                     attempts = 0,
-                    lockoutUntilWallMs = nowWall + LOCKOUT_DURATION_MS,
-                    lockoutUntilElapsedMs = nowElapsed + LOCKOUT_DURATION_MS,
-                    recoveryAttempts = 0
+                    lockoutUntilWallMs = nowWall + durationMs,
+                    lockoutUntilElapsedMs = nowElapsed + durationMs,
+                    recoveryAttempts = 0,
+                    lockoutLevel = nextLevel
                 )
-                VaultAuthResult.LockedOut((LOCKOUT_DURATION_MS / 1000L).toInt())
+                VaultAuthResult.LockedOut((durationMs / 1000L).toInt())
             } else {
                 preferences.saveVaultLockoutState(
                     attempts = nextAttempts,
                     lockoutUntilWallMs = 0L,
                     lockoutUntilElapsedMs = 0L,
-                    recoveryAttempts = state.recoveryFailedAttempts
+                    recoveryAttempts = state.recoveryFailedAttempts,
+                    lockoutLevel = state.lockoutLevel
                 )
                 VaultAuthResult.InvalidPin(MAX_PIN_ATTEMPTS - nextAttempts)
             }
@@ -451,7 +482,47 @@ class PrivateVaultManager(
             ?: return@withContext VaultAuthResult.KeystoreError
         val _ignoreCheck = masterV2.algorithm
         legacyDataKey = runCatching { loadExistingLegacyDataKey() }.getOrNull()
+        decoyMode = false
         unlocked = true
+        VaultAuthResult.Success
+    }
+
+    private suspend fun matchesDecoyPinInternal(pin: String): Boolean {
+        if (!isValidPinFormat(pin)) return false
+        val (decoyHashB64, decoySaltB64) = preferences.getVaultDecoyCredentials()
+        if (decoyHashB64.isBlank() || decoySaltB64.isBlank()) return false
+        val decoyIterations = preferences.getVaultDecoyPinIterations().coerceIn(10_000, 300_000)
+        return runCatching {
+            val salt = Base64.decode(decoySaltB64, Base64.NO_WRAP)
+            val expected = Base64.decode(decoyHashB64, Base64.NO_WRAP)
+            val actual = hashSecret(pin, salt, decoyIterations)
+            MessageDigest.isEqual(expected, actual)
+        }.getOrDefault(false)
+    }
+
+    suspend fun matchesDecoyPin(pin: String): Boolean = withContext(Dispatchers.IO) {
+        matchesDecoyPinInternal(pin)
+    }
+
+    suspend fun setDecoyPin(currentRealPin: String, decoyPin: String): VaultAuthResult = withContext(Dispatchers.IO) {
+        if (!isValidPinFormat(decoyPin)) return@withContext VaultAuthResult.InvalidPin(MAX_PIN_ATTEMPTS)
+        val authResult = verifyPinAndUnlockInternal(currentRealPin, allowDecoy = false)
+        if (authResult !is VaultAuthResult.Success) return@withContext authResult
+        if (decoyPin == currentRealPin) return@withContext VaultAuthResult.KeystoreError
+        val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
+        val hash = hashSecret(decoyPin, salt, PBKDF2_ITERATIONS)
+        preferences.saveVaultDecoyPinHash(
+            hashBase64 = Base64.encodeToString(hash, Base64.NO_WRAP),
+            saltBase64 = Base64.encodeToString(salt, Base64.NO_WRAP),
+            iterations = PBKDF2_ITERATIONS
+        )
+        VaultAuthResult.Success
+    }
+
+    suspend fun removeDecoyPin(currentRealPin: String): VaultAuthResult = withContext(Dispatchers.IO) {
+        val authResult = verifyPinAndUnlockInternal(currentRealPin, allowDecoy = false)
+        if (authResult !is VaultAuthResult.Success) return@withContext authResult
+        preferences.clearVaultDecoyPin()
         VaultAuthResult.Success
     }
 
@@ -475,34 +546,39 @@ class PrivateVaultManager(
         if (!valid) {
             val nextAttempts = state.failedAttempts + 1
             return@withContext if (nextAttempts >= MAX_PIN_ATTEMPTS) {
+                val nextLevel = (state.lockoutLevel + 1).coerceAtLeast(1)
+                val durationMs = nextLevel * LOCKOUT_DURATION_MS
                 val nowWall = System.currentTimeMillis()
                 val nowElapsed = SystemClock.elapsedRealtime()
                 preferences.saveVaultLockoutState(
                     attempts = 0,
-                    lockoutUntilWallMs = nowWall + LOCKOUT_DURATION_MS,
-                    lockoutUntilElapsedMs = nowElapsed + LOCKOUT_DURATION_MS,
-                    recoveryAttempts = 0
+                    lockoutUntilWallMs = nowWall + durationMs,
+                    lockoutUntilElapsedMs = nowElapsed + durationMs,
+                    recoveryAttempts = 0,
+                    lockoutLevel = nextLevel
                 )
-                VaultAuthResult.LockedOut((LOCKOUT_DURATION_MS / 1000L).toInt())
+                VaultAuthResult.LockedOut((durationMs / 1000L).toInt())
             } else {
                 preferences.saveVaultLockoutState(
                     attempts = nextAttempts,
                     lockoutUntilWallMs = 0L,
                     lockoutUntilElapsedMs = 0L,
-                    recoveryAttempts = state.recoveryFailedAttempts
+                    recoveryAttempts = state.recoveryFailedAttempts,
+                    lockoutLevel = state.lockoutLevel
                 )
                 VaultAuthResult.InvalidPin(MAX_PIN_ATTEMPTS - nextAttempts)
             }
         }
 
-        preferences.saveVaultLockoutState(attempts = 0, lockoutUntilWallMs = 0L, lockoutUntilElapsedMs = 0L)
+        preferences.saveVaultLockoutState(attempts = 0, lockoutUntilWallMs = 0L, lockoutUntilElapsedMs = 0L, lockoutLevel = 0)
         VaultAuthResult.Success
     }
 
     suspend fun changePin(currentPin: String, newPin: String): VaultAuthResult = withContext(Dispatchers.IO) {
         if (!isValidPinFormat(newPin)) return@withContext VaultAuthResult.InvalidPin(MAX_PIN_ATTEMPTS)
-        val authResult = verifyPinAndUnlock(currentPin)
+        val authResult = verifyPinAndUnlockInternal(currentPin, allowDecoy = false)
         if (authResult !is VaultAuthResult.Success) return@withContext authResult
+        if (matchesDecoyPinInternal(newPin)) return@withContext VaultAuthResult.KeystoreError
         val salt = ByteArray(16).also { secureRandom.nextBytes(it) }
         val hash = hashSecret(newPin, salt, PBKDF2_ITERATIONS)
         preferences.saveVaultPinHash(
@@ -839,7 +915,16 @@ class PrivateVaultManager(
             }
             if (realUris.isEmpty()) return@withContext DeleteOriginalResult.Deleted
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val hasAllFilesAccess = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                Environment.isExternalStorageManager()
+            if (hasAllFilesAccess) {
+                val directRes = finalizePermanentLocalDeletes(realUris)
+                if (directRes is DeleteOriginalResult.Deleted) {
+                    return@withContext directRes
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !hasAllFilesAccess) {
                 val mediaStoreUris = realUris.filter { uri ->
                     uri.scheme?.lowercase() == "content" && uri.authority == MediaStore.AUTHORITY
                 }
@@ -1029,6 +1114,10 @@ class PrivateVaultManager(
                 if (h <= 0) {
                     h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
                 }
+                val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                if (rotation == 90 || rotation == 270) {
+                    val tmp = w; w = h; h = tmp
+                }
                 if (bmp == null) {
                     bmp = extractBestFrame(retriever)
                 }
@@ -1091,23 +1180,32 @@ class PrivateVaultManager(
                 }
                 reader.close()
             }
-            // Fallback for API 24-25
-            val temp = decryptNxc2ToTempFile(encFile, item.id) ?: return null
-            return runCatching { ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_ONLY) }.getOrNull()
+            // Zero-disk-plaintext streaming fallback via pipe for API 24-25
+            return openPipeDecryptedStream { out -> decryptAnyToStream(encFile, out) }
         }
 
-        // Legacy KNXV1 compatibility fallback
+        // Legacy KNXV1: stream-decrypt in memory via pipe (zero plaintext written to cache)
         val legKey = legacyDataKey ?: return null
-        tempPlayDir.mkdirs()
-        val tempFile = safeChild(tempPlayDir, "${item.id}.mp4") ?: return null
-        if (!tempFile.exists() || tempFile.length() == 0L) {
-            val ok = decryptLegacyFileStream(legKey, encFile, tempFile)
-            if (!ok) {
-                tempFile.delete()
-                return null
+        return openPipeDecryptedStream { out -> decryptLegacyStreamToOutput(legKey, encFile, out) }
+    }
+
+    private fun openPipeDecryptedStream(writer: (java.io.OutputStream) -> Boolean): ParcelFileDescriptor? {
+        return runCatching {
+            val pipe = ParcelFileDescriptor.createPipe()
+            val readEnd = pipe[0]
+            val writeEnd = pipe[1]
+            Thread({
+                runCatching {
+                    ParcelFileDescriptor.AutoCloseOutputStream(writeEnd).use { out ->
+                        writer(out)
+                    }
+                }
+            }, "KinoXVaultPipe").apply {
+                isDaemon = true
+                start()
             }
-        }
-        return runCatching { ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY) }.getOrNull()
+            readEnd
+        }.getOrNull()
     }
 
     fun getVaultStreamUri(item: VaultVideoEntity): Uri {
@@ -1446,8 +1544,8 @@ class PrivateVaultManager(
     companion object {
         const val PIN_LENGTH = 4
         const val MIN_RECOVERY_LENGTH = 4
-        const val MAX_PIN_ATTEMPTS = 10
-        const val LOCKOUT_DURATION_MS = 60_000L
+        const val MAX_PIN_ATTEMPTS = 5
+        const val LOCKOUT_DURATION_MS = 3_600_000L // 1 hour base, escalates by +1h per lockout level
         private const val PBKDF2_ITERATIONS = 65_536
         private const val MAX_THUMB_CACHE_BYTES = 4 * 1024 * 1024 // 4 MB
         private const val MAX_ENCRYPTED_THUMB_BYTES = 2 * 1024 * 1024L // 2 MB cap

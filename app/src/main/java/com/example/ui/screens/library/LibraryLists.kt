@@ -710,7 +710,7 @@ private fun VideoFlatRow(
             Text(
                 text = video.title,
                 fontFamily = InterFamily,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Normal,
                 fontSize = 14.5.sp,
                 lineHeight = 19.sp,
                 color = if (isActiveResume) accentColor else palette.inkPrimary,

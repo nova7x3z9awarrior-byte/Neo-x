@@ -37,7 +37,8 @@ data class VaultLockoutState(
     val failedAttempts: Int = 0,
     val recoveryFailedAttempts: Int = 0,
     val lockoutUntilWallMs: Long = 0L,
-    val lockoutUntilElapsedMs: Long = 0L
+    val lockoutUntilElapsedMs: Long = 0L,
+    val lockoutLevel: Int = 0
 )
 
 data class PlayerSettings(
@@ -104,10 +105,22 @@ data class PlayerSettings(
     val safFolderUris: Set<String> = emptySet(),
     val hiddenVideoUris: Set<String> = emptySet(),
     val hasVaultPin: Boolean = false,
+    val hasDecoyPin: Boolean = false,
     val hiddenFolderUris: Set<String> = emptySet(),
     val renamedTitles: Map<String, String> = emptyMap(),
     val dailyWatchMinutes: Map<String, Int> = emptyMap(),
-    val hudLayout: PlayerHudLayout = PlayerHudLayout.DEFAULT
+    val hudLayout: PlayerHudLayout = PlayerHudLayout.DEFAULT,
+    val eqEnabled: Boolean = false,
+    val eqPreampDb: Float = 0f,
+    val eqBandsDb: List<Float> = List(10) { 0f },
+    val loudnessNormalization: Boolean = false,
+    val nightMode: Boolean = false,
+    val deinterlaceMode: String = "off",
+    val picBrightness: Int = 0,
+    val picContrast: Int = 0,
+    val picSaturation: Int = 0,
+    val picGamma: Int = 0,
+    val picSharpness: Int = 0
 )
 
 class PlayerPreferencesRepository(private val context: Context) {
@@ -173,6 +186,9 @@ class PlayerPreferencesRepository(private val context: Context) {
         val VAULT_PIN_HASH = stringPreferencesKey("vault_pin_hash")
         val VAULT_PIN_SALT = stringPreferencesKey("vault_pin_salt")
         val VAULT_PIN_ITERATIONS = intPreferencesKey("vault_pin_iterations")
+        val VAULT_DECOY_PIN_HASH = stringPreferencesKey("vault_decoy_pin_hash")
+        val VAULT_DECOY_PIN_SALT = stringPreferencesKey("vault_decoy_pin_salt")
+        val VAULT_DECOY_PIN_ITERATIONS = intPreferencesKey("vault_decoy_pin_iterations")
         val VAULT_RECOVERY_HASH = stringPreferencesKey("vault_recovery_hash")
         val VAULT_RECOVERY_SALT = stringPreferencesKey("vault_recovery_salt")
         val VAULT_WRAPPED_KEY = stringPreferencesKey("vault_wrapped_key")
@@ -181,21 +197,35 @@ class PlayerPreferencesRepository(private val context: Context) {
         val VAULT_RECOVERY_FAILED_ATTEMPTS = intPreferencesKey("vault_recovery_failed_attempts")
         val VAULT_LOCKOUT_UNTIL_MS = longPreferencesKey("vault_lockout_until_ms")
         val VAULT_LOCKOUT_UNTIL_ELAPSED_MS = longPreferencesKey("vault_lockout_until_elapsed_ms")
+        val VAULT_LOCKOUT_LEVEL = intPreferencesKey("vault_lockout_level")
         val APP_LOCK_PIN_HASH = stringPreferencesKey("app_lock_pin_hash")
         val APP_LOCK_PIN_SALT = stringPreferencesKey("app_lock_pin_salt")
         val APP_LOCK_PIN_ITERATIONS = intPreferencesKey("app_lock_pin_iterations")
         val APP_LOCK_FAILED_ATTEMPTS = intPreferencesKey("app_lock_failed_attempts")
         val APP_LOCK_LOCKOUT_UNTIL_MS = longPreferencesKey("app_lock_lockout_until_ms")
         val APP_LOCK_LOCKOUT_UNTIL_ELAPSED_MS = longPreferencesKey("app_lock_lockout_until_elapsed_ms")
+        val APP_LOCK_LOCKOUT_LEVEL = intPreferencesKey("app_lock_lockout_level")
         val PIP_AUTO_ENABLED = booleanPreferencesKey("pip_auto_enabled")
         val PIP_PERMISSION_PROMPT_HANDLED = booleanPreferencesKey("pip_permission_prompt_handled")
         val HIDDEN_VIDEO_URIS = stringSetPreferencesKey("hidden_video_uris")
         val HIDDEN_FOLDER_URIS = stringSetPreferencesKey("hidden_folder_uris")
         val RENAMED_TITLES_JSON = stringPreferencesKey("renamed_titles_json")
         val WATCH_TIME_JSON = stringPreferencesKey("daily_watch_time_json")
+        val WATCH_SECONDS_REMAINDER = intPreferencesKey("watch_seconds_remainder")
         val VIDEO_AUDIO_TRACKS_JSON = stringPreferencesKey("video_audio_tracks_json")
         val VIDEO_SUB_TRACKS_JSON = stringPreferencesKey("video_sub_tracks_json")
         val PLAYER_HUD_LAYOUT_JSON = stringPreferencesKey("player_hud_layout_v5_json")
+        val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
+        val EQ_PREAMP_DB = floatPreferencesKey("eq_preamp_db")
+        val EQ_BANDS_JSON = stringPreferencesKey("eq_bands_json")
+        val LOUDNESS_NORMALIZATION = booleanPreferencesKey("loudness_normalization")
+        val NIGHT_MODE = booleanPreferencesKey("night_mode_enabled")
+        val DEINTERLACE_MODE = stringPreferencesKey("deinterlace_mode")
+        val PIC_BRIGHTNESS = intPreferencesKey("pic_brightness")
+        val PIC_CONTRAST = intPreferencesKey("pic_contrast")
+        val PIC_SATURATION = intPreferencesKey("pic_saturation")
+        val PIC_GAMMA = intPreferencesKey("pic_gamma")
+        val PIC_SHARPNESS = intPreferencesKey("pic_sharpness")
     }
 
     val settingsFlow: Flow<PlayerSettings> = context.dataStore.data.map { prefs ->
@@ -278,10 +308,22 @@ class PlayerPreferencesRepository(private val context: Context) {
             safFolderUris = prefs[Keys.SAF_FOLDER_URIS] ?: emptySet(),
             hiddenVideoUris = prefs[Keys.HIDDEN_VIDEO_URIS] ?: emptySet(),
             hasVaultPin = !prefs[Keys.VAULT_PIN_HASH].isNullOrBlank(),
+            hasDecoyPin = !prefs[Keys.VAULT_DECOY_PIN_HASH].isNullOrBlank(),
             hiddenFolderUris = prefs[Keys.HIDDEN_FOLDER_URIS] ?: emptySet(),
             renamedTitles = parseStringMap(prefs[Keys.RENAMED_TITLES_JSON]),
             dailyWatchMinutes = parseIntMap(prefs[Keys.WATCH_TIME_JSON]),
-            hudLayout = PlayerHudLayout.fromJson(prefs[Keys.PLAYER_HUD_LAYOUT_JSON])
+            hudLayout = PlayerHudLayout.fromJson(prefs[Keys.PLAYER_HUD_LAYOUT_JSON]),
+            eqEnabled = prefs[Keys.EQ_ENABLED] ?: false,
+            eqPreampDb = (prefs[Keys.EQ_PREAMP_DB] ?: 0f).coerceIn(-20f, 20f),
+            eqBandsDb = parseFloatList(prefs[Keys.EQ_BANDS_JSON], 10),
+            loudnessNormalization = prefs[Keys.LOUDNESS_NORMALIZATION] ?: false,
+            nightMode = prefs[Keys.NIGHT_MODE] ?: false,
+            deinterlaceMode = prefs[Keys.DEINTERLACE_MODE] ?: "off",
+            picBrightness = (prefs[Keys.PIC_BRIGHTNESS] ?: 0).coerceIn(-100, 100),
+            picContrast = (prefs[Keys.PIC_CONTRAST] ?: 0).coerceIn(-100, 100),
+            picSaturation = (prefs[Keys.PIC_SATURATION] ?: 0).coerceIn(-100, 100),
+            picGamma = (prefs[Keys.PIC_GAMMA] ?: 0).coerceIn(-100, 100),
+            picSharpness = (prefs[Keys.PIC_SHARPNESS] ?: 0).coerceIn(0, 100)
         )
     }
 
@@ -384,6 +426,32 @@ class PlayerPreferencesRepository(private val context: Context) {
 
     suspend fun clearWatchHistoryPrefs() = update {
         it[Keys.WATCH_TIME_JSON] = "{}"
+        it[Keys.WATCH_SECONDS_REMAINDER] = 0
+    }
+
+    suspend fun setEqSettings(enabled: Boolean, preampDb: Float, bandsDb: List<Float>) = update {
+        it[Keys.EQ_ENABLED] = enabled
+        it[Keys.EQ_PREAMP_DB] = preampDb.coerceIn(-20f, 20f)
+        it[Keys.EQ_BANDS_JSON] = encodeFloatList(bandsDb.take(10))
+    }
+
+    suspend fun setLoudnessNormalization(enabled: Boolean) = update {
+        it[Keys.LOUDNESS_NORMALIZATION] = enabled
+    }
+    suspend fun setNightMode(enabled: Boolean) = update { it[Keys.NIGHT_MODE] = enabled }
+    suspend fun setDeinterlaceMode(mode: String) = update { it[Keys.DEINTERLACE_MODE] = mode }
+    suspend fun setPictureFilters(
+        brightness: Int,
+        contrast: Int,
+        saturation: Int,
+        gamma: Int,
+        sharpness: Int
+    ) = update {
+        it[Keys.PIC_BRIGHTNESS] = brightness.coerceIn(-100, 100)
+        it[Keys.PIC_CONTRAST] = contrast.coerceIn(-100, 100)
+        it[Keys.PIC_SATURATION] = saturation.coerceIn(-100, 100)
+        it[Keys.PIC_GAMMA] = gamma.coerceIn(-100, 100)
+        it[Keys.PIC_SHARPNESS] = sharpness.coerceIn(0, 100)
     }
 
     // Hide / Rename helpers
@@ -420,12 +488,64 @@ class PlayerPreferencesRepository(private val context: Context) {
         update {
             val map = parseIntMap(it[Keys.WATCH_TIME_JSON]).toMutableMap()
             map[dayKey] = (map[dayKey] ?: 0) + minutes
-            // Retain last 28 days
             if (map.size > 28) {
                 val keep = map.keys.sorted().takeLast(28).toSet()
                 map.keys.retainAll(keep)
             }
             it[Keys.WATCH_TIME_JSON] = encodeIntMap(map)
+        }
+    }
+
+    suspend fun addWatchSeconds(seconds: Int) {
+        if (seconds <= 0) return
+        val dayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        update {
+            val totalSec = (it[Keys.WATCH_SECONDS_REMAINDER] ?: 0) + seconds
+            val fullMinutes = totalSec / 60
+            it[Keys.WATCH_SECONDS_REMAINDER] = totalSec % 60
+            if (fullMinutes > 0) {
+                val map = parseIntMap(it[Keys.WATCH_TIME_JSON]).toMutableMap()
+                map[dayKey] = (map[dayKey] ?: 0) + fullMinutes
+                if (map.size > 28) {
+                    val keep = map.keys.sorted().takeLast(28).toSet()
+                    map.keys.retainAll(keep)
+                }
+                it[Keys.WATCH_TIME_JSON] = encodeIntMap(map)
+            }
+        }
+    }
+
+    suspend fun renameSavedUriKeys(oldUri: String, newUri: String) = update {
+        val audioMap = parseIntMap(it[Keys.VIDEO_AUDIO_TRACKS_JSON]).toMutableMap()
+        audioMap.remove(oldUri)?.let { saved ->
+            audioMap[newUri] = saved
+            it[Keys.VIDEO_AUDIO_TRACKS_JSON] = encodeIntMap(audioMap)
+        }
+        val subMap = parseIntMap(it[Keys.VIDEO_SUB_TRACKS_JSON]).toMutableMap()
+        subMap.remove(oldUri)?.let { saved ->
+            subMap[newUri] = saved
+            it[Keys.VIDEO_SUB_TRACKS_JSON] = encodeIntMap(subMap)
+        }
+        val renameMap = parseStringMap(it[Keys.RENAMED_TITLES_JSON]).toMutableMap()
+        renameMap.remove(oldUri)?.let { saved ->
+            renameMap[newUri] = saved
+            it[Keys.RENAMED_TITLES_JSON] = encodeStringMap(renameMap)
+        }
+    }
+
+    suspend fun pruneStaleEntries(activeVideoUris: Set<String>, activeFolderUris: Set<String>) = update {
+        val audioMap = parseIntMap(it[Keys.VIDEO_AUDIO_TRACKS_JSON]).toMutableMap()
+        if (audioMap.keys.retainAll(activeVideoUris)) {
+            it[Keys.VIDEO_AUDIO_TRACKS_JSON] = encodeIntMap(audioMap)
+        }
+        val subMap = parseIntMap(it[Keys.VIDEO_SUB_TRACKS_JSON]).toMutableMap()
+        if (subMap.keys.retainAll(activeVideoUris)) {
+            it[Keys.VIDEO_SUB_TRACKS_JSON] = encodeIntMap(subMap)
+        }
+        val renameMap = parseStringMap(it[Keys.RENAMED_TITLES_JSON]).toMutableMap()
+        val keepRename = activeVideoUris + activeFolderUris
+        if (renameMap.keys.retainAll(keepRename)) {
+            it[Keys.RENAMED_TITLES_JSON] = encodeStringMap(renameMap)
         }
     }
 
@@ -503,6 +623,17 @@ class PlayerPreferencesRepository(private val context: Context) {
         it[Keys.SUB_OFFSET_X_FRAC] = 0.5f
         it[Keys.SUB_OFFSET_Y_FRAC] = -1f
         it[Keys.PLAYER_HUD_LAYOUT_JSON] = PlayerHudLayout.DEFAULT.toJson()
+        it[Keys.EQ_ENABLED] = false
+        it[Keys.EQ_PREAMP_DB] = 0f
+        it[Keys.EQ_BANDS_JSON] = encodeFloatList(List(10) { 0f })
+        it[Keys.LOUDNESS_NORMALIZATION] = false
+        it[Keys.NIGHT_MODE] = false
+        it[Keys.DEINTERLACE_MODE] = "off"
+        it[Keys.PIC_BRIGHTNESS] = 0
+        it[Keys.PIC_CONTRAST] = 0
+        it[Keys.PIC_SATURATION] = 0
+        it[Keys.PIC_GAMMA] = 0
+        it[Keys.PIC_SHARPNESS] = 0
     }
 
     suspend fun getVaultCredentials(): Triple<String, String, Pair<String, String>> {
@@ -523,6 +654,28 @@ class PlayerPreferencesRepository(private val context: Context) {
         it[Keys.VAULT_PIN_HASH] = hashBase64
         it[Keys.VAULT_PIN_SALT] = saltBase64
         it[Keys.VAULT_PIN_ITERATIONS] = iterations
+    }
+
+    suspend fun getVaultDecoyCredentials(): Pair<String, String> {
+        val prefs = context.dataStore.data.first()
+        return prefs[Keys.VAULT_DECOY_PIN_HASH].orEmpty() to prefs[Keys.VAULT_DECOY_PIN_SALT].orEmpty()
+    }
+
+    suspend fun getVaultDecoyPinIterations(): Int {
+        val prefs = context.dataStore.data.first()
+        return prefs[Keys.VAULT_DECOY_PIN_ITERATIONS] ?: 65_536
+    }
+
+    suspend fun saveVaultDecoyPinHash(hashBase64: String, saltBase64: String, iterations: Int = 65_536) = update {
+        it[Keys.VAULT_DECOY_PIN_HASH] = hashBase64
+        it[Keys.VAULT_DECOY_PIN_SALT] = saltBase64
+        it[Keys.VAULT_DECOY_PIN_ITERATIONS] = iterations
+    }
+
+    suspend fun clearVaultDecoyPin() = update {
+        it.remove(Keys.VAULT_DECOY_PIN_HASH)
+        it.remove(Keys.VAULT_DECOY_PIN_SALT)
+        it.remove(Keys.VAULT_DECOY_PIN_ITERATIONS)
     }
 
     suspend fun getVaultRecoveryCredentials(): Pair<String, String> {
@@ -546,7 +699,8 @@ class PlayerPreferencesRepository(private val context: Context) {
             failedAttempts = prefs[Keys.VAULT_FAILED_ATTEMPTS] ?: 0,
             recoveryFailedAttempts = prefs[Keys.VAULT_RECOVERY_FAILED_ATTEMPTS] ?: 0,
             lockoutUntilWallMs = prefs[Keys.VAULT_LOCKOUT_UNTIL_MS] ?: 0L,
-            lockoutUntilElapsedMs = prefs[Keys.VAULT_LOCKOUT_UNTIL_ELAPSED_MS] ?: 0L
+            lockoutUntilElapsedMs = prefs[Keys.VAULT_LOCKOUT_UNTIL_ELAPSED_MS] ?: 0L,
+            lockoutLevel = prefs[Keys.VAULT_LOCKOUT_LEVEL] ?: 0
         )
     }
 
@@ -554,12 +708,14 @@ class PlayerPreferencesRepository(private val context: Context) {
         attempts: Int,
         lockoutUntilWallMs: Long,
         lockoutUntilElapsedMs: Long,
-        recoveryAttempts: Int = 0
+        recoveryAttempts: Int = 0,
+        lockoutLevel: Int = 0
     ) = update {
         it[Keys.VAULT_FAILED_ATTEMPTS] = attempts
         it[Keys.VAULT_RECOVERY_FAILED_ATTEMPTS] = recoveryAttempts
         it[Keys.VAULT_LOCKOUT_UNTIL_MS] = lockoutUntilWallMs
         it[Keys.VAULT_LOCKOUT_UNTIL_ELAPSED_MS] = lockoutUntilElapsedMs
+        it[Keys.VAULT_LOCKOUT_LEVEL] = lockoutLevel.coerceAtLeast(0)
     }
 
     suspend fun getAppLockCredentials(): Pair<String, String> {
@@ -583,18 +739,21 @@ class PlayerPreferencesRepository(private val context: Context) {
         return VaultLockoutState(
             failedAttempts = prefs[Keys.APP_LOCK_FAILED_ATTEMPTS] ?: 0,
             lockoutUntilWallMs = prefs[Keys.APP_LOCK_LOCKOUT_UNTIL_MS] ?: 0L,
-            lockoutUntilElapsedMs = prefs[Keys.APP_LOCK_LOCKOUT_UNTIL_ELAPSED_MS] ?: 0L
+            lockoutUntilElapsedMs = prefs[Keys.APP_LOCK_LOCKOUT_UNTIL_ELAPSED_MS] ?: 0L,
+            lockoutLevel = prefs[Keys.APP_LOCK_LOCKOUT_LEVEL] ?: 0
         )
     }
 
     suspend fun saveAppLockLockoutState(
         attempts: Int,
         lockoutUntilWallMs: Long,
-        lockoutUntilElapsedMs: Long
+        lockoutUntilElapsedMs: Long,
+        lockoutLevel: Int = 0
     ) = update {
         it[Keys.APP_LOCK_FAILED_ATTEMPTS] = attempts
         it[Keys.APP_LOCK_LOCKOUT_UNTIL_MS] = lockoutUntilWallMs
         it[Keys.APP_LOCK_LOCKOUT_UNTIL_ELAPSED_MS] = lockoutUntilElapsedMs
+        it[Keys.APP_LOCK_LOCKOUT_LEVEL] = lockoutLevel.coerceAtLeast(0)
     }
 
     suspend fun getHiddenVideoUris(): Set<String> {
@@ -640,5 +799,19 @@ class PlayerPreferencesRepository(private val context: Context) {
         val obj = JSONObject()
         map.forEach { (k, v) -> obj.put(k, v) }
         return obj.toString()
+    }
+
+    private fun parseFloatList(json: String?, size: Int): List<Float> {
+        if (json.isNullOrBlank()) return List(size) { 0f }
+        return runCatching {
+            val arr = org.json.JSONArray(json)
+            List(size) { idx -> arr.optDouble(idx, 0.0).toFloat().coerceIn(-20f, 20f) }
+        }.getOrElse { List(size) { 0f } }
+    }
+
+    private fun encodeFloatList(list: List<Float>): String {
+        val arr = org.json.JSONArray()
+        list.forEach { arr.put(it.toDouble()) }
+        return arr.toString()
     }
 }

@@ -38,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -98,11 +99,20 @@ internal fun LibrarySortBottomSheet(
     onDismiss: () -> Unit
 ) {
     val palette = NexaTheme.colors
+    val sheetBg = if (palette.isDark) Color(0xFF16181B) else palette.surfaceElevated
+    val handleBg = if (palette.isDark) Color(0xFF3A3E46) else palette.borderPopover
+    val ringOff = if (palette.isDark) Color(0xFF3E434C) else palette.borderPopover
+    val dividerColor = if (palette.isDark) Color(0xFF22252B) else palette.lineSubtle
+    val checkInk = onAccentColor(accentColor)
 
     NexaBottomSheetDialog(
-        sheetBackground = palette.surfaceElevated,
+        sheetBackground = sheetBg,
         isDark = palette.isDark,
         onDismiss = onDismiss,
+        scrimAlpha = 0.70f,
+        cornerRadius = 24.dp,
+        horizontalPadding = 16.dp,
+        topPadding = 10.dp,
         bottomPadding = 8.dp,
         bottomInsetExtra = 6.dp,
         testTag = "library_sort_sheet"
@@ -110,74 +120,82 @@ internal fun LibrarySortBottomSheet(
         Box(
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
-                .padding(bottom = 14.dp)
                 .width(40.dp)
                 .height(4.dp)
-                .clip(RoundedCornerShape(50))
-                .background(palette.toggleOff)
+                .clip(CircleShape)
+                .background(handleBg)
         )
-
-        Row(
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+            text = "Sort by",
+            fontFamily = InterFamily,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = palette.inkPrimary,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "Sort by",
-                fontFamily = InterFamily,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = palette.inkPrimary
-            )
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onDismiss)
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-                    .testTag("sort_sheet_cancel")
-            ) {
-                Text(
-                    text = "Cancel",
-                    fontFamily = InterFamily,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.inkSecondary
-                )
-            }
-        }
-
+                .padding(horizontal = 4.dp, vertical = 6.dp)
+        )
         Spacer(modifier = Modifier.height(8.dp))
+        HorizontalDivider(color = dividerColor, thickness = 1.dp)
 
-        SortOrder.entries.forEach { order ->
-            val selected = order == currentOrder
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.Transparent)
-                    .clickable { onSelectOrder(order) }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = order.label,
-                    fontFamily = InterFamily,
-                    fontSize = 14.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (selected) palette.inkPrimary else palette.inkSilver,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (selected) {
-                    Icon(
-                        imageVector = Icons.Rounded.Check,
-                        contentDescription = "Selected",
-                        tint = accentColor,
-                        modifier = Modifier.size(18.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 380.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            val entries = SortOrder.entries
+            entries.forEachIndexed { idx, order ->
+                val selected = order == currentOrder
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onSelectOrder(order)
+                            onDismiss()
+                        }
+                        .padding(horizontal = 4.dp, vertical = 14.dp)
+                        .testTag("sort_sheet_option_$idx"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = order.label,
+                        fontFamily = InterFamily,
+                        fontSize = 14.5.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (selected) palette.inkPrimary else palette.inkSilver,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) accentColor else Color.Transparent)
+                            .then(
+                                if (selected) Modifier
+                                else Modifier.border(2.dp, ringOff, CircleShape)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected",
+                                tint = checkInk,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
+                if (idx < entries.lastIndex) {
+                    HorizontalDivider(
+                        color = if (palette.isDark) Color(0xFF1E2025) else palette.lineSubtle,
+                        thickness = 0.75.dp
                     )
                 }
             }

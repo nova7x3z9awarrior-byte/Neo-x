@@ -53,6 +53,10 @@ class KinoXPlaybackService : Service() {
                     PlaybackServiceBridge.callbacks?.onPrevious()
                 }
 
+                override fun onSeekTo(pos: Long) {
+                    PlaybackServiceBridge.callbacks?.onSeekTo(pos)
+                }
+
                 override fun onStop() {
                     PlaybackServiceBridge.callbacks?.onStopFromNotification()
                     stopPlaybackService()
@@ -82,7 +86,6 @@ class KinoXPlaybackService : Service() {
             ACTION_PREV -> PlaybackServiceBridge.callbacks?.onPrevious()
             ACTION_NEXT -> PlaybackServiceBridge.callbacks?.onNext()
             ACTION_STOP -> {
-                promoteToForeground(PlaybackServiceBridge.state.value)
                 PlaybackServiceBridge.callbacks?.onStopFromNotification()
                 stopPlaybackService()
                 return START_NOT_STICKY
@@ -160,7 +163,8 @@ class KinoXPlaybackService : Service() {
             var actions = PlaybackState.ACTION_PLAY or
                 PlaybackState.ACTION_PAUSE or
                 PlaybackState.ACTION_PLAY_PAUSE or
-                PlaybackState.ACTION_STOP
+                PlaybackState.ACTION_STOP or
+                PlaybackState.ACTION_SEEK_TO
             if (state.hasPrevious) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
             if (state.hasNext) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
 

@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
@@ -371,9 +372,11 @@ internal fun PlayerOsdOverlay(
                         onClick = onRotate,
                         modifier = Modifier.testTag("rotate_screen_button")
                     ) {
-                        ModernRotateScreenIcon(
+                        Icon(
+                            imageVector = Icons.Rounded.ScreenRotation,
+                            contentDescription = "Rotate screen",
                             tint = InkPrimary,
-                            isLandscape = isLandscape
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                 }
@@ -662,70 +665,6 @@ private fun ModernScreenshotIcon(tint: Color) {
             radius = 1.15f * sx,
             center = Offset(12f * sx, 12f * sy)
         )
-    }
-}
-
-@Composable
-private fun ModernRotateScreenIcon(
-    tint: Color,
-    isLandscape: Boolean = false
-) {
-    Canvas(
-        modifier = Modifier
-            .size(22.dp)
-            .semantics { contentDescription = "Rotate screen" }
-    ) {
-        val sx = size.width / 24f
-        val sy = size.height / 24f
-        val strokePx = 1.85f * sx
-        val strokeStyle = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-
-        // Centered sleek screen outline representing target orientation
-        val screenW = if (isLandscape) 6.6f else 10.0f
-        val screenH = if (isLandscape) 10.0f else 6.6f
-        drawRoundRect(
-            color = tint,
-            topLeft = Offset((12f - screenW / 2f) * sx, (12f - screenH / 2f) * sy),
-            size = Size(screenW * sx, screenH * sy),
-            cornerRadius = CornerRadius(1.8f * sx, 1.8f * sy),
-            style = strokeStyle
-        )
-
-        // Symmetric dual curved clockwise rotation arcs
-        val arcTopLeft = Offset(3.4f * sx, 3.4f * sy)
-        val arcSize = Size(17.2f * sx, 17.2f * sy)
-
-        drawArc(
-            color = tint,
-            startAngle = -88f,
-            sweepAngle = 70f,
-            useCenter = false,
-            topLeft = arcTopLeft,
-            size = arcSize,
-            style = strokeStyle
-        )
-        val topArrow = Path().apply {
-            moveTo(18.0f * sx, 7.6f * sy)
-            lineTo(20.1f * sx, 9.6f * sy)
-            lineTo(21.4f * sx, 6.9f * sy)
-        }
-        drawPath(topArrow, color = tint, style = strokeStyle)
-
-        drawArc(
-            color = tint,
-            startAngle = 92f,
-            sweepAngle = 70f,
-            useCenter = false,
-            topLeft = arcTopLeft,
-            size = arcSize,
-            style = strokeStyle
-        )
-        val bottomArrow = Path().apply {
-            moveTo(6.0f * sx, 16.4f * sy)
-            lineTo(3.9f * sx, 14.4f * sy)
-            lineTo(2.6f * sx, 17.1f * sy)
-        }
-        drawPath(bottomArrow, color = tint, style = strokeStyle)
     }
 }
 

@@ -16,6 +16,8 @@ import coil.fetch.Fetcher
 import coil.request.Options
 import coil.size.Dimension
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
@@ -28,19 +30,21 @@ class VideoThumbnailFetcher(
     private val options: Options
 ) : Fetcher {
 
-    override suspend fun fetch(): FetchResult? = withContext(Dispatchers.IO) {
-        val widthPx = (options.size.width as? Dimension.Pixels)?.px?.coerceIn(160, 640) ?: 320
-        val heightPx = (options.size.height as? Dimension.Pixels)?.px?.coerceIn(90, 360) ?: 180
+    override suspend fun fetch(): FetchResult? = THUMB_SEMAPHORE.withPermit {
+        withContext(Dispatchers.IO) {
+            val widthPx = (options.size.width as? Dimension.Pixels)?.px?.coerceIn(160, 640) ?: 320
+            val heightPx = (options.size.height as? Dimension.Pixels)?.px?.coerceIn(90, 360) ?: 180
 
-        val bitmap = loadViaMediaStore(widthPx, heightPx)
-            ?: loadViaRetriever(widthPx, heightPx)
-            ?: return@withContext null
+            val bitmap = loadViaMediaStore(widthPx, heightPx)
+                ?: loadViaRetriever(widthPx, heightPx)
+                ?: return@withContext null
 
-        DrawableResult(
-            drawable = bitmap.toDrawable(context.resources),
-            isSampled = true,
-            dataSource = DataSource.DISK
-        )
+            DrawableResult(
+                drawable = bitmap.toDrawable(context.resources),
+                isSampled = true,
+                dataSource = DataSource.DISK
+            )
+        }
     }
 
     private fun loadViaMediaStore(widthPx: Int, heightPx: Int): Bitmap? {
@@ -95,7 +99,20 @@ class VideoThumbnailFetcher(
                     heightPx
                 )
             } else {
-                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                val raw = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: return@runCatching null
+                val maxW = widthPx.coerceAtLeast(1)
+                val maxH = heightPx.coerceAtLeast(1)
+                if (raw.width > maxW || raw.height > maxH) {
+                    val scale = minOf(maxW.toFloat() / raw.width, maxH.toFloat() / raw.height)
+                    val dstW = (raw.width * scale).toInt().coerceAtLeast(1)
+                    val dstH = (raw.height * scale).toInt().coerceAtLeast(1)
+                    val scaled = Bitmap.createScaledBitmap(raw, dstW, dstH, true)
+                    if (scaled !== raw) raw.recycle()
+                    scaled
+                } else {
+                    raw
+                }
             }
         }.getOrNull()
     }
@@ -124,6 +141,7 @@ class VideoThumbnailFetcher(
     }
 
     companion object {
+        private val THUMB_SEMAPHORE = Semaphore(3)
         private val VIDEO_EXTENSIONS = setOf(
             "mp4", "mkv", "avi", "mov", "webm", "flv", "wmv", "m4v",
             "ts", "m2ts", "3gp", "mpg", "mpeg", "ogv", "vob", "rmvb"

@@ -25,6 +25,7 @@ interface PlaybackServiceCallbacks {
     fun onPause()
     fun onNext()
     fun onPrevious()
+    fun onSeekTo(positionMs: Long)
     fun onStopFromNotification()
 }
 

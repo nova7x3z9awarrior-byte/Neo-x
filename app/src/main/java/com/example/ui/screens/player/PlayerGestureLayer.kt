@@ -232,7 +232,9 @@ internal fun PlayerGestureLayer(
                                             .coerceIn(0, maxSystemVolume)
                                         if (sysVol != lastAppliedSysVol) {
                                             lastAppliedSysVol = sysVol
-                                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, sysVol, 0)
+                                            runCatching {
+                                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, sysVol, 0)
+                                            }
                                         }
                                         if (lastAppliedMpvVol != 100) {
                                             lastAppliedMpvVol = 100
@@ -241,7 +243,9 @@ internal fun PlayerGestureLayer(
                                     } else {
                                         if (lastAppliedSysVol != maxSystemVolume) {
                                             lastAppliedSysVol = maxSystemVolume
-                                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, maxSystemVolume, 0)
+                                            runCatching {
+                                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, maxSystemVolume, 0)
+                                            }
                                         }
                                         val boostVol = targetPercent.roundToInt()
                                         if (boostVol != lastAppliedMpvVol) {

@@ -188,12 +188,14 @@ internal fun EqualizerSheetContent(
     mpvVolume: Int,
     volumeBoostEnabled: Boolean,
     maxVolumeLimit: Int = 200,
+    loudnessNormalization: Boolean = false,
     accentColor: Color,
     onEnabledChange: (Boolean) -> Unit,
+    onLoudnessNormChange: (Boolean) -> Unit = {},
     onPreampChange: (Float) -> Unit,
     onBandChange: (Int, Float) -> Unit,
     onMpvVolumeChange: (Int) -> Unit,
-    onPresetApply: (Float, List<Float>) -> Unit
+    onPresetApply: (Float, List<Float>, Boolean) -> Unit
 ) {
     val freqLabels = remember {
         listOf("31 Hz", "62 Hz", "125 Hz", "250 Hz", "500 Hz", "1 kHz", "2 kHz", "4 kHz", "8 kHz", "16 kHz")
@@ -238,7 +240,10 @@ internal fun EqualizerSheetContent(
                 accentColor = accentColor,
                 height = 30.dp,
                 cornerRadius = 10.dp,
-                onClick = { onPresetApply(vals.first, vals.second) }
+                onClick = {
+                    val isReset = name == "Reset"
+                    onPresetApply(vals.first, vals.second, isReset)
+                }
             )
         }
     }
@@ -275,11 +280,47 @@ internal fun EqualizerSheetContent(
         modifier = Modifier.fillMaxWidth()
     )
 
-    Spacer(modifier = Modifier.height(4.dp))
+    Spacer(modifier = Modifier.height(6.dp))
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(SurfaceCarbon)
+            .clickable { onLoudnessNormChange(!loudnessNormalization) }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(
+                text = "Loudness normalization",
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                color = InkPrimary
+            )
+            Text(
+                text = "Balance quiet dialogue & loud peaks",
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                color = InkSecondary
+            )
+        }
+        Switch(
+            checked = loudnessNormalization,
+            onCheckedChange = onLoudnessNormChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = InkOnAccent,
+                checkedTrackColor = accentColor,
+                uncheckedTrackColor = SurfaceElevated
+            )
+        )
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
 
     EqSliderRow(
         label = "Preamp",
         valueDb = preampDb,
+        enabled = enabled,
         accentColor = accentColor,
         onValueChange = onPreampChange
     )
@@ -287,6 +328,7 @@ internal fun EqualizerSheetContent(
         EqSliderRow(
             label = label,
             valueDb = bandsDb.getOrElse(idx) { 0f },
+            enabled = enabled,
             accentColor = accentColor,
             onValueChange = { onBandChange(idx, it) }
         )
@@ -297,9 +339,11 @@ internal fun EqualizerSheetContent(
 private fun EqSliderRow(
     label: String,
     valueDb: Float,
+    enabled: Boolean,
     accentColor: Color,
     onValueChange: (Float) -> Unit
 ) {
+    val contentAlpha = if (enabled) 1f else 0.4f
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -309,28 +353,28 @@ private fun EqSliderRow(
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
-            color = InkPrimary,
+            color = InkPrimary.copy(alpha = contentAlpha),
             maxLines = 1,
             modifier = Modifier.width(60.dp)
         )
         KinoXThinSlider(
             value = valueDb.coerceIn(-20f, 20f),
             valueRange = -20f..20f,
-            accentColor = accentColor,
-            onValueChange = { onValueChange((it * 2f).roundToInt() / 2f) },
+            accentColor = if (enabled) accentColor else InkSecondary.copy(alpha = 0.4f),
+            onValueChange = { if (enabled) onValueChange((it * 2f).roundToInt() / 2f) },
             modifier = Modifier.weight(1f)
         )
         Text(
-            text = String.format(Locale.US, "%+.0fdB", valueDb),
+            text = String.format(Locale.US, "%+.1fdB", valueDb),
             style = MaterialTheme.typography.labelSmall.copy(
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 12.sp,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold
             ),
-            color = if (abs(valueDb) >= 0.5f) accentColor else InkSecondary,
+            color = (if (abs(valueDb) >= 0.1f) accentColor else InkSecondary).copy(alpha = contentAlpha),
             textAlign = TextAlign.End,
             maxLines = 1,
-            modifier = Modifier.width(48.dp)
+            modifier = Modifier.width(56.dp)
         )
     }
 }

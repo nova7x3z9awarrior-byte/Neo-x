@@ -84,6 +84,7 @@ import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaBackChevronIcon
 import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.ThemeMode
+import com.example.utils.formatLockoutSeconds
 import kotlin.math.abs
 
 private enum class SettingsPickerKey {
@@ -963,7 +964,12 @@ fun SettingsScreen(
                                         appLockPinDialogMode = AppLockPinDialogMode.SET_NEW_FOR_ENABLE
                                     }
                                 } else {
-                                    if (biometricAvailable && activity != null) {
+                                    if (settings.hasAppLockPin || settings.hasVaultPin) {
+                                        appLockPinInput = ""
+                                        appLockConfirmPinInput = ""
+                                        appLockPinError = null
+                                        appLockPinDialogMode = AppLockPinDialogMode.VERIFY_FOR_DISABLE
+                                    } else if (biometricAvailable && activity != null) {
                                         BiometricHelper.promptBiometric(
                                             activity = activity,
                                             title = "Disable App Lock",
@@ -977,11 +983,6 @@ fun SettingsScreen(
                                                 }
                                             }
                                         )
-                                    } else if (settings.hasAppLockPin || settings.hasVaultPin) {
-                                        appLockPinInput = ""
-                                        appLockConfirmPinInput = ""
-                                        appLockPinError = null
-                                        appLockPinDialogMode = AppLockPinDialogMode.VERIFY_FOR_DISABLE
                                     } else if (BiometricHelper.canUseDeviceCredential(context) && activity != null) {
                                         BiometricHelper.promptDeviceCredential(
                                             activity = activity,
@@ -1022,7 +1023,12 @@ fun SettingsScreen(
                                     appLockPinError = null
                                     appLockPinDialogMode = AppLockPinDialogMode.SET_OR_CHANGE_BACKUP
                                 }
-                                if (biometricAvailable && activity != null) {
+                                if (settings.hasAppLockPin || settings.hasVaultPin) {
+                                    appLockPinInput = ""
+                                    appLockConfirmPinInput = ""
+                                    appLockPinError = null
+                                    appLockPinDialogMode = AppLockPinDialogMode.VERIFY_FOR_CHANGE
+                                } else if (biometricAvailable && activity != null) {
                                     BiometricHelper.promptBiometric(
                                         activity = activity,
                                         title = "App Lock Backup PIN",
@@ -1036,11 +1042,6 @@ fun SettingsScreen(
                                             }
                                         }
                                     )
-                                } else if (settings.hasAppLockPin || settings.hasVaultPin) {
-                                    appLockPinInput = ""
-                                    appLockConfirmPinInput = ""
-                                    appLockPinError = null
-                                    appLockPinDialogMode = AppLockPinDialogMode.VERIFY_FOR_CHANGE
                                 } else {
                                     openPinSetter()
                                 }
@@ -1389,7 +1390,7 @@ fun SettingsScreen(
                                     }
                                 }
                                 is VaultAuthResult.LockedOut -> {
-                                    vaultBioPinError = "Too many attempts. Try again in ${result.remainingSeconds}s."
+                                    vaultBioPinError = "Too many attempts. Try again in ${formatLockoutSeconds(result.remainingSeconds)}."
                                 }
                                 is VaultAuthResult.InvalidPin -> {
                                     vaultBioPinError = "Incorrect PIN (${result.attemptsRemaining} attempts left)."
@@ -1531,7 +1532,7 @@ fun SettingsScreen(
                                             }
                                         }
                                         is VaultAuthResult.LockedOut -> {
-                                            appLockPinError = "Too many attempts. Try again in ${res.remainingSeconds}s."
+                                            appLockPinError = "Too many attempts. Try again in ${formatLockoutSeconds(res.remainingSeconds)}."
                                         }
                                         is VaultAuthResult.InvalidPin -> {
                                             appLockPinError = "Incorrect PIN (${res.attemptsRemaining} attempts left)."

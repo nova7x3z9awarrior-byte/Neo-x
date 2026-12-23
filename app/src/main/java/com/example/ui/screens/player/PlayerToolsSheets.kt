@@ -31,7 +31,6 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
@@ -52,6 +51,7 @@ import com.example.player.PlaybackUiState
 import com.example.ui.theme.InkOnAccent
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
+import com.example.ui.theme.NexaSettingsGearIcon
 import com.example.ui.theme.NexaShareIcon
 import com.example.ui.theme.SignalCoral
 import com.example.ui.theme.SurfaceElevated
@@ -132,19 +132,30 @@ internal fun ToolsGridSheetContent(
         },
         ToolGridItem(
             Icons.Rounded.Headphones,
-            if (audioOnly) "Bg Play\nOn" else "Bg\nPlay",
-            active = audioOnly,
+            when {
+                isVaultItem -> "Vault\nLocked"
+                audioOnly -> "Bg Play\nOn"
+                else -> "Bg\nPlay"
+            },
+            active = !isVaultItem && audioOnly,
             onClick = onToggleAudioOnly
         ),
         ToolGridItem(
-            if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-            if (isFavorite) "Favorited" else "Favorite",
-            active = isFavorite,
-            tintOverride = if (isFavorite) SignalCoral else null,
+            if (!isVaultItem && isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+            when {
+                isVaultItem -> "Vault\nLocked"
+                isFavorite -> "Favorited"
+                else -> "Favorite"
+            },
+            active = !isVaultItem && isFavorite,
+            tintOverride = if (!isVaultItem && isFavorite) SignalCoral else null,
             onClick = onToggleFavorite
         ),
-        ToolGridItem(Icons.AutoMirrored.Rounded.PlaylistAdd, "Add to\nPlaylist") {
-            onOpenSheet(ActivePlayerSheet.PLAYLIST_PICKER)
+        ToolGridItem(
+            Icons.AutoMirrored.Rounded.PlaylistAdd,
+            if (isVaultItem) "Vault\nLocked" else "Add to\nPlaylist"
+        ) {
+            if (!isVaultItem) onOpenSheet(ActivePlayerSheet.PLAYLIST_PICKER)
         },
         ToolGridItem(
             icon = null,
@@ -163,7 +174,17 @@ internal fun ToolsGridSheetContent(
         ToolGridItem(Icons.Rounded.DashboardCustomize, "Controls\nLayout") {
             onOpenSheet(ActivePlayerSheet.CONTROLS_LAYOUT)
         },
-        ToolGridItem(Icons.Rounded.Settings, "Settings", onClick = onOpenSettings)
+        ToolGridItem(
+            icon = null,
+            label = "Settings",
+            customIcon = { tint ->
+                NexaSettingsGearIcon(
+                    tint = tint,
+                    modifier = Modifier.size(22.dp)
+                )
+            },
+            onClick = onOpenSettings
+        )
     )
 
     OverlaySheetTitle(title = "Playback tools", bottomSpacing = 12.dp)

@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -49,9 +50,12 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -95,6 +99,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.BookmarkEntity
 import com.example.data.local.PlaylistWithCount
 import com.example.data.preferences.PlayerSettings
+import com.example.data.vault.VaultContentProvider
 import com.example.player.KinoXMpvView
 import com.example.player.KinoXPlaybackService
 import com.example.player.LoopMode
@@ -153,6 +158,12 @@ fun PlayerScreen(
     onSubOffsetChange: (Float, Float) -> Unit,
     onResetSubPosition: () -> Unit,
     onLogWatchMinutes: (Int) -> Unit = {},
+    onLogWatchSeconds: (Int) -> Unit = {},
+    onSaveEqSettings: (Boolean, Float, List<Float>) -> Unit = { _, _, _ -> },
+    onSaveLoudnessNormalization: (Boolean) -> Unit = {},
+    onSaveNightMode: (Boolean) -> Unit = {},
+    onSaveDeinterlaceMode: (String) -> Unit = {},
+    onSavePictureFilters: (Int, Int, Int, Int, Int) -> Unit = { _, _, _, _, _ -> },
     onSaveAudioTrackId: (String, Int) -> Unit = { _, _ -> },
     onGetSavedAudioTrackId: suspend (String) -> Int? = { null },
     onSaveSubtitleTrackId: (String, Int) -> Unit = { _, _ -> },
@@ -173,15 +184,16 @@ fun PlayerScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
     val currentVideo = queue.currentVideo ?: return
-    val isVaultItem = remember(currentVideo.uri) { isVaultPlaybackUri(currentVideo.uri) }
+    val isVaultItem = remember(currentVideo.uri) { isVaultPlaybackUri(context, currentVideo.uri) }
 
     val latestOnSaveProgress by rememberUpdatedState(onSaveProgress)
     val latestOnSaveBrightness by rememberUpdatedState(onSaveBrightness)
-    val latestOnLogWatchMinutes by rememberUpdatedState(onLogWatchMinutes)
+    val latestOnLogWatchSeconds by rememberUpdatedState(onLogWatchSeconds)
     val latestRememberBrightness by rememberUpdatedState(settings.rememberBrightness)
-    val latestBackgroundAudio by rememberUpdatedState(settings.backgroundAudio)
     val latestPauseOnUnplug by rememberUpdatedState(settings.pauseOnUnplug)
     val latestIsInPipMode by rememberUpdatedState(isInPipMode)
+    val latestIsMinimized by rememberUpdatedState(isMinimized)
+    val latestIsVaultItem by rememberUpdatedState(isVaultItem)
     val latestVideo by rememberUpdatedState(currentVideo)
     val latestOnNextVideo by rememberUpdatedState(onNextVideo)
     val latestOnPreviousVideo by rememberUpdatedState(onPreviousVideo)
@@ -223,26 +235,31 @@ fun PlayerScreen(
     var manualTrackOverrideForUri by remember(currentVideo.uri) { mutableStateOf(false) }
     var appliedSavedTracksForUri by remember(currentVideo.uri) { mutableStateOf(false) }
     var isLandscapeForced by remember { mutableStateOf(false) }
-    var hasManualOrientationOverride by remember(currentVideo.uri) { mutableStateOf(false) }
+    var hasManualOrientationOverride by remember { mutableStateOf(false) }
     var bottomControlsHeightPx by remember { mutableIntStateOf(0) }
 
-    var nightMode by remember { mutableStateOf(false) }
+    var nightMode by remember { mutableStateOf(settings.nightMode) }
     var mirrorFlip by remember { mutableStateOf(false) }
     var videoRotationDeg by remember { mutableIntStateOf(0) }
-    var audioOnly by remember { mutableStateOf(queue.startAudioOnly) }
+    var audioOnly by remember { mutableStateOf(queue.startAudioOnly && !isVaultItem) }
     val latestAudioOnly by rememberUpdatedState(audioOnly)
 
     var softwareFallback by remember { mutableStateOf(true) }
     var fastLavcDecode by remember { mutableStateOf(true) }
-    var eqEnabled by remember { mutableStateOf(false) }
-    var eqPreampDb by remember { mutableFloatStateOf(0f) }
-    var eqBandsDb by remember { mutableStateOf(List(10) { 0f }) }
-    var picBrightness by remember { mutableIntStateOf(0) }
-    var picContrast by remember { mutableIntStateOf(0) }
-    var picSaturation by remember { mutableIntStateOf(0) }
-    var picGamma by remember { mutableIntStateOf(0) }
-    var picSharpness by remember { mutableIntStateOf(0) }
-    var deinterlaceMode by remember { mutableStateOf("no") }
+    var eqEnabled by remember { mutableStateOf(settings.eqEnabled) }
+    var eqPreampDb by remember { mutableFloatStateOf(settings.eqPreampDb) }
+    var eqBandsDb by remember {
+        mutableStateOf(
+            if (settings.eqBandsDb.size == 10) settings.eqBandsDb else List(10) { 0f }
+        )
+    }
+    var loudnessNorm by remember { mutableStateOf(settings.loudnessNormalization) }
+    var picBrightness by remember { mutableIntStateOf(settings.picBrightness) }
+    var picContrast by remember { mutableIntStateOf(settings.picContrast) }
+    var picSaturation by remember { mutableIntStateOf(settings.picSaturation) }
+    var picGamma by remember { mutableIntStateOf(settings.picGamma) }
+    var picSharpness by remember { mutableIntStateOf(settings.picSharpness) }
+    var deinterlaceMode by remember { mutableStateOf(settings.deinterlaceMode) }
 
     var showStartOverPill by remember(currentVideo.uri) {
         mutableStateOf(
@@ -278,13 +295,39 @@ fun PlayerScreen(
     }
     val latestBrightness by rememberUpdatedState(currentBrightness)
 
+    var pausedByAudioFocus by remember { mutableStateOf(false) }
+    var volumeBeforeDuck by remember { mutableStateOf<Int?>(null) }
+
     val audioFocusListener = remember {
         AudioManager.OnAudioFocusChangeListener { focusChange ->
             when (focusChange) {
-                AudioManager.AUDIOFOCUS_LOSS,
-                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                AudioManager.AUDIOFOCUS_LOSS -> {
+                    pausedByAudioFocus = false
+                    volumeBeforeDuck = null
                     mpvView.setPaused(true)
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                    if (!mpvView.playbackState.value.isPaused && !mpvView.playbackState.value.isCompleted) {
+                        pausedByAudioFocus = true
+                        mpvView.setPaused(true)
+                    }
+                }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                    if (volumeBeforeDuck == null) {
+                        val currentVol = mpvView.playbackState.value.mpvVolume
+                        volumeBeforeDuck = currentVol
+                        mpvView.setMpvVolume((currentVol * 0.25f).toInt().coerceAtLeast(10))
+                    }
+                }
+                AudioManager.AUDIOFOCUS_GAIN -> {
+                    volumeBeforeDuck?.let { orig ->
+                        mpvView.setMpvVolume(orig)
+                        volumeBeforeDuck = null
+                    }
+                    if (pausedByAudioFocus) {
+                        pausedByAudioFocus = false
+                        mpvView.setPaused(false)
+                    }
                 }
             }
         }
@@ -346,6 +389,11 @@ fun PlayerScreen(
     }
 
     fun toggleAudioOnlyMode(closeSheet: Boolean = false) {
+        if (isVaultItem) {
+            hudState.showBadge("Background play blocked for Vault videos")
+            if (closeSheet) activeSheet = ActivePlayerSheet.NONE
+            return
+        }
         val next = !audioOnly
         audioOnly = next
         if (next) {
@@ -552,8 +600,8 @@ fun PlayerScreen(
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             PipHelper.disableAutoPipIfSupported(activity)
             if (latestRememberBrightness) latestOnSaveBrightness(latestBrightness)
-            if (!isVaultItem && activeWatchSeconds >= 30) {
-                latestOnLogWatchMinutes(1)
+            if (!isVaultItem && activeWatchSeconds > 0) {
+                latestOnLogWatchSeconds(activeWatchSeconds)
                 activeWatchSeconds = 0
             }
             saveCurrentProgress(force = true)
@@ -584,6 +632,10 @@ fun PlayerScreen(
             override fun onPrevious() {
                 saveCurrentProgress(force = true)
                 latestOnPreviousVideo()
+            }
+
+            override fun onSeekTo(positionMs: Long) {
+                mpvView.seekTo((positionMs / 1000.0).coerceAtLeast(0.0))
             }
 
             override fun onStopFromNotification() {
@@ -646,11 +698,12 @@ fun PlayerScreen(
         }
     }
 
-    // Pause playback and persist progress when app moves to background (unless in PiP, Background Audio, or Audio-Only mode)
+    // Pause playback and persist progress when app moves to background (unless in PiP or explicitly minimized/audio-only non-vault mode)
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP && !latestIsInPipMode) {
-                if (!latestBackgroundAudio && !latestAudioOnly) {
+                val allowBackground = !latestIsVaultItem && (latestAudioOnly || latestIsMinimized)
+                if (!allowBackground) {
                     mpvView.setPaused(true)
                 }
                 saveCurrentProgress(force = true)
@@ -675,11 +728,51 @@ fun PlayerScreen(
         onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
 
-    LaunchedEffect(queue.playbackSessionId) {
-        audioOnly = queue.startAudioOnly
-        if (queue.startAudioOnly) {
+    LaunchedEffect(queue.playbackSessionId, isVaultItem) {
+        val allowAudioOnly = queue.startAudioOnly && !isVaultItem
+        audioOnly = allowAudioOnly
+        if (allowAudioOnly) {
             ensureNotificationPermissionIfNeeded()
         }
+    }
+
+    // Apply persisted audio/video filters, rotation, mirror, and native subtitle styling
+    LaunchedEffect(mpvView) {
+        mpvView.setAudioFilters(eqEnabled, eqPreampDb, eqBandsDb, loudnessNorm)
+        mpvView.setDeinterlace(deinterlaceMode)
+        mpvView.setPictureFilters(picBrightness, picContrast, picSaturation, picGamma, picSharpness)
+    }
+
+    LaunchedEffect(videoRotationDeg, mirrorFlip) {
+        mpvView.setVideoRotate(videoRotationDeg)
+        mpvView.setHorizontalFlip(mirrorFlip)
+    }
+
+    LaunchedEffect(isMinimized, audioOnly) {
+        mpvView.setVideoOutputEnabled(!isMinimized && !audioOnly)
+    }
+
+    LaunchedEffect(
+        settings.subtitleFontSize,
+        settings.subtitlePosition,
+        settings.subtitleColorHex,
+        settings.subtitleBold,
+        settings.subtitleOutlineDp,
+        settings.subtitleDropShadow,
+        settings.subtitleBoxOpacity,
+        settings.subtitleBottomMarginDp
+    ) {
+        mpvView.setSubtitleStyle(
+            fontSizeSp = settings.subtitleFontSize,
+            positionPercent = settings.subtitlePosition,
+            colorHex = settings.subtitleColorHex,
+            bold = settings.subtitleBold,
+            outlineDp = settings.subtitleOutlineDp,
+            dropShadow = settings.subtitleDropShadow,
+            boxOpacity = settings.subtitleBoxOpacity,
+            bottomMarginDp = settings.subtitleBottomMarginDp,
+            assOverride = false
+        )
     }
 
     val activeVideoWidth = playbackState.stats.width.takeIf { it > 0 } ?: currentVideo.width
@@ -701,11 +794,7 @@ fun PlayerScreen(
         )
     }
 
-    val shouldRunPlaybackService = !isInPipMode && (
-        audioOnly ||
-            isMinimized ||
-            (settings.backgroundAudio && !isVaultItem && playbackState.isFileLoaded && !playbackState.isCompleted)
-        )
+    val shouldRunPlaybackService = !isVaultItem && !isInPipMode && (audioOnly || isMinimized)
 
     LaunchedEffect(
         shouldRunPlaybackService,
@@ -988,19 +1077,27 @@ fun PlayerScreen(
     ) {
         if (isVaultItem || !playbackState.isFileLoaded || playbackState.tracks.isEmpty()) return@LaunchedEffect
         if (appliedSavedTracksForUri || manualTrackOverrideForUri) return@LaunchedEffect
-        appliedSavedTracksForUri = true
         val savedAudioId = onGetSavedAudioTrackId(currentVideo.uri)
-        if (savedAudioId != null && (savedAudioId == -1 || playbackState.tracks.any { it.type == "audio" && it.id == savedAudioId })) {
+        val audioReady = savedAudioId == null ||
+            savedAudioId == -1 ||
+            playbackState.tracks.any { it.type == "audio" && it.id == savedAudioId }
+        if (savedAudioId != null && audioReady) {
             mpvView.selectAudioTrack(savedAudioId)
         }
         val savedSubId = onGetSavedSubtitleTrackId(currentVideo.uri)
-        if (savedSubId != null && (savedSubId == -1 || playbackState.tracks.any { it.type == "sub" && it.id == savedSubId })) {
+        val subReady = savedSubId == null ||
+            savedSubId == -1 ||
+            playbackState.tracks.any { it.type == "sub" && it.id == savedSubId }
+        if (savedSubId != null && subReady) {
             mpvView.selectSubtitleTrack(savedSubId)
+        }
+        if (audioReady && subReady) {
+            appliedSavedTracksForUri = true
         }
     }
 
     var autoLoadedSubForUri by remember(currentVideo.uri) { mutableStateOf(false) }
-    LaunchedEffect(currentVideo.uri, playbackState.isFileLoaded, settings.autoLoadSubtitles) {
+    LaunchedEffect(currentVideo.uri, playbackState.isFileLoaded, settings.autoLoadSubtitles, settings.preferredSubLang) {
         if (isVaultItem || !settings.autoLoadSubtitles || !playbackState.isFileLoaded || autoLoadedSubForUri) {
             return@LaunchedEffect
         }
@@ -1010,8 +1107,17 @@ fun PlayerScreen(
         }
         val videoUri = runCatching { Uri.parse(currentVideo.uri) }.getOrNull() ?: return@LaunchedEffect
         val subExtensions = setOf("srt", "ass", "ssa", "vtt", "sub")
-        val candidateSubUris = withContext(Dispatchers.IO) {
-            val found = mutableListOf<Uri>()
+        val langHints = when (settings.preferredSubLang.lowercase()) {
+            "english" -> listOf(".en.", ".eng.", "english")
+            "urdu" -> listOf(".ur.", ".urd.", "urdu")
+            "hindi" -> listOf(".hi.", ".hin.", "hindi")
+            "arabic" -> listOf(".ar.", ".ara.", "arabic")
+            "spanish" -> listOf(".es.", ".spa.", "spanish")
+            "french" -> listOf(".fr.", ".fre.", ".fra.", "french")
+            else -> emptyList()
+        }
+        val bestSubUri = withContext(Dispatchers.IO) {
+            val found = mutableListOf<Pair<String, Uri>>()
             when {
                 videoUri.scheme.equals("file", ignoreCase = true) -> {
                     val videoFile = videoUri.path?.let(::File)
@@ -1025,8 +1131,34 @@ fun PlayerScreen(
                                     (file.nameWithoutExtension.equals(baseName, ignoreCase = true) ||
                                         file.nameWithoutExtension.startsWith("$baseName.", ignoreCase = true))
                             }
-                            ?.sortedBy { it.name.length }
-                            ?.forEach { found.add(Uri.fromFile(it)) }
+                            ?.forEach { found.add(it.name to Uri.fromFile(it)) }
+                    }
+                }
+                currentVideo.folderUri?.startsWith("mediastore://") == true ||
+                    videoUri.authority.equals(MediaStore.AUTHORITY, ignoreCase = true) -> {
+                    val diskPath = runCatching {
+                        context.contentResolver.query(
+                            videoUri,
+                            arrayOf(MediaStore.Video.Media.DATA),
+                            null,
+                            null,
+                            null
+                        )?.use { c ->
+                            if (c.moveToFirst()) c.getString(0) else null
+                        }
+                    }.getOrNull()
+                    val videoFile = diskPath?.takeIf { it.isNotBlank() }?.let(::File)
+                    val parent = videoFile?.parentFile
+                    if (videoFile != null && parent != null && parent.isDirectory && parent.canRead()) {
+                        val baseName = videoFile.nameWithoutExtension
+                        parent.listFiles()
+                            ?.filter { file ->
+                                file.isFile &&
+                                    file.extension.lowercase() in subExtensions &&
+                                    (file.nameWithoutExtension.equals(baseName, ignoreCase = true) ||
+                                        file.nameWithoutExtension.startsWith("$baseName.", ignoreCase = true))
+                            }
+                            ?.forEach { found.add(it.name to Uri.fromFile(it)) }
                     }
                 }
                 currentVideo.folderUri?.startsWith("content://") == true -> {
@@ -1048,21 +1180,22 @@ fun PlayerScreen(
                                     (stem.equals(baseName, ignoreCase = true) ||
                                         stem.startsWith("$baseName.", ignoreCase = true))
                             }
-                            .sortedBy { it.name?.length ?: Int.MAX_VALUE }
-                            .forEach { found.add(it.uri) }
+                            .forEach { found.add(it.name.orEmpty() to it.uri) }
                     }
                 }
             }
-            found
+            if (found.isEmpty()) null
+            else {
+                found.sortedWith(
+                    compareByDescending<Pair<String, Uri>> { (name, _) ->
+                        val lower = name.lowercase()
+                        langHints.any { hint -> lower.contains(hint) }
+                    }.thenBy { (name, _) -> name.length }
+                ).first().second
+            }
         }
-        candidateSubUris.forEach { subUri ->
-            mpvView.addExternalSubtitle(subUri)
-        }
-    }
-
-    LaunchedEffect(currentVideo.uri) {
-        if (mpvView.playbackState.value.mpvVolume > 100) {
-            mpvView.setMpvVolume(100)
+        if (bestSubUri != null) {
+            mpvView.addExternalSubtitle(bestSubUri)
         }
     }
 
@@ -1087,10 +1220,10 @@ fun PlayerScreen(
             if (elapsedSinceProgress >= 5000L) {
                 elapsedSinceProgress -= 5000L
                 activeWatchSeconds += 5
-                if (activeWatchSeconds >= 60) {
-                    val mins = activeWatchSeconds / 60
-                    activeWatchSeconds %= 60
-                    if (!isVaultItem) latestOnLogWatchMinutes(mins)
+                if (activeWatchSeconds >= 15) {
+                    val secs = activeWatchSeconds
+                    activeWatchSeconds = 0
+                    if (!isVaultItem) latestOnLogWatchSeconds(secs)
                 }
             }
         }
@@ -1166,15 +1299,13 @@ fun PlayerScreen(
                 .fillMaxSize()
                 .graphicsLayer {
                     if (!isMinimized && !isInPipMode) {
-                        scaleX = videoScale * (if (mirrorFlip) -1f else 1f)
+                        scaleX = videoScale
                         scaleY = videoScale
-                        rotationZ = videoRotationDeg.toFloat()
                         translationX = videoOffset.x
                         translationY = videoOffset.y
                     } else {
                         scaleX = 1f
                         scaleY = 1f
-                        rotationZ = 0f
                         translationX = 0f
                         translationY = 0f
                     }
@@ -1245,6 +1376,7 @@ fun PlayerScreen(
             } else null,
             onSaveOffset = onSubOffsetChange,
             onSaveFontSize = onSubSizeChange,
+            nativeRenderingActive = true,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -1255,15 +1387,55 @@ fun PlayerScreen(
                 modifier = Modifier.align(Alignment.Center).size(44.dp)
             )
         } else if (!playbackState.errorMessage.isNullOrBlank() && !isInPipMode) {
-            Text(
-                text = playbackState.errorMessage.orEmpty(),
-                style = MaterialTheme.typography.bodyMedium,
-                color = InkPrimary,
-                textAlign = TextAlign.Center,
+            Column(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(horizontal = 28.dp)
-            )
+                    .padding(horizontal = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    text = playbackState.errorMessage.orEmpty(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = InkPrimary,
+                    textAlign = TextAlign.Center
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = {
+                            mpvView.loadMedia(
+                                currentVideo.uri,
+                                startPositionSec = mpvView.positionSec.value.coerceAtLeast(0.0),
+                                startDetachedAudio = isMinimized || audioOnly
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = accentColor),
+                        modifier = Modifier.testTag("player_error_retry_button")
+                    ) {
+                        Text("Retry")
+                    }
+                    if (queue.hasNext) {
+                        OutlinedButton(
+                            onClick = {
+                                saveCurrentProgress(force = true)
+                                onNextVideo()
+                            },
+                            modifier = Modifier.testTag("player_error_next_button")
+                        ) {
+                            Text("Next Video", color = InkPrimary)
+                        }
+                    }
+                    TextButton(
+                        onClick = ::exitSafely,
+                        modifier = Modifier.testTag("player_error_close_button")
+                    ) {
+                        Text("Close", color = InkSecondary)
+                    }
+                }
+            }
         }
 
         val activeTransportOffsetX = if (isCustomizingHud) {
@@ -1479,6 +1651,7 @@ fun PlayerScreen(
             activeSheet = activeSheet,
             video = currentVideo,
             playbackState = playbackState,
+            positionSecFlow = mpvView.positionSec,
             currentPosMs = (mpvView.positionSec.value * 1000.0).toLong(),
             settings = settings,
             accentColor = accentColor,
@@ -1493,6 +1666,7 @@ fun PlayerScreen(
             eqEnabled = eqEnabled,
             eqPreampDb = eqPreampDb,
             eqBandsDb = eqBandsDb,
+            loudnessNorm = loudnessNorm,
             picBrightness = picBrightness,
             picContrast = picContrast,
             picSaturation = picSaturation,
@@ -1545,24 +1719,38 @@ fun PlayerScreen(
             onMpvVolumeChange = { mpvView.setMpvVolume(it) },
             onEqEnabledChange = {
                 eqEnabled = it
-                mpvView.setEqualizer(it, eqPreampDb, eqBandsDb)
+                mpvView.setAudioFilters(it, eqPreampDb, eqBandsDb, loudnessNorm)
+                onSaveEqSettings(it, eqPreampDb, eqBandsDb)
+            },
+            onLoudnessNormChange = {
+                loudnessNorm = it
+                mpvView.setAudioFilters(eqEnabled, eqPreampDb, eqBandsDb, it)
+                onSaveLoudnessNormalization(it)
             },
             onEqPreampChange = {
                 eqPreampDb = it
-                if (eqEnabled) mpvView.setEqualizer(true, it, eqBandsDb)
+                mpvView.setAudioFilters(eqEnabled, it, eqBandsDb, loudnessNorm)
+                onSaveEqSettings(eqEnabled, it, eqBandsDb)
             },
             onEqBandChange = { idx, gain ->
                 val updated = eqBandsDb.toMutableList().also { list ->
                     if (idx in list.indices) list[idx] = gain
                 }
                 eqBandsDb = updated
-                if (eqEnabled) mpvView.setEqualizer(true, eqPreampDb, updated)
+                mpvView.setAudioFilters(eqEnabled, eqPreampDb, updated, loudnessNorm)
+                onSaveEqSettings(eqEnabled, eqPreampDb, updated)
             },
-            onEqPresetApply = { preamp, bands ->
+            onEqPresetApply = { preamp, bands, isReset ->
                 eqPreampDb = preamp
                 eqBandsDb = bands
-                eqEnabled = preamp != 0f || bands.any { abs(it) >= 0.1f }
-                mpvView.setEqualizer(eqEnabled, preamp, bands)
+                if (isReset) {
+                    eqEnabled = false
+                    mpvView.setMpvVolume(100)
+                } else if (preamp != 0f || bands.any { abs(it) >= 0.1f }) {
+                    eqEnabled = true
+                }
+                mpvView.setAudioFilters(eqEnabled, preamp, bands, loudnessNorm)
+                onSaveEqSettings(eqEnabled, preamp, bands)
             },
             onSelectSubtitleTrack = { id ->
                 manualTrackOverrideForUri = true
@@ -1598,7 +1786,10 @@ fun PlayerScreen(
             },
             onSelectRotation = { videoRotationDeg = it },
             onToggleMirror = { mirrorFlip = it },
-            onToggleNightMode = { nightMode = it },
+            onToggleNightMode = {
+                nightMode = it
+                onSaveNightMode(it)
+            },
             onPicValuesChange = { b, c, s, g, sh ->
                 picBrightness = b
                 picContrast = c
@@ -1614,6 +1805,7 @@ fun PlayerScreen(
                 }
                 deinterlaceMode = next
                 mpvView.setDeinterlace(next)
+                onSaveDeinterlaceMode(next)
             },
             onApplyPictureFilters = {
                 mpvView.setPictureFilters(
@@ -1623,9 +1815,12 @@ fun PlayerScreen(
                     gamma = picGamma,
                     sharpness = picSharpness
                 )
+                onSavePictureFilters(picBrightness, picContrast, picSaturation, picGamma, picSharpness)
                 hudState.showBadge("Filters applied")
             },
             onResetPicture = {
+                videoScale = 1f
+                videoOffset = Offset.Zero
                 videoRotationDeg = 0
                 mirrorFlip = false
                 nightMode = false
@@ -1635,8 +1830,13 @@ fun PlayerScreen(
                 picGamma = 0
                 picSharpness = 0
                 deinterlaceMode = "no"
+                mpvView.setVideoRotate(0)
+                mpvView.setHorizontalFlip(false)
                 mpvView.setPictureFilters(0, 0, 0, 0, 0)
                 mpvView.setDeinterlace("no")
+                onSaveNightMode(false)
+                onSaveDeinterlaceMode("no")
+                onSavePictureFilters(0, 0, 0, 0, 0)
             },
             onToggleAudioOnly = {
                 toggleAudioOnlyMode(closeSheet = true)
@@ -1933,11 +2133,11 @@ private fun saveBitmapToMediaStore(context: Context, bitmap: Bitmap, title: Stri
     }.getOrDefault(false)
 }
 
-private fun isVaultPlaybackUri(uriString: String): Boolean =
-    uriString.contains("/vault_play/") || uriString.contains(".vault/")
+private fun isVaultPlaybackUri(context: Context, uriString: String): Boolean =
+    VaultContentProvider.isVaultUri(uriString, context.packageName)
 
 private fun resolveSafeShareUri(context: Context, uriString: String): Uri? {
-    if (isVaultPlaybackUri(uriString)) return null
+    if (isVaultPlaybackUri(context, uriString)) return null
     val parsed = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
     if (parsed.scheme.equals("content", ignoreCase = true)) return parsed
     if (parsed.scheme.equals("file", ignoreCase = true)) {

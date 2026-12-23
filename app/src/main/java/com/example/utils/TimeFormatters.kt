@@ -23,6 +23,19 @@ fun formatSignedDeltaSeconds(deltaSec: Double): String {
     return "$sign${formatDurationSeconds(abs(deltaSec))}"
 }
 
+fun formatLockoutSeconds(totalSeconds: Int): String {
+    val sec = totalSeconds.coerceAtLeast(0)
+    val h = sec / 3600
+    val m = (sec % 3600) / 60
+    val s = sec % 60
+    return when {
+        h > 0 && m > 0 -> "${h}h ${m}m"
+        h > 0 -> "${h}h"
+        m > 0 -> "${m}m ${s.toString().padStart(2, '0')}s"
+        else -> "${s}s"
+    }
+}
+
 fun formatFileSize(bytes: Long): String {
     if (bytes <= 0L) return "—"
     val kb = bytes / 1024.0

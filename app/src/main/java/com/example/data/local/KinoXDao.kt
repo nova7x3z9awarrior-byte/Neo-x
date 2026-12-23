@@ -125,9 +125,10 @@ interface KinoXDao {
     // Playlists
     @Query(
         """
-        SELECT p.id, p.name, p.createdAt, COUNT(pv.videoUri) AS videoCount
+        SELECT p.id, p.name, p.createdAt, COUNT(v.uri) AS videoCount
         FROM playlists p
         LEFT JOIN playlist_videos pv ON p.id = pv.playlistId
+        LEFT JOIN videos v ON v.uri = pv.videoUri
         GROUP BY p.id
         ORDER BY p.createdAt DESC
         """

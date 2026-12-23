@@ -147,7 +147,6 @@ class KinoXMpvView @JvmOverloads constructor(
         mpv.setOptionString("opengl-es", "yes")
         mpv.setOptionString("gpu-sw", "yes")
         mpv.setOptionString("gpu-debug", "no")
-        mpv.setOptionString("gpu-dumb-mode", "yes")
         mpv.setOptionString("opengl-pbo", "no")
         mpv.setOptionString("interpolation", "no")
         mpv.setOptionString("scale", "bilinear")
@@ -164,7 +163,6 @@ class KinoXMpvView @JvmOverloads constructor(
         mpv.setOptionString("vd-lavc-threads", "0")
         mpv.setOptionString("vd-lavc-fast", "yes")
         mpv.setOptionString("vd-lavc-framedrop", "nonref")
-        mpv.setOptionString("vd-lavc-skiploopfilter", "nonref")
         mpv.setOptionString("hr-seek", "no")
         mpv.setOptionString("hr-seek-framedrop", "yes")
         // Audio low-latency output
@@ -181,7 +179,8 @@ class KinoXMpvView @JvmOverloads constructor(
         // Subtitles & misc
         mpv.setOptionString("keep-open", "yes")
         mpv.setOptionString("save-position-on-quit", "no")
-        mpv.setOptionString("sub-auto", if (initialAutoLoadSubtitles) "fuzzy" else "no")
+        // Manual loader in PlayerScreen avoids duplicate tracks across file:// and MediaStore URIs
+        mpv.setOptionString("sub-auto", "no")
         val subCodepage = when (initialSubtitleEncoding.uppercase()) {
             "WINDOWS-1256" -> "cp1256"
             "ISO-8859-1" -> "iso-8859-1"
@@ -216,13 +215,16 @@ class KinoXMpvView @JvmOverloads constructor(
 
     override fun postInitOptions() {
         mpv.setPropertyDouble("speed", initialSpeed.toDouble())
-        // Keep mpv parsing embedded/external .srt/.ass/.vtt cues into sub-text while
-        // rendering cleanly through our custom Compose SubtitleOverlayView with zero double text
-        mpv.setPropertyString("sub-color", "#00000000")
-        mpv.setPropertyString("sub-border-color", "#00000000")
+        // Render subtitles natively in libmpv so styled ASS/SSA and bitmap PGS/VobSub/DVD subs display properly
+        mpv.setPropertyString("sub-ass-override", "no")
+        mpv.setPropertyString("sub-color", initialSubColor)
+        mpv.setPropertyString("sub-border-color", "#FF000000")
         mpv.setPropertyString("sub-back-color", "#00000000")
-        mpv.setPropertyString("sub-border-size", "0")
-        mpv.setPropertyString("sub-shadow-offset", "0")
+        mpv.setPropertyString("sub-bold", if (initialSubBold) "yes" else "no")
+        mpv.setPropertyInt("sub-font-size", initialSubSize.coerceIn(16, 80))
+        mpv.setPropertyInt("sub-pos", initialSubPos.coerceIn(10, 100))
+        mpv.setPropertyString("sub-border-size", "2")
+        mpv.setPropertyString("sub-shadow-offset", "1")
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -679,7 +681,78 @@ class KinoXMpvView @JvmOverloads constructor(
 
     fun setSubtitleStyling(fontSize: Int, position: Int, colorHex: String, bold: Boolean) {
         if (!isEngineInitialized || isDestroyed) return
-        _playbackState.update { it.copy(subFontSize = fontSize, subPosition = position) }
+        val clampedSize = fontSize.coerceIn(16, 80)
+        val clampedPos = position.coerceIn(10, 100)
+        withMpv {
+            mpv.setPropertyInt("sub-font-size", clampedSize)
+            mpv.setPropertyInt("sub-pos", clampedPos)
+            mpv.setPropertyString("sub-color", colorHex)
+            mpv.setPropertyString("sub-bold", if (bold) "yes" else "no")
+        }
+        _playbackState.update { it.copy(subFontSize = clampedSize, subPosition = clampedPos) }
+    }
+
+    fun setSubtitleStyle(
+        fontSizeSp: Int,
+        positionPercent: Int,
+        colorHex: String,
+        bold: Boolean,
+        outlineDp: Float,
+        dropShadow: Boolean,
+        boxOpacity: Float,
+        bottomMarginDp: Int,
+        assOverride: Boolean = false
+    ) {
+        if (!isEngineInitialized || isDestroyed) return
+        val mpvFontSize = (fontSizeSp * 2.1f).toInt().coerceIn(20, 100)
+        val pos = positionPercent.coerceIn(10, 100)
+        val backAlpha = (boxOpacity.coerceIn(0f, 1f) * 255f).toInt()
+        val backHex = String.format(Locale.US, "#%02X000000", backAlpha)
+        val borderSize = (outlineDp * 1.4f).coerceIn(0f, 8f).toDouble()
+        val shadowOffset = if (dropShadow) 1.5 else 0.0
+        val marginY = (bottomMarginDp * 0.9f).toInt().coerceIn(0, 120)
+        withMpv {
+            mpv.setPropertyString("sub-ass-override", if (assOverride) "force" else "no")
+            mpv.setPropertyInt("sub-font-size", mpvFontSize)
+            mpv.setPropertyInt("sub-pos", pos)
+            mpv.setPropertyString("sub-color", colorHex)
+            mpv.setPropertyString("sub-bold", if (bold) "yes" else "no")
+            mpv.setPropertyString("sub-back-color", backHex)
+            mpv.setPropertyDouble("sub-border-size", borderSize)
+            mpv.setPropertyString("sub-border-color", if (borderSize > 0.05) "#FF000000" else "#00000000")
+            mpv.setPropertyDouble("sub-shadow-offset", shadowOffset)
+            mpv.setPropertyInt("sub-margin-y", marginY)
+        }
+        _playbackState.update { it.copy(subFontSize = mpvFontSize, subPosition = pos) }
+    }
+
+    fun setVideoRotate(degrees: Int) {
+        if (!isEngineInitialized || isDestroyed) return
+        val normalized = ((degrees % 360) + 360) % 360
+        withMpv {
+            mpv.setPropertyInt("video-rotate", normalized)
+        }
+    }
+
+    fun setHorizontalFlip(enabled: Boolean) {
+        if (!isEngineInitialized || isDestroyed) return
+        withMpv {
+            mpv.setPropertyString("vf", if (enabled) "hflip" else "")
+        }
+    }
+
+    fun setVideoOutputEnabled(enabled: Boolean) {
+        if (!isEngineInitialized || isDestroyed) return
+        synchronized(mpvLock) {
+            if (!isEngineInitialized || isDestroyed) return
+            runCatching {
+                if (enabled && isSurfaceAttached) {
+                    mpv.setPropertyString("vo", "gpu")
+                } else {
+                    mpv.setPropertyString("vo", "null")
+                }
+            }
+        }
     }
 
     fun setSoftwareFallback(enabled: Boolean) {
@@ -712,26 +785,36 @@ class KinoXMpvView @JvmOverloads constructor(
     }
 
     fun setEqualizer(enabled: Boolean, preampDb: Float, bandsDb: List<Float>) {
+        setAudioFilters(enabled, preampDb, bandsDb, loudnessNormalization = false)
+    }
+
+    fun setAudioFilters(
+        eqEnabled: Boolean,
+        preampDb: Float,
+        bandsDb: List<Float>,
+        loudnessNormalization: Boolean
+    ) {
         withMpv {
-            if (!enabled || (preampDb == 0f && bandsDb.all { abs(it) < 0.1f })) {
-                mpv.setPropertyString("af", "")
-                return@withMpv
-            }
             val freqs = listOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
             val filters = buildList {
-                if (abs(preampDb) >= 0.1f) {
-                    add(String.format(java.util.Locale.US, "volume=%.1fdB", preampDb.coerceIn(-20f, 20f)))
+                if (loudnessNormalization) {
+                    add("dynaudnorm=f=150:g=15:p=0.9")
                 }
-                bandsDb.take(10).forEachIndexed { idx, gain ->
-                    if (abs(gain) >= 0.1f) {
-                        add(
-                            String.format(
-                                java.util.Locale.US,
-                                "equalizer=f=%d:width_type=o:width=1:g=%.1f",
-                                freqs[idx],
-                                gain.coerceIn(-20f, 20f)
+                if (eqEnabled) {
+                    if (abs(preampDb) >= 0.1f) {
+                        add(String.format(java.util.Locale.US, "volume=%.1fdB", preampDb.coerceIn(-20f, 20f)))
+                    }
+                    bandsDb.take(10).forEachIndexed { idx, gain ->
+                        if (abs(gain) >= 0.1f) {
+                            add(
+                                String.format(
+                                    java.util.Locale.US,
+                                    "equalizer=f=%d:width_type=o:width=1:g=%.1f",
+                                    freqs[idx],
+                                    gain.coerceIn(-20f, 20f)
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }

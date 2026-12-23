@@ -64,5 +64,23 @@ class VaultContentProvider : ContentProvider() {
 
         fun buildUri(packageName: String, itemId: String): Uri =
             Uri.parse("content://$packageName.vault/$itemId")
+
+        fun isVaultUri(uriString: String?, packageName: String? = null): Boolean {
+            if (uriString.isNullOrBlank()) return false
+            val parsed = runCatching { Uri.parse(uriString) }.getOrNull() ?: return false
+            return isVaultUri(parsed, packageName)
+        }
+
+        fun isVaultUri(uri: Uri?, packageName: String? = null): Boolean {
+            if (uri == null) return false
+            if (!uri.scheme.equals("content", ignoreCase = true)) return false
+            val auth = uri.authority?.lowercase().orEmpty()
+            if (auth.isBlank()) return false
+            return if (!packageName.isNullOrBlank()) {
+                auth == "${packageName.lowercase()}.vault"
+            } else {
+                auth.endsWith(".vault")
+            }
+        }
     }
 }

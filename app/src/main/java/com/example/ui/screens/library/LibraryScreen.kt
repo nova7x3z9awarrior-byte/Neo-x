@@ -44,7 +44,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -101,6 +100,7 @@ import com.example.ui.theme.NexaFolderLockIcon
 import com.example.ui.theme.NexaPlayTriangleIcon
 import com.example.ui.theme.NexaSearchIcon
 import com.example.ui.theme.NexaSelectAllIcon
+import com.example.ui.theme.NexaSettingsGearIcon
 import com.example.ui.theme.NexaShareIcon
 import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.NexaTrashIcon
@@ -287,19 +287,16 @@ fun LibraryScreen(
             selectedFolder != null -> {
                 val latest = folderVideos.filter { it.lastPlayedAt > 0L || it.lastPositionMs > 0L }
                     .maxByOrNull { maxOf(it.lastPlayedAt, if (it.lastPositionMs > 0L) 1L else 0L) }
-                    ?: folderVideos.firstOrNull()
                 latest?.let { it to folderVideos }
             }
             selectedPlaylist != null -> {
                 val latest = selectedPlaylistVideos.filter { it.lastPlayedAt > 0L || it.lastPositionMs > 0L }
                     .maxByOrNull { maxOf(it.lastPlayedAt, if (it.lastPositionMs > 0L) 1L else 0L) }
-                    ?: selectedPlaylistVideos.firstOrNull()
                 latest?.let { it to selectedPlaylistVideos }
             }
             activeQuickFilter != null && activeQuickFilter != HomeQuickFilter.PLAYLISTS -> {
                 val latest = currentVisibleVideos.filter { it.lastPlayedAt > 0L || it.lastPositionMs > 0L }
                     .maxByOrNull { maxOf(it.lastPlayedAt, if (it.lastPositionMs > 0L) 1L else 0L) }
-                    ?: currentVisibleVideos.firstOrNull()
                 latest?.let { it to currentVisibleVideos }
             }
             else -> lastPlayedVideo?.let { it to (if (allVideos.isNotEmpty()) allVideos else rawVideos) }
@@ -849,28 +846,11 @@ fun LibraryScreen(
                                     }
                                     DropdownMenuItem(
                                         leadingIcon = {
-                                            NexaShareIcon(
+                                            NexaSettingsGearIcon(
                                                 tint = palette.inkSilver,
-                                                modifier = Modifier.size(20.dp)
+                                                modifier = Modifier.size(19.dp)
                                             )
                                         },
-                                        text = { Text("Share App", fontFamily = InterFamily, color = palette.inkPrimary) },
-                                        onClick = {
-                                            topMenuExpanded = false
-                                            runCatching {
-                                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                    type = "text/plain"
-                                                    putExtra(Intent.EXTRA_SUBJECT, "KinoX")
-                                                    putExtra(Intent.EXTRA_TEXT, "Check out KinoX — a fast, modern video player with Private Vault.")
-                                                }
-                                                context.startActivity(Intent.createChooser(shareIntent, "Share"))
-                                            }.onFailure {
-                                                Toast.makeText(context, "Share is not available on this device", Toast.LENGTH_SHORT).show()
-                                            }
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null, tint = palette.inkSilver) },
                                         text = { Text("Player Settings", fontFamily = InterFamily, color = palette.inkPrimary) },
                                         onClick = {
                                             topMenuExpanded = false
@@ -1479,7 +1459,7 @@ fun LibraryScreen(
                     if (isSubScreen) {
                         Modifier
                             .windowInsetsPadding(WindowInsets.navigationBars)
-                            .padding(end = 20.dp, bottom = 77.dp)
+                            .padding(end = 20.dp, bottom = 47.dp)
                     } else {
                         Modifier.padding(end = 20.dp, bottom = 16.dp)
                     }

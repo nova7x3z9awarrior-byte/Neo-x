@@ -209,7 +209,7 @@ fun NexaQuickFilterIcon(
 }
 
 /**
- * Crisp outlined settings gear matching HTML Me card & dropdown menu SVG.
+ * Sleek modern rounded 6-lobe outlined settings gear matching Nexa icon stroke weight.
  */
 @Composable
 fun NexaSettingsGearIcon(
@@ -219,22 +219,73 @@ fun NexaSettingsGearIcon(
     Canvas(modifier = modifier) {
         val sx = size.width / 24f
         val sy = size.height / 24f
-        val stroke = 2.0f * sx
+        val cx = 12f
+        val cy = 12f
+        val stroke = 1.85f * sx
         val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawCircle(color = tint, radius = 3.2f * sx, center = Offset(12f * sx, 12f * sy), style = style)
-        drawCircle(color = tint, radius = 7.4f * sx, center = Offset(12f * sx, 12f * sy), style = Stroke(width = 1.85f * sx))
-        for (i in 0 until 8) {
-            val angle = Math.toRadians(i * 45.0)
-            val cos = kotlin.math.cos(angle).toFloat()
-            val sin = kotlin.math.sin(angle).toFloat()
-            drawLine(
-                color = tint,
-                start = Offset((12f + 7.4f * cos) * sx, (12f + 7.4f * sin) * sy),
-                end = Offset((12f + 10.2f * cos) * sx, (12f + 10.2f * sin) * sy),
-                strokeWidth = 2.3f * sx,
-                cap = StrokeCap.Round
+
+        fun polar(deg: Double, radius: Float): Offset {
+            val rad = Math.toRadians(deg)
+            return Offset(
+                x = (cx + radius * kotlin.math.cos(rad).toFloat()) * sx,
+                y = (cy + radius * kotlin.math.sin(rad).toFloat()) * sy
             )
         }
+
+        val rIn = 7.35f
+        val rMid = 8.65f
+        val rOut = 9.95f
+        val gearPath = Path().apply {
+            for (i in 0 until 6) {
+                val a = i * 60.0 - 90.0
+                val pStart = polar(a - 21.0, rIn)
+                if (i == 0) {
+                    moveTo(pStart.x, pStart.y)
+                }
+                // Left base fillet up to flank
+                val cLeftBase = polar(a - 15.0, rIn)
+                val pLeftMid = polar(a - 12.0, rMid)
+                quadraticTo(cLeftBase.x, cLeftBase.y, pLeftMid.x, pLeftMid.y)
+
+                // Left flank & rounded tooth crown
+                val pLeftShoulder = polar(a - 9.8, rOut - 0.55f)
+                lineTo(pLeftShoulder.x, pLeftShoulder.y)
+
+                val cLeftCrown = polar(a - 8.4, rOut + 0.12f)
+                val pCrownLeft = polar(a - 4.0, rOut + 0.18f)
+                quadraticTo(cLeftCrown.x, cLeftCrown.y, pCrownLeft.x, pCrownLeft.y)
+
+                val cCrown = polar(a, rOut + 0.22f)
+                val pCrownRight = polar(a + 4.0, rOut + 0.18f)
+                quadraticTo(cCrown.x, cCrown.y, pCrownRight.x, pCrownRight.y)
+
+                val cRightCrown = polar(a + 8.4, rOut + 0.12f)
+                val pRightShoulder = polar(a + 9.8, rOut - 0.55f)
+                quadraticTo(cRightCrown.x, cRightCrown.y, pRightShoulder.x, pRightShoulder.y)
+
+                // Right flank & base fillet back to root circle
+                val pRightMid = polar(a + 12.0, rMid)
+                lineTo(pRightMid.x, pRightMid.y)
+
+                val cRightBase = polar(a + 15.0, rIn)
+                val pValleyStart = polar(a + 21.0, rIn)
+                quadraticTo(cRightBase.x, cRightBase.y, pValleyStart.x, pValleyStart.y)
+
+                // Smooth concave valley arc along root circle to next tooth
+                val cValley = polar(a + 30.0, rIn + 0.10f)
+                val pNextStart = polar(a + 39.0, rIn)
+                quadraticTo(cValley.x, cValley.y, pNextStart.x, pNextStart.y)
+            }
+            close()
+        }
+
+        drawPath(gearPath, color = tint, style = style)
+        drawCircle(
+            color = tint,
+            radius = 3.2f * sx,
+            center = Offset(cx * sx, cy * sy),
+            style = style
+        )
     }
 }
 
