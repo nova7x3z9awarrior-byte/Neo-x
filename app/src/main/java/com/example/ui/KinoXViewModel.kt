@@ -1347,16 +1347,24 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         val q = _playbackQueue.value ?: return null
         if (!q.hasNext) return null
         val nextIdx = q.currentIndex + 1
+        val nextVideo = q.items[nextIdx]
         _playbackQueue.value = q.copy(currentIndex = nextIdx)
-        return q.items[nextIdx]
+        if (nextVideo.width > 0 && nextVideo.height > 0) {
+            _activeVideoDimensions.value = nextVideo.width to nextVideo.height
+        }
+        return nextVideo
     }
 
     fun playPreviousInQueue(): VideoEntity? {
         val q = _playbackQueue.value ?: return null
         if (!q.hasPrevious) return null
         val prevIdx = q.currentIndex - 1
+        val prevVideo = q.items[prevIdx]
         _playbackQueue.value = q.copy(currentIndex = prevIdx)
-        return q.items[prevIdx]
+        if (prevVideo.width > 0 && prevVideo.height > 0) {
+            _activeVideoDimensions.value = prevVideo.width to prevVideo.height
+        }
+        return prevVideo
     }
 
     fun addBookmark(videoUri: String, positionMs: Long, label: String = "") {

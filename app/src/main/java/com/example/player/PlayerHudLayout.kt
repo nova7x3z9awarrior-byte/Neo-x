@@ -104,7 +104,7 @@ data class PlayerHudLayout(
         val DEFAULT_PROGRESS_BAR = HudControlTransform(scale = 1.14f, offsetYDp = 20f, widthFactor = 1.08f)
         val DEFAULT_LOCK = HudControlTransform(offsetXDp = 23f)
         val DEFAULT_ASPECT = HudControlTransform(offsetXDp = -23f)
-        val DEFAULT_START_OVER = HudControlTransform(scale = 0.87f, offsetXDp = -5f, offsetYDp = 77f)
+        val DEFAULT_START_OVER = HudControlTransform(scale = 0.87f, offsetXDp = -5f, offsetYDp = 47f)
 
         val DEFAULT = PlayerHudLayout(
             topTitle = DEFAULT_TOP_TITLE,

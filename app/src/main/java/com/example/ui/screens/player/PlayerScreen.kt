@@ -39,16 +39,25 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -104,7 +113,9 @@ import com.example.player.KinoXMpvView
 import com.example.player.KinoXPlaybackService
 import com.example.player.LoopMode
 import com.example.player.MediaNotificationState
+import androidx.compose.ui.draw.clip
 import com.example.player.PipHelper
+import com.example.player.PlaybackErrorKind
 import com.example.player.PlaybackServiceBridge
 import com.example.player.PlaybackServiceCallbacks
 import com.example.player.ResumeMode
@@ -117,6 +128,9 @@ import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.SignalCoral
+import com.example.ui.theme.SurfaceCarbon
+import com.example.ui.theme.onAccentColor
 import com.example.utils.formatDurationMs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -235,7 +249,7 @@ fun PlayerScreen(
     var manualTrackOverrideForUri by remember(currentVideo.uri) { mutableStateOf(false) }
     var appliedSavedTracksForUri by remember(currentVideo.uri) { mutableStateOf(false) }
     var isLandscapeForced by remember { mutableStateOf(false) }
-    var hasManualOrientationOverride by remember { mutableStateOf(false) }
+    var hasManualOrientationOverride by remember(currentVideo.uri) { mutableStateOf(false) }
     var bottomControlsHeightPx by remember { mutableIntStateOf(0) }
 
     var nightMode by remember { mutableStateOf(settings.nightMode) }
@@ -282,7 +296,7 @@ fun PlayerScreen(
     var sleepAction by remember { mutableStateOf(settings.sleepTimerDefault) }
 
     var lastSavedPosMs by remember(currentVideo.uri) { mutableLongStateOf(-1L) }
-    var lastAppliedLandscape by remember(currentVideo.uri) { mutableStateOf<Boolean?>(null) }
+    var lastAppliedLandscape by remember { mutableStateOf<Boolean?>(null) }
 
     var currentBrightness by remember {
         mutableFloatStateOf(
@@ -752,31 +766,10 @@ fun PlayerScreen(
         mpvView.setVideoOutputEnabled(!isMinimized && !audioOnly)
     }
 
-    LaunchedEffect(
-        settings.subtitleFontSize,
-        settings.subtitlePosition,
-        settings.subtitleColorHex,
-        settings.subtitleBold,
-        settings.subtitleOutlineDp,
-        settings.subtitleDropShadow,
-        settings.subtitleBoxOpacity,
-        settings.subtitleBottomMarginDp
-    ) {
-        mpvView.setSubtitleStyle(
-            fontSizeSp = settings.subtitleFontSize,
-            positionPercent = settings.subtitlePosition,
-            colorHex = settings.subtitleColorHex,
-            bold = settings.subtitleBold,
-            outlineDp = settings.subtitleOutlineDp,
-            dropShadow = settings.subtitleDropShadow,
-            boxOpacity = settings.subtitleBoxOpacity,
-            bottomMarginDp = settings.subtitleBottomMarginDp,
-            assOverride = false
-        )
-    }
-
-    val activeVideoWidth = playbackState.stats.width.takeIf { it > 0 } ?: currentVideo.width
-    val activeVideoHeight = playbackState.stats.height.takeIf { it > 0 } ?: currentVideo.height
+    val activeVideoWidth = (if (playbackState.isFileLoaded) playbackState.stats.width else 0)
+        .takeIf { it > 0 } ?: currentVideo.width
+    val activeVideoHeight = (if (playbackState.isFileLoaded) playbackState.stats.height else 0)
+        .takeIf { it > 0 } ?: currentVideo.height
 
     LaunchedEffect(
         playbackState.isFileLoaded,
@@ -944,7 +937,7 @@ fun PlayerScreen(
             }
             ResumeMode.ASK, ResumeMode.NEVER -> 0.0
         }
-        // Apply known orientation before heavy media loading so rotation animates smoothly on first launch
+        // Apply known orientation before loading media so switching Landscape <-> Portrait rotates directly once
         if (!isMinimized && !hasManualOrientationOverride && activity != null) {
             val targetLandscape: Boolean? = when (settings.orientationMode) {
                 VideoOrientationMode.LANDSCAPE -> true
@@ -957,6 +950,7 @@ fun PlayerScreen(
                 else -> null
             }
             if (targetLandscape != null && lastAppliedLandscape != targetLandscape) {
+                mpvView.setPaused(true)
                 lastAppliedLandscape = targetLandscape
                 isLandscapeForced = targetLandscape
                 runCatching {
@@ -966,7 +960,7 @@ fun PlayerScreen(
                         ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                     }
                 }
-                delay(120L)
+                delay(140L)
             }
         }
         videoScale = 1f
@@ -1004,6 +998,7 @@ fun PlayerScreen(
     LaunchedEffect(
         currentVideo.uri,
         settings.orientationMode,
+        playbackState.isFileLoaded,
         playbackState.stats.width,
         playbackState.stats.height,
         hasManualOrientationOverride,
@@ -1033,8 +1028,10 @@ fun PlayerScreen(
                 activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
             VideoOrientationMode.VIDEO_AUTO -> {
-                val w = playbackState.stats.width.takeIf { it > 0 } ?: currentVideo.width
-                val h = playbackState.stats.height.takeIf { it > 0 } ?: currentVideo.height
+                val statsW = if (playbackState.isFileLoaded) playbackState.stats.width else 0
+                val statsH = if (playbackState.isFileLoaded) playbackState.stats.height else 0
+                val w = statsW.takeIf { it > 0 } ?: currentVideo.width
+                val h = statsH.takeIf { it > 0 } ?: currentVideo.height
                 if (w > 0 && h > 0) {
                     val shouldBeLandscape = w > h
                     if (lastAppliedLandscape != shouldBeLandscape) {
@@ -1364,6 +1361,8 @@ fun PlayerScreen(
 
         // Custom SubtitleOverlay with Roboto + 0 stroke default, direct drag & pinch gestures,
         // and smart HUD lift clearance that returns cleanly to resting position when HUD hides.
+        val hasAnySubTrack = playbackState.tracks.any { it.type == "sub" }
+        val hasSelectedSubTrack = playbackState.tracks.any { it.type == "sub" && it.isSelected }
         SubtitleOverlay(
             subtitleTextFlow = mpvView.subtitleText,
             settings = settings,
@@ -1376,7 +1375,8 @@ fun PlayerScreen(
             } else null,
             onSaveOffset = onSubOffsetChange,
             onSaveFontSize = onSubSizeChange,
-            nativeRenderingActive = true,
+            nativeRenderingActive = false,
+            subtitlesEnabled = !hasAnySubTrack || hasSelectedSubTrack,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -1387,52 +1387,164 @@ fun PlayerScreen(
                 modifier = Modifier.align(Alignment.Center).size(44.dp)
             )
         } else if (!playbackState.errorMessage.isNullOrBlank() && !isInPipMode) {
-            Column(
+            val errorTitle = when (playbackState.errorKind) {
+                PlaybackErrorKind.FILE_NOT_FOUND -> "Video Not Found"
+                PlaybackErrorKind.CORRUPT_OR_UNSUPPORTED -> "Cannot Play Video"
+                PlaybackErrorKind.PERMISSION_DENIED -> "Storage Access Denied"
+                PlaybackErrorKind.VAULT_LOCKED -> "Private Vault Locked"
+                PlaybackErrorKind.ENGINE_ERROR, PlaybackErrorKind.NONE -> "Playback Error"
+            }
+            val warningTint = when (playbackState.errorKind) {
+                PlaybackErrorKind.CORRUPT_OR_UNSUPPORTED, PlaybackErrorKind.ENGINE_ERROR -> SignalCoral
+                else -> Color(0xFFFFB020)
+            }
+            Box(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.88f))
+                    .padding(horizontal = 24.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = playbackState.errorMessage.orEmpty(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = InkPrimary,
-                    textAlign = TextAlign.Center
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 360.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(SurfaceCarbon.copy(alpha = 0.96f))
+                        .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(22.dp))
+                        .padding(horizontal = 22.dp, vertical = 24.dp)
+                        .testTag("player_error_panel"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Button(
-                        onClick = {
-                            mpvView.loadMedia(
-                                currentVideo.uri,
-                                startPositionSec = mpvView.positionSec.value.coerceAtLeast(0.0),
-                                startDetachedAudio = isMinimized || audioOnly
-                            )
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = accentColor),
-                        modifier = Modifier.testTag("player_error_retry_button")
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(warningTint.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text("Retry")
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = "Playback warning",
+                            tint = warningTint,
+                            modifier = Modifier.size(30.dp)
+                        )
                     }
+                    Text(
+                        text = errorTitle,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp
+                        ),
+                        color = InkPrimary,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = playbackState.errorMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 13.5.sp,
+                            lineHeight = 19.sp
+                        ),
+                        color = InkSecondary,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
                     if (queue.hasNext) {
-                        OutlinedButton(
+                        Button(
                             onClick = {
                                 saveCurrentProgress(force = true)
                                 onNextVideo()
                             },
-                            modifier = Modifier.testTag("player_error_next_button")
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accentColor,
+                                contentColor = onAccentColor(accentColor)
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("player_error_next_button")
                         ) {
-                            Text("Next Video", color = InkPrimary)
+                            Icon(
+                                imageVector = Icons.Rounded.SkipNext,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = "Next Play",
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
-                    TextButton(
-                        onClick = ::exitSafely,
-                        modifier = Modifier.testTag("player_error_close_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Close", color = InkSecondary)
+                        if (queue.hasNext) {
+                            OutlinedButton(
+                                onClick = {
+                                    mpvView.loadMedia(
+                                        currentVideo.uri,
+                                        startPositionSec = mpvView.positionSec.value.coerceAtLeast(0.0),
+                                        startDetachedAudio = isMinimized || audioOnly
+                                    )
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("player_error_retry_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    tint = InkPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text("Retry", color = InkPrimary)
+                            }
+                        } else {
+                            Button(
+                                onClick = {
+                                    mpvView.loadMedia(
+                                        currentVideo.uri,
+                                        startPositionSec = mpvView.positionSec.value.coerceAtLeast(0.0),
+                                        startDetachedAudio = isMinimized || audioOnly
+                                    )
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = accentColor,
+                                    contentColor = onAccentColor(accentColor)
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("player_error_retry_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text("Retry", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        TextButton(
+                            onClick = ::exitSafely,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("player_error_close_button")
+                        ) {
+                            Text("Close", color = InkSecondary)
+                        }
                     }
                 }
             }

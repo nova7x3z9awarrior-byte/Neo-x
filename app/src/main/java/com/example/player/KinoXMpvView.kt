@@ -5,8 +5,10 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.util.AttributeSet
 import android.view.SurfaceHolder
+import com.example.data.vault.VaultContentProvider
 import `is`.xyz.mpv.BaseMPVView
 import `is`.xyz.mpv.MPV
 import `is`.xyz.mpv.MPVNode
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.io.File
+import java.io.FileNotFoundException
 import java.util.Locale
 import kotlin.math.abs
 
@@ -55,6 +58,10 @@ class KinoXMpvView @JvmOverloads constructor(
     private var isEngineInitialized: Boolean = false
     @Volatile
     private var isDestroyed: Boolean = false
+    @Volatile
+    private var subtitlesEnabled: Boolean = true
+    @Volatile
+    private var awaitLoadResultForCurrentFile: Boolean = false
     private var isSurfaceAttached: Boolean = false
     private var lastSurfaceWidth: Int = 0
     private var lastSurfaceHeight: Int = 0
@@ -118,6 +125,7 @@ class KinoXMpvView @JvmOverloads constructor(
                 it.copy(
                     isInitialized = false,
                     isBuffering = false,
+                    errorKind = PlaybackErrorKind.ENGINE_ERROR,
                     errorMessage = "Video engine failed to initialize on this device."
                 )
             }
@@ -127,6 +135,7 @@ class KinoXMpvView @JvmOverloads constructor(
         _playbackState.update {
             it.copy(
                 isInitialized = true,
+                errorKind = PlaybackErrorKind.NONE,
                 errorMessage = null,
                 decoderMode = decoder,
                 speed = speed,
@@ -202,12 +211,17 @@ class KinoXMpvView @JvmOverloads constructor(
             mpv.setOptionString("slang", slangCode)
         }
         mpv.setOptionString("blend-subtitles", "no")
+        mpv.setOptionString("sub-visibility", "yes")
+        mpv.setOptionString("sub-ass-override", "strip")
         mpv.setOptionString("sub-font-size", initialSubSize.toString())
         mpv.setOptionString("sub-pos", initialSubPos.toString())
-        mpv.setOptionString("sub-color", initialSubColor)
+        mpv.setOptionString("sub-color", "#00000000")
+        mpv.setOptionString("sub-border-color", "#00000000")
+        mpv.setOptionString("sub-shadow-color", "#00000000")
+        mpv.setOptionString("sub-back-color", "#00000000")
         mpv.setOptionString("sub-bold", if (initialSubBold) "yes" else "no")
-        mpv.setOptionString("sub-border-size", "3")
-        mpv.setOptionString("sub-shadow-offset", "1")
+        mpv.setOptionString("sub-border-size", "0")
+        mpv.setOptionString("sub-shadow-offset", "0")
         mpv.setOptionString("tls-verify", "yes")
         mpv.setOptionString("load-scripts", "no")
         mpv.setOptionString("force-window", "no")
@@ -215,16 +229,19 @@ class KinoXMpvView @JvmOverloads constructor(
 
     override fun postInitOptions() {
         mpv.setPropertyDouble("speed", initialSpeed.toDouble())
-        // Render subtitles natively in libmpv so styled ASS/SSA and bitmap PGS/VobSub/DVD subs display properly
-        mpv.setPropertyString("sub-ass-override", "no")
-        mpv.setPropertyString("sub-color", initialSubColor)
-        mpv.setPropertyString("sub-border-color", "#FF000000")
+        // Keep sub-visibility enabled so libmpv emits sub-text cues for Compose SubtitleOverlay,
+        // while keeping native libmpv subtitle colors fully transparent so there is never duplicate rendering.
+        mpv.setPropertyString("sub-visibility", "yes")
+        mpv.setPropertyString("sub-ass-override", "strip")
+        mpv.setPropertyString("sub-color", "#00000000")
+        mpv.setPropertyString("sub-border-color", "#00000000")
+        mpv.setPropertyString("sub-shadow-color", "#00000000")
         mpv.setPropertyString("sub-back-color", "#00000000")
         mpv.setPropertyString("sub-bold", if (initialSubBold) "yes" else "no")
         mpv.setPropertyInt("sub-font-size", initialSubSize.coerceIn(16, 80))
         mpv.setPropertyInt("sub-pos", initialSubPos.coerceIn(10, 100))
-        mpv.setPropertyString("sub-border-size", "2")
-        mpv.setPropertyString("sub-shadow-offset", "1")
+        mpv.setPropertyString("sub-border-size", "0")
+        mpv.setPropertyString("sub-shadow-offset", "0")
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
@@ -331,9 +348,17 @@ class KinoXMpvView @JvmOverloads constructor(
         startDetachedAudio: Boolean = false
     ) {
         if (!isEngineInitialized || isDestroyed) return
+        _subtitleText.value = ""
+        awaitLoadResultForCurrentFile = false
+        subtitlesEnabled = !initialPreferredSubLang.equals("Off", ignoreCase = true)
+
         if (uriString.isBlank()) {
             _playbackState.update {
-                it.copy(isBuffering = false, errorMessage = "Invalid video path.")
+                it.copy(
+                    isBuffering = false,
+                    errorKind = PlaybackErrorKind.FILE_NOT_FOUND,
+                    errorMessage = "Invalid or empty video path."
+                )
             }
             return
         }
@@ -356,31 +381,29 @@ class KinoXMpvView @JvmOverloads constructor(
                 isFileLoaded = false,
                 isCompleted = false,
                 isBuffering = true,
+                errorKind = PlaybackErrorKind.NONE,
                 errorMessage = null,
                 abRepeatA = null,
-                abRepeatB = null
+                abRepeatB = null,
+                stats = MediaStats()
             )
         }
         if (hadAbLoop) clearABRepeat()
 
-        val targetPath = when {
-            uriString.startsWith("content://") -> {
-                val pfd = runCatching {
-                    context.contentResolver.openFileDescriptor(Uri.parse(uriString), "r")
-                }.getOrNull()
-                if (pfd != null) {
-                    activeVideoPfd = pfd
-                    "fd://${pfd.fd}"
-                } else {
-                    closePendingClosePfd()
-                    _playbackState.update {
-                        it.copy(isBuffering = false, errorMessage = "Unable to access file URI.")
-                    }
-                    return
+        val resolved = resolvePlayablePath(uriString)
+        val targetPath = when (resolved) {
+            is ResolvedSource.Ready -> resolved.path
+            is ResolvedSource.Failed -> {
+                closePendingClosePfd()
+                _playbackState.update {
+                    it.copy(
+                        isBuffering = false,
+                        errorKind = resolved.kind,
+                        errorMessage = resolved.message
+                    )
                 }
+                return
             }
-            uriString.startsWith("file://") -> runCatching { Uri.parse(uriString).path }.getOrNull() ?: uriString
-            else -> uriString
         }
 
         val loadOk = synchronized(mpvLock) {
@@ -409,7 +432,173 @@ class KinoXMpvView @JvmOverloads constructor(
             closeActivePfd()
             closePendingClosePfd()
             _playbackState.update { st ->
-                st.copy(isBuffering = false, errorMessage = "Playback failed to start.")
+                st.copy(
+                    isBuffering = false,
+                    errorKind = PlaybackErrorKind.ENGINE_ERROR,
+                    errorMessage = "Playback failed to start for this video."
+                )
+            }
+        }
+    }
+
+    private sealed class ResolvedSource {
+        data class Ready(val path: String) : ResolvedSource()
+        data class Failed(val kind: PlaybackErrorKind, val message: String) : ResolvedSource()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolvePlayablePath(uriString: String): ResolvedSource {
+        val parsed = runCatching { Uri.parse(uriString) }.getOrNull()
+        val scheme = parsed?.scheme?.lowercase()
+
+        if (scheme == null || scheme == "file") {
+            val filePath = if (scheme == "file") parsed.path else uriString
+            if (filePath.isNullOrBlank()) {
+                return ResolvedSource.Failed(
+                    PlaybackErrorKind.FILE_NOT_FOUND,
+                    "Video file was not found."
+                )
+            }
+            val file = File(filePath)
+            if (!file.exists()) {
+                return ResolvedSource.Failed(
+                    PlaybackErrorKind.FILE_NOT_FOUND,
+                    "Video file was not found. It may have been moved or deleted."
+                )
+            }
+            if (!file.canRead()) {
+                return ResolvedSource.Failed(
+                    PlaybackErrorKind.PERMISSION_DENIED,
+                    "Storage permission is required to read this video file."
+                )
+            }
+            if (file.length() == 0L) {
+                return ResolvedSource.Failed(
+                    PlaybackErrorKind.CORRUPT_OR_UNSUPPORTED,
+                    "This video file is empty or corrupted."
+                )
+            }
+            return ResolvedSource.Ready(filePath)
+        }
+
+        if (scheme != "content") {
+            return ResolvedSource.Ready(uriString)
+        }
+
+        val isVault = VaultContentProvider.isVaultUri(parsed, context.packageName)
+        var openError: Throwable? = null
+        val pfd = try {
+            context.contentResolver.openFileDescriptor(parsed, "r")
+        } catch (t: Throwable) {
+            openError = t
+            null
+        }
+        if (pfd != null) {
+            if (pfd.statSize == 0L) {
+                runCatching { pfd.close() }
+                return ResolvedSource.Failed(
+                    PlaybackErrorKind.CORRUPT_OR_UNSUPPORTED,
+                    "This video file is empty or corrupted."
+                )
+            }
+            activeVideoPfd = pfd
+            return ResolvedSource.Ready("fd://${pfd.fd}")
+        }
+
+        if (isVault) {
+            return if (openError is SecurityException) {
+                ResolvedSource.Failed(
+                    PlaybackErrorKind.VAULT_LOCKED,
+                    "Private Vault is locked. Unlock it to play this video."
+                )
+            } else {
+                ResolvedSource.Failed(
+                    PlaybackErrorKind.FILE_NOT_FOUND,
+                    "Vault video file could not be opened."
+                )
+            }
+        }
+
+        // Fallback for Android 10 (legacy storage) / Android 11+ (All Files Access):
+        // resolve real disk path via MediaStore _DATA if openFileDescriptor failed.
+        if (parsed.authority == MediaStore.AUTHORITY) {
+            val diskPath = runCatching {
+                context.contentResolver.query(
+                    parsed,
+                    arrayOf(MediaStore.Video.Media.DATA),
+                    null,
+                    null,
+                    null
+                )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            }.getOrNull()
+
+            if (!diskPath.isNullOrBlank()) {
+                val diskFile = File(diskPath)
+                if (!diskFile.exists()) {
+                    return ResolvedSource.Failed(
+                        PlaybackErrorKind.FILE_NOT_FOUND,
+                        "Video file was not found. It may have been moved or deleted."
+                    )
+                }
+                if (diskFile.length() == 0L) {
+                    return ResolvedSource.Failed(
+                        PlaybackErrorKind.CORRUPT_OR_UNSUPPORTED,
+                        "This video file is empty or corrupted."
+                    )
+                }
+                val directPfd = runCatching {
+                    ParcelFileDescriptor.open(diskFile, ParcelFileDescriptor.MODE_READ_ONLY)
+                }.getOrNull()
+                if (directPfd != null) {
+                    activeVideoPfd = directPfd
+                    return ResolvedSource.Ready("fd://${directPfd.fd}")
+                }
+                if (diskFile.canRead()) {
+                    return ResolvedSource.Ready(diskPath)
+                }
+            } else {
+                val rowExists = runCatching {
+                    context.contentResolver.query(
+                        parsed,
+                        arrayOf(MediaStore.Video.Media._ID),
+                        null,
+                        null,
+                        null
+                    )?.use { it.moveToFirst() } ?: false
+                }.getOrDefault(false)
+                if (!rowExists) {
+                    return ResolvedSource.Failed(
+                        PlaybackErrorKind.FILE_NOT_FOUND,
+                        "Video file was not found. It may have been moved or deleted."
+                    )
+                }
+            }
+        }
+
+        return when {
+            openError is SecurityException && parsed.authority != MediaStore.AUTHORITY -> {
+                ResolvedSource.Failed(
+                    PlaybackErrorKind.PERMISSION_DENIED,
+                    "Permission expired for this external file. Re-open it from its original app."
+                )
+            }
+            openError is SecurityException -> {
+                ResolvedSource.Failed(
+                    PlaybackErrorKind.PERMISSION_DENIED,
+                    "Storage permission is required to play this video."
+                )
+            }
+            openError is FileNotFoundException -> {
+                ResolvedSource.Failed(
+                    PlaybackErrorKind.FILE_NOT_FOUND,
+                    "Video file was not found. It may have been moved or deleted."
+                )
+            }
+            else -> {
+                ResolvedSource.Failed(
+                    PlaybackErrorKind.PERMISSION_DENIED,
+                    "Unable to access this video file on device storage."
+                )
             }
         }
     }
@@ -599,6 +788,12 @@ class KinoXMpvView @JvmOverloads constructor(
 
     fun selectSubtitleTrack(trackId: Int) {
         if (!isEngineInitialized || isDestroyed) return
+        if (trackId <= 0) {
+            subtitlesEnabled = false
+            _subtitleText.value = ""
+        } else {
+            subtitlesEnabled = true
+        }
         withMpv {
             if (trackId <= 0) mpv.setPropertyString("sid", "no")
             else mpv.setPropertyInt("sid", trackId)
@@ -623,6 +818,7 @@ class KinoXMpvView @JvmOverloads constructor(
     fun addExternalSubtitle(uri: Uri): Boolean {
         if (!isEngineInitialized || isDestroyed) return false
         val pfd = openReadFd(uri) ?: return false
+        subtitlesEnabled = true
         externalSubPfds.add(pfd)
         val ok = synchronized(mpvLock) {
             if (!isEngineInitialized || isDestroyed) return@synchronized false
@@ -898,6 +1094,14 @@ class KinoXMpvView @JvmOverloads constructor(
             runCatching { parseMpvTrackList(mpv.getPropertyNode("track-list")) }
                 .getOrDefault(emptyList())
         }
+        val subTracks = tracks.filter { it.type == "sub" }
+        if (subTracks.isNotEmpty()) {
+            val hasSelectedSub = subTracks.any { it.isSelected }
+            subtitlesEnabled = hasSelectedSub
+            if (!hasSelectedSub && _subtitleText.value.isNotEmpty()) {
+                _subtitleText.value = ""
+            }
+        }
         _playbackState.update { it.copy(tracks = tracks) }
     }
 
@@ -916,8 +1120,11 @@ class KinoXMpvView @JvmOverloads constructor(
             runCatching {
                 val videoCodec = mpv.getPropertyString("video-codec").orEmpty().ifBlank { "—" }
                 val audioCodec = mpv.getPropertyString("audio-codec-name").orEmpty().ifBlank { "—" }
-                val w = mpv.getPropertyInt("video-params/w") ?: 0
-                val h = mpv.getPropertyInt("video-params/h") ?: 0
+                val rawW = mpv.getPropertyInt("video-params/w") ?: 0
+                val rawH = mpv.getPropertyInt("video-params/h") ?: 0
+                val rotate = ((mpv.getPropertyInt("video-params/rotate") ?: 0) % 360 + 360) % 360
+                val w = if (rotate == 90 || rotate == 270) rawH else rawW
+                val h = if (rotate == 90 || rotate == 270) rawW else rawH
                 val fps = mpv.getPropertyDouble("estimated-vf-fps") ?: 0.0
                 val hwdec = mpv.getPropertyString("hwdec-current").orEmpty().ifBlank { "sw" }
                 val channels = mpv.getPropertyString("audio-params/channel-count").orEmpty().ifBlank { "—" }
@@ -952,7 +1159,9 @@ class KinoXMpvView @JvmOverloads constructor(
                     _playbackState.update { it.copy(mpvVolume = vol) }
                 }
             }
-            "video-params/w", "video-params/h" -> refreshStats(force = false)
+            "video-params/w", "video-params/h" -> {
+                if (_playbackState.value.isFileLoaded) refreshStats(force = false)
+            }
         }
     }
 
@@ -976,11 +1185,14 @@ class KinoXMpvView @JvmOverloads constructor(
     override fun eventProperty(property: String, value: String) {
         when (property) {
             "sub-text" -> {
-                if (_subtitleText.value != value) {
-                    _subtitleText.value = value
+                val nextText = if (subtitlesEnabled) value else ""
+                if (_subtitleText.value != nextText) {
+                    _subtitleText.value = nextText
                 }
             }
-            "hwdec-current", "video-codec", "audio-codec-name" -> refreshStats(force = false)
+            "hwdec-current", "video-codec", "audio-codec-name" -> {
+                if (_playbackState.value.isFileLoaded) refreshStats(force = false)
+            }
         }
     }
 
@@ -1030,11 +1242,28 @@ class KinoXMpvView @JvmOverloads constructor(
         when (eventId) {
             MPV.mpvEvent.MPV_EVENT_START_FILE -> {
                 closePendingClosePfd()
+                awaitLoadResultForCurrentFile = true
                 _subtitleText.value = ""
-                _playbackState.update { it.copy(isBuffering = true, isCompleted = false, errorMessage = null) }
+                _playbackState.update {
+                    it.copy(
+                        isBuffering = true,
+                        isCompleted = false,
+                        errorKind = PlaybackErrorKind.NONE,
+                        errorMessage = null
+                    )
+                }
             }
             MPV.mpvEvent.MPV_EVENT_FILE_LOADED -> {
-                _playbackState.update { it.copy(isFileLoaded = true, isBuffering = false, isCompleted = false) }
+                awaitLoadResultForCurrentFile = false
+                _playbackState.update {
+                    it.copy(
+                        isFileLoaded = true,
+                        isBuffering = false,
+                        isCompleted = false,
+                        errorKind = PlaybackErrorKind.NONE,
+                        errorMessage = null
+                    )
+                }
                 val startAt = pendingStartSec
                 pendingStartSec = 0.0
                 withMpv { mpv.setPropertyString("start", "none") }
@@ -1071,7 +1300,21 @@ class KinoXMpvView @JvmOverloads constructor(
             }
             MPV.mpvEvent.MPV_EVENT_END_FILE -> {
                 _subtitleText.value = ""
-                _playbackState.update { it.copy(isBuffering = false) }
+                val failedBeforeLoad = awaitLoadResultForCurrentFile &&
+                    !_playbackState.value.isFileLoaded &&
+                    _playbackState.value.errorMessage == null
+                awaitLoadResultForCurrentFile = false
+                if (failedBeforeLoad) {
+                    _playbackState.update {
+                        it.copy(
+                            isBuffering = false,
+                            errorKind = PlaybackErrorKind.CORRUPT_OR_UNSUPPORTED,
+                            errorMessage = "This video appears to be corrupted or uses an unsupported format."
+                        )
+                    }
+                } else {
+                    _playbackState.update { it.copy(isBuffering = false) }
+                }
             }
         }
     }

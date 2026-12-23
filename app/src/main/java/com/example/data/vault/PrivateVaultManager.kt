@@ -42,6 +42,8 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -918,15 +920,20 @@ class PrivateVaultManager(
             val hasAllFilesAccess = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                 Environment.isExternalStorageManager()
             if (hasAllFilesAccess) {
-                val directRes = finalizePermanentLocalDeletes(realUris)
+                val directRes = finalizePermanentLocalDeletes(
+                    sourceUris = realUris,
+                    alreadyApprovedViaMediaStore = false
+                )
                 if (directRes is DeleteOriginalResult.Deleted) {
                     return@withContext directRes
                 }
             }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !hasAllFilesAccess) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val mediaStoreUris = realUris.filter { uri ->
-                    uri.scheme?.lowercase() == "content" && uri.authority == MediaStore.AUTHORITY
+                    uri.scheme?.lowercase() == "content" &&
+                        uri.authority == MediaStore.AUTHORITY &&
+                        uriStillExistsInMediaStore(uri)
                 }
                 if (mediaStoreUris.isNotEmpty()) {
                     val sender = runCatching {
@@ -937,15 +944,23 @@ class PrivateVaultManager(
                     }
                 }
             }
-            finalizePermanentLocalDeletes(realUris)
+            finalizePermanentLocalDeletes(
+                sourceUris = realUris,
+                alreadyApprovedViaMediaStore = false
+            )
         }
 
     /**
-     * Deletes file:// and SAF/legacy content:// URIs after any required MediaStore confirmation finishes.
+     * Deletes file://, MediaStore, and SAF content:// URIs on disk and verifies removal from MediaStore.
      */
-    suspend fun finalizePermanentLocalDeletes(sourceUris: List<Uri>): DeleteOriginalResult =
+    suspend fun finalizePermanentLocalDeletes(
+        sourceUris: List<Uri>,
+        alreadyApprovedViaMediaStore: Boolean = true
+    ): DeleteOriginalResult =
         withContext(Dispatchers.IO) {
             var anyFailed = false
+            val pathsToScan = mutableListOf<String>()
+
             for (uri in sourceUris) {
                 when (uri.scheme?.lowercase()) {
                     "file" -> {
@@ -954,42 +969,139 @@ class PrivateVaultManager(
                             val file = File(path)
                             if (file.exists()) {
                                 val deleted = runCatching { file.delete() }.getOrDefault(false)
-                                if (deleted) {
-                                    runCatching { MediaScannerConnection.scanFile(context, arrayOf(path), null, null) }
+                                if (deleted && !file.exists()) {
+                                    pathsToScan.add(path)
                                 } else {
                                     anyFailed = true
                                 }
+                            } else {
+                                pathsToScan.add(path)
                             }
                         }
                     }
                     "content" -> {
-                        val safDeleted = runCatching {
-                            val doc = DocumentFile.fromSingleUri(context, uri)
-                            doc != null && doc.exists() && doc.delete()
-                        }.getOrDefault(false)
-                        if (safDeleted) continue
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && uri.authority == MediaStore.AUTHORITY) {
-                            // Already deleted by the user-approved MediaStore.createDeleteRequest
-                            continue
-                        }
-                        try {
-                            val rows = context.contentResolver.delete(uri, null, null)
-                            if (rows <= 0) anyFailed = true
-                        } catch (secEx: SecurityException) {
-                            if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && secEx is RecoverableSecurityException) {
-                                return@withContext DeleteOriginalResult.PendingPermission(
-                                    secEx.userAction.actionIntent.intentSender
-                                )
+                        if (uri.authority == MediaStore.AUTHORITY) {
+                            if (alreadyApprovedViaMediaStore &&
+                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                                !uriStillExistsInMediaStore(uri)
+                            ) {
+                                continue
                             }
-                            anyFailed = true
-                        } catch (_: Throwable) {
-                            anyFailed = true
+
+                            val diskPath = queryMediaStoreDiskPath(uri)
+                            var recoverableException: RecoverableSecurityException? = null
+                            var resolverRows = 0
+                            try {
+                                resolverRows = context.contentResolver.delete(uri, null, null)
+                            } catch (secEx: SecurityException) {
+                                if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q &&
+                                    secEx is RecoverableSecurityException
+                                ) {
+                                    recoverableException = secEx
+                                }
+                            } catch (_: Throwable) {
+                            }
+
+                            if (!diskPath.isNullOrBlank()) {
+                                val file = File(diskPath)
+                                if (file.exists()) {
+                                    runCatching { file.delete() }
+                                }
+                                if (!file.exists()) {
+                                    pathsToScan.add(diskPath)
+                                }
+                            }
+
+                            val fileStillExists = !diskPath.isNullOrBlank() && File(diskPath).exists()
+                            if (fileStillExists) {
+                                if (recoverableException != null) {
+                                    return@withContext DeleteOriginalResult.PendingPermission(
+                                        recoverableException.userAction.actionIntent.intentSender
+                                    )
+                                }
+                                anyFailed = true
+                            } else if (uriStillExistsInMediaStore(uri)) {
+                                if (!diskPath.isNullOrBlank()) {
+                                    scanDeletedPathsAndWait(listOf(diskPath))
+                                    pathsToScan.remove(diskPath)
+                                }
+                                if (uriStillExistsInMediaStore(uri)) {
+                                    runCatching { context.contentResolver.delete(uri, null, null) }
+                                }
+                                if (uriStillExistsInMediaStore(uri)) {
+                                    if (recoverableException != null && resolverRows <= 0) {
+                                        return@withContext DeleteOriginalResult.PendingPermission(
+                                            recoverableException.userAction.actionIntent.intentSender
+                                        )
+                                    }
+                                    anyFailed = true
+                                }
+                            }
+                        } else {
+                            val safResult = runCatching {
+                                val doc = DocumentFile.fromSingleUri(context, uri)
+                                doc != null && (!doc.exists() || doc.delete())
+                            }.getOrDefault(false)
+                            if (safResult) continue
+                            try {
+                                val rows = context.contentResolver.delete(uri, null, null)
+                                if (rows <= 0) anyFailed = true
+                            } catch (secEx: SecurityException) {
+                                if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q &&
+                                    secEx is RecoverableSecurityException
+                                ) {
+                                    return@withContext DeleteOriginalResult.PendingPermission(
+                                        secEx.userAction.actionIntent.intentSender
+                                    )
+                                }
+                                anyFailed = true
+                            } catch (_: Throwable) {
+                                anyFailed = true
+                            }
                         }
                     }
                 }
             }
+
+            if (pathsToScan.isNotEmpty()) {
+                scanDeletedPathsAndWait(pathsToScan.distinct())
+            }
             if (anyFailed) DeleteOriginalResult.Unavailable else DeleteOriginalResult.Deleted
         }
+
+    @Suppress("DEPRECATION")
+    private fun queryMediaStoreDiskPath(uri: Uri): String? = runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(MediaStore.Video.Media.DATA),
+            null,
+            null,
+            null
+        )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    }.getOrNull()
+
+    private fun uriStillExistsInMediaStore(uri: Uri): Boolean = runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(MediaStore.Video.Media._ID),
+            null,
+            null,
+            null
+        )?.use { it.moveToFirst() } ?: false
+    }.getOrDefault(false)
+
+    private fun scanDeletedPathsAndWait(paths: List<String>) {
+        if (paths.isEmpty()) return
+        val latch = CountDownLatch(paths.size)
+        runCatching {
+            MediaScannerConnection.scanFile(
+                context,
+                paths.toTypedArray(),
+                null
+            ) { _, _ -> latch.countDown() }
+            latch.await(1500L, TimeUnit.MILLISECONDS)
+        }
+    }
 
     suspend fun getDecryptedThumbnail(
         item: VaultVideoEntity,

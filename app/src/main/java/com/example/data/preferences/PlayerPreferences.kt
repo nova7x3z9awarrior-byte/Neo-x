@@ -215,6 +215,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         val VIDEO_AUDIO_TRACKS_JSON = stringPreferencesKey("video_audio_tracks_json")
         val VIDEO_SUB_TRACKS_JSON = stringPreferencesKey("video_sub_tracks_json")
         val PLAYER_HUD_LAYOUT_JSON = stringPreferencesKey("player_hud_layout_v5_json")
+        val PLAYER_HUD_LAYOUT_JSON_V6 = stringPreferencesKey("player_hud_layout_v6_json")
         val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
         val EQ_PREAMP_DB = floatPreferencesKey("eq_preamp_db")
         val EQ_BANDS_JSON = stringPreferencesKey("eq_bands_json")
@@ -312,7 +313,19 @@ class PlayerPreferencesRepository(private val context: Context) {
             hiddenFolderUris = prefs[Keys.HIDDEN_FOLDER_URIS] ?: emptySet(),
             renamedTitles = parseStringMap(prefs[Keys.RENAMED_TITLES_JSON]),
             dailyWatchMinutes = parseIntMap(prefs[Keys.WATCH_TIME_JSON]),
-            hudLayout = PlayerHudLayout.fromJson(prefs[Keys.PLAYER_HUD_LAYOUT_JSON]),
+            hudLayout = run {
+                val v6Json = prefs[Keys.PLAYER_HUD_LAYOUT_JSON_V6]
+                if (!v6Json.isNullOrBlank()) {
+                    PlayerHudLayout.fromJson(v6Json)
+                } else {
+                    val legacyV5 = PlayerHudLayout.fromJson(prefs[Keys.PLAYER_HUD_LAYOUT_JSON])
+                    if (kotlin.math.abs(legacyV5.startOver.offsetYDp - 77f) < 0.5f) {
+                        legacyV5.copy(startOver = legacyV5.startOver.copy(offsetYDp = 47f))
+                    } else {
+                        legacyV5
+                    }
+                }
+            },
             eqEnabled = prefs[Keys.EQ_ENABLED] ?: false,
             eqPreampDb = (prefs[Keys.EQ_PREAMP_DB] ?: 0f).coerceIn(-20f, 20f),
             eqBandsDb = parseFloatList(prefs[Keys.EQ_BANDS_JSON], 10),
@@ -395,10 +408,10 @@ class PlayerPreferencesRepository(private val context: Context) {
     }
     suspend fun resetSubtitlePosition() = setSubtitleOffset(0.5f, -1f)
     suspend fun setHudLayout(layout: PlayerHudLayout) = update {
-        it[Keys.PLAYER_HUD_LAYOUT_JSON] = layout.toJson()
+        it[Keys.PLAYER_HUD_LAYOUT_JSON_V6] = layout.toJson()
     }
     suspend fun resetHudLayout() = update {
-        it[Keys.PLAYER_HUD_LAYOUT_JSON] = PlayerHudLayout.DEFAULT.toJson()
+        it[Keys.PLAYER_HUD_LAYOUT_JSON_V6] = PlayerHudLayout.DEFAULT.toJson()
     }
     suspend fun setKeepScreenOn(keep: Boolean) = update { it[Keys.KEEP_SCREEN_ON] = keep }
     suspend fun setRememberBrightness(remember: Boolean) = update { it[Keys.REMEMBER_BRIGHTNESS] = remember }
@@ -622,7 +635,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         it[Keys.SUB_HUD_LIFT_GAP_DP] = 10
         it[Keys.SUB_OFFSET_X_FRAC] = 0.5f
         it[Keys.SUB_OFFSET_Y_FRAC] = -1f
-        it[Keys.PLAYER_HUD_LAYOUT_JSON] = PlayerHudLayout.DEFAULT.toJson()
+        it[Keys.PLAYER_HUD_LAYOUT_JSON_V6] = PlayerHudLayout.DEFAULT.toJson()
         it[Keys.EQ_ENABLED] = false
         it[Keys.EQ_PREAMP_DB] = 0f
         it[Keys.EQ_BANDS_JSON] = encodeFloatList(List(10) { 0f })

@@ -47,10 +47,14 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -108,6 +112,7 @@ import com.example.ui.theme.onAccentColor
 import com.example.utils.formatFileSize
 import java.io.File
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     selectedFolder: FolderEntity?,
@@ -1150,12 +1155,36 @@ fun LibraryScreen(
                     .fillMaxWidth()
                     .nestedScroll(controlsNestedScrollConnection)
             ) {
-                when {
-                    !hasMediaPermission -> AllFilesAccessEmptyScreen(
+                if (!hasMediaPermission) {
+                    AllFilesAccessEmptyScreen(
                         accentColor = accentColor,
                         onAllowAccess = onRequestPermission
                     )
-                    selectedFolder != null -> VideoFlatList(
+                } else {
+                    val pullRefreshState = rememberPullToRefreshState()
+                    PullToRefreshBox(
+                        isRefreshing = isScanning,
+                        onRefresh = {
+                            if (selectedFolder != null) {
+                                onRescanFolder(selectedFolder)
+                            } else {
+                                onRescanAll()
+                            }
+                        },
+                        state = pullRefreshState,
+                        modifier = Modifier.fillMaxSize(),
+                        indicator = {
+                            PullToRefreshDefaults.Indicator(
+                                state = pullRefreshState,
+                                isRefreshing = isScanning,
+                                containerColor = palette.surfaceElevated,
+                                color = accentColor,
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            )
+                        }
+                    ) {
+                        when {
+                            selectedFolder != null -> VideoFlatList(
                         videos = folderVideos,
                         folderNamesByUri = folderNamesByUri,
                         detailedBadges = settings.detailedVideoBadges,
@@ -1425,12 +1454,14 @@ fun LibraryScreen(
                         onFolderMoreClick = { f ->
                             actionTarget = ActionSheetTarget.FolderTarget(f, folderSizesBytes[f.treeUri] ?: 0L)
                         },
-                        onRequestPermission = onRequestPermission,
-                        onRescanAll = onRescanAll
-                    )
+                            onRequestPermission = onRequestPermission,
+                            onRescanAll = onRescanAll
+                        )
+                    }
                 }
             }
         }
+    }
 
         // --- FLOATING RESUME FAB (Shrinks inward/downward in place, identical position on Home & inside folders) ---
         val showResumeFab = hasMediaPermission &&

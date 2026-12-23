@@ -28,6 +28,7 @@ class MediaRepository(
 ) {
     private val scanner = MediaScanner(context)
     private val scanMutex = Mutex()
+    private val pendingDeleteFolderDirs = java.util.concurrent.ConcurrentHashMap<String, List<java.io.File>>()
 
     val foldersFlow: Flow<List<FolderEntity>> = dao.observeFolders()
     val videosFlow: Flow<List<VideoEntity>> = dao.observeAllVideos()
@@ -82,6 +83,13 @@ class MediaRepository(
                 val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return@withContext
                 val showHidden = preferences.getShowHiddenFiles()
                 val scanned = scanner.scanDocumentTree(rootDoc, folder.treeUri, showHidden)
+                val scannedUris = scanned.mapTo(HashSet()) { it.uri }
+                dao.getAllVideosOnce()
+                    .filter { it.folderUri == folder.treeUri && it.uri !in scannedUris }
+                    .forEach { stale ->
+                        dao.removeVideoFromAllPlaylists(stale.uri)
+                        dao.deleteVideo(stale.uri)
+                    }
                 dao.insertVideosIgnore(scanned)
                 dao.upsertFolder(
                     folder.copy(
@@ -172,9 +180,28 @@ class MediaRepository(
             runCatching {
                 val existing = dao.getVideoByUri(uri.toString())
                 if (existing != null) return@runCatching existing
+                val scheme = uri.scheme?.lowercase()
+                val isLocalOrMediaStore = scheme == "file" ||
+                    uri.authority == android.provider.MediaStore.AUTHORITY ||
+                    com.example.data.vault.VaultContentProvider.isVaultUri(uri, context.packageName)
+                var canPersist = isLocalOrMediaStore
+                if (!canPersist && scheme == "content") {
+                    canPersist = runCatching {
+                        context.contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                        true
+                    }.getOrDefault(false)
+                }
                 val entity = scanner.extractVideoMetadata(uri, folderUri = null, titleOverride = titleOverride)
-                dao.insertVideosIgnore(listOf(entity))
-                dao.getVideoByUri(uri.toString()) ?: entity
+                if (canPersist) {
+                    dao.insertVideosIgnore(listOf(entity))
+                    dao.getVideoByUri(uri.toString()) ?: entity
+                } else {
+                    // External temporary grant (e.g. WhatsApp/File Manager): play immediately without leaving stale broken links in History
+                    entity
+                }
             }.getOrNull()
         }
 
@@ -304,6 +331,16 @@ class MediaRepository(
             if (folders.isEmpty()) return@withContext PermanentDeleteOutcome.Deleted(0)
             val folderTreeUris = folders.map { it.treeUri }
             val allVideos = dao.getAllVideosOnce().filter { it.folderUri in folderTreeUris }
+            for (folder in folders) {
+                if (folder.treeUri.startsWith("mediastore://")) {
+                    val dirs = resolveFolderDiskDirectories(
+                        allVideos.filter { it.folderUri == folder.treeUri }
+                    )
+                    if (dirs.isNotEmpty()) {
+                        pendingDeleteFolderDirs[folder.treeUri] = dirs
+                    }
+                }
+            }
             val videoUris = allVideos.map { it.uri }
             val parsedUris = videoUris.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
             when (val res = vaultManager.deletePermanentRequestOrExecute(parsedUris)) {
@@ -315,6 +352,7 @@ class MediaRepository(
                     PermanentDeleteOutcome.PendingPermission(res.intentSender, videoUris, folderTreeUris)
                 }
                 is com.example.data.vault.DeleteOriginalResult.Unavailable -> {
+                    folderTreeUris.forEach { pendingDeleteFolderDirs.remove(it) }
                     PermanentDeleteOutcome.Failed
                 }
             }
@@ -325,8 +363,35 @@ class MediaRepository(
         folderTreeUris: List<String>
     ) = withContext(Dispatchers.IO) {
         val parsedUris = videoUris.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
-        vaultManager.finalizePermanentLocalDeletes(parsedUris)
+        vaultManager.finalizePermanentLocalDeletes(parsedUris, alreadyApprovedViaMediaStore = true)
         finalizePermanentDeleteDb(videoUris, folderTreeUris)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolveFolderDiskDirectories(videos: List<VideoEntity>): List<java.io.File> {
+        val dirs = LinkedHashSet<java.io.File>()
+        for (video in videos) {
+            val uri = runCatching { Uri.parse(video.uri) }.getOrNull() ?: continue
+            val path = when (uri.scheme?.lowercase()) {
+                "file" -> uri.path
+                "content" -> if (uri.authority == android.provider.MediaStore.AUTHORITY) {
+                    runCatching {
+                        context.contentResolver.query(
+                            uri,
+                            arrayOf(android.provider.MediaStore.Video.Media.DATA),
+                            null,
+                            null,
+                            null
+                        )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                    }.getOrNull()
+                } else null
+                else -> null
+            }
+            if (!path.isNullOrBlank()) {
+                java.io.File(path).parentFile?.let { dirs.add(it) }
+            }
+        }
+        return dirs.toList()
     }
 
     private suspend fun finalizePermanentDeleteDb(
@@ -340,11 +405,55 @@ class MediaRepository(
             dao.deleteVideo(uri)
         }
         folderTreeUris.forEach { treeUri ->
+            when {
+                treeUri.startsWith("mediastore://") -> {
+                    val dirs = pendingDeleteFolderDirs.remove(treeUri).orEmpty()
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
+                        android.os.Environment.isExternalStorageManager()
+                    ) {
+                        for (dir in dirs) {
+                            if (dir.exists() && dir.isDirectory && (dir.listFiles()?.isEmpty() == true)) {
+                                if (runCatching { dir.delete() }.getOrDefault(false)) {
+                                    runCatching {
+                                        android.media.MediaScannerConnection.scanFile(
+                                            context,
+                                            arrayOf(dir.absolutePath),
+                                            null,
+                                            null
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                !treeUri.startsWith("vault://") -> {
+                    val parsedTree = runCatching { Uri.parse(treeUri) }.getOrNull()
+                    if (parsedTree != null) {
+                        runCatching {
+                            val doc = DocumentFile.fromTreeUri(context, parsedTree)
+                            if (doc != null && doc.exists() && doc.listFiles().isEmpty()) {
+                                doc.delete()
+                            }
+                        }
+                        runCatching {
+                            context.contentResolver.releasePersistableUriPermission(
+                                parsedTree,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            )
+                        }
+                    }
+                    preferences.removeSafFolderUri(treeUri)
+                }
+            }
             dao.deleteVideosInFolder(treeUri)
             dao.deleteFolder(treeUri)
             affectedFolders.remove(treeUri)
         }
         affectedFolders.forEach { refreshFolderCount(it) }
+        val allVideosNow = dao.getAllVideosOnce().mapTo(HashSet()) { it.uri }
+        val allFoldersNow = dao.getFoldersOnce().mapTo(HashSet()) { it.treeUri }
+        runCatching { preferences.pruneStaleEntries(allVideosNow, allFoldersNow) }
     }
 
     suspend fun clearWatchHistory() = withContext(Dispatchers.IO) {

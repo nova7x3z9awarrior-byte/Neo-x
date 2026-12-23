@@ -94,6 +94,15 @@ data class MediaStats(
     val videoBitrateKbps: Long = 0L
 )
 
+enum class PlaybackErrorKind {
+    NONE,
+    FILE_NOT_FOUND,
+    PERMISSION_DENIED,
+    VAULT_LOCKED,
+    CORRUPT_OR_UNSUPPORTED,
+    ENGINE_ERROR
+}
+
 data class PlaybackUiState(
     val isInitialized: Boolean = false,
     val isFileLoaded: Boolean = false,
@@ -117,5 +126,6 @@ data class PlaybackUiState(
     val abRepeatB: Double? = null,
     val tracks: List<TrackItem> = emptyList(),
     val stats: MediaStats = MediaStats(),
+    val errorKind: PlaybackErrorKind = PlaybackErrorKind.NONE,
     val errorMessage: String? = null
 )

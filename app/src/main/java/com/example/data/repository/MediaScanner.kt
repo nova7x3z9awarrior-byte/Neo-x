@@ -5,9 +5,11 @@ import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
+import java.io.File
 import com.example.data.local.FolderEntity
 import com.example.data.local.VideoEntity
 import com.example.ui.theme.FolderPalette
@@ -35,6 +37,7 @@ internal class MediaScanner(private val context: Context) {
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         }
 
+        @Suppress("DEPRECATION")
         val projection = buildList {
             add(MediaStore.Video.Media._ID)
             add(MediaStore.Video.Media.DISPLAY_NAME)
@@ -46,11 +49,22 @@ internal class MediaScanner(private val context: Context) {
             add(MediaStore.Video.Media.DATE_ADDED)
             add(MediaStore.Video.Media.BUCKET_ID)
             add(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+            add(MediaStore.Video.Media.DATA)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 add(MediaStore.Video.Media.ORIENTATION)
+                add(MediaStore.MediaColumns.VOLUME_NAME)
+                add(MediaStore.MediaColumns.IS_PENDING)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                add(MediaStore.MediaColumns.IS_TRASHED)
             }
         }.toTypedArray()
 
+        val canVerifyDirectFiles = when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> Environment.isExternalStorageManager()
+            Build.VERSION.SDK_INT == Build.VERSION_CODES.Q -> Environment.isExternalStorageLegacy()
+            else -> true
+        }
         val scannedVideos = mutableListOf<VideoEntity>()
         val folderBuckets = linkedMapOf<String, MutableList<VideoEntity>>()
         val folderNames = mutableMapOf<String, String>()
@@ -73,18 +87,51 @@ internal class MediaScanner(private val context: Context) {
                 val addedCol = cursor.getColumnIndex(MediaStore.Video.Media.DATE_ADDED)
                 val bucketIdCol = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_ID)
                 val bucketNameCol = cursor.getColumnIndex(MediaStore.Video.Media.BUCKET_DISPLAY_NAME)
+                @Suppress("DEPRECATION")
+                val dataCol = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
                 val orientationCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     cursor.getColumnIndex(MediaStore.Video.Media.ORIENTATION)
+                } else -1
+                val volumeCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.MediaColumns.VOLUME_NAME)
+                } else -1
+                val isPendingCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.MediaColumns.IS_PENDING)
+                } else -1
+                val isTrashedCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    cursor.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED)
                 } else -1
 
                 while (cursor.moveToNext()) {
                     runCatching {
                         if (cursor.isNull(idCol)) return@runCatching
+                        if (isPendingCol >= 0 && !cursor.isNull(isPendingCol) && cursor.getInt(isPendingCol) == 1) {
+                            return@runCatching
+                        }
+                        if (isTrashedCol >= 0 && !cursor.isNull(isTrashedCol) && cursor.getInt(isTrashedCol) == 1) {
+                            return@runCatching
+                        }
+                        if (canVerifyDirectFiles && dataCol >= 0 && !cursor.isNull(dataCol)) {
+                            val diskPath = cursor.getString(dataCol)
+                            if (!diskPath.isNullOrBlank() && diskPath.startsWith("/") && !File(diskPath).exists()) {
+                                return@runCatching
+                            }
+                        }
                         val id = cursor.getLong(idCol)
-                        val contentUri = ContentUris.withAppendedId(
-                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                            id
-                        ).toString()
+                        val baseCollectionUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                            volumeCol >= 0 && !cursor.isNull(volumeCol)
+                        ) {
+                            val vol = cursor.getString(volumeCol)
+                            if (!vol.isNullOrBlank()) {
+                                runCatching { MediaStore.Video.Media.getContentUri(vol) }
+                                    .getOrDefault(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+                            } else {
+                                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                            }
+                        } else {
+                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                        }
+                        val contentUri = ContentUris.withAppendedId(baseCollectionUri, id).toString()
                         if (contentUri in hiddenUris) return@runCatching
                         val rawName = if (nameCol >= 0 && !cursor.isNull(nameCol)) cursor.getString(nameCol) else null
                         val bucketName = if (bucketNameCol >= 0 && !cursor.isNull(bucketNameCol)) {

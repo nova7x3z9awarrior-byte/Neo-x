@@ -79,12 +79,14 @@ internal fun SubtitleOverlay(
     onSaveOffset: (xFrac: Float, yFrac: Float) -> Unit,
     onSaveFontSize: (Int) -> Unit,
     nativeRenderingActive: Boolean = false,
+    subtitlesEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val liveCue by subtitleTextFlow.collectAsStateWithLifecycle()
     val rawText = when {
         !previewText.isNullOrBlank() -> previewText
         nativeRenderingActive -> return
+        !subtitlesEnabled -> ""
         else -> liveCue
     }
     val cleanText = remember(rawText) { stripAssFormatting(rawText) }
@@ -92,7 +94,9 @@ internal fun SubtitleOverlay(
     var isDragging by remember { mutableStateOf(false) }
     var isPinching by remember { mutableStateOf(false) }
     var lastNonBlankText by remember { mutableStateOf("") }
-    if (cleanText.isNotBlank()) {
+    if (!subtitlesEnabled && previewText.isNullOrBlank()) {
+        lastNonBlankText = ""
+    } else if (cleanText.isNotBlank()) {
         lastNonBlankText = cleanText
     }
     val renderText = when {
