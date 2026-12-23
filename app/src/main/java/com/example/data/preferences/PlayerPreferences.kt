@@ -57,11 +57,13 @@ data class PlayerSettings(
     val backgroundAudio: Boolean = false,
     val pauseOnUnplug: Boolean = true,
     val sleepTimerDefault: SleepTimerAction = SleepTimerAction.PAUSE,
+    val showSubtitlesEnabled: Boolean = true,
     val autoLoadSubtitles: Boolean = true,
     val preferredSubLang: String = "English",
     val subtitleEncoding: String = "UTF-8",
     val defaultDecoder: DecoderMode = DecoderMode.HW,
     val defaultAspectMode: AspectMode = AspectMode.FIT,
+    val rememberAspectRatio: Boolean = true,
     val orientationMode: VideoOrientationMode = VideoOrientationMode.VIDEO_AUTO,
     val defaultSpeed: Float = 1.0f,
     val doubleTapSeekSeconds: Int = 10,
@@ -115,7 +117,10 @@ data class PlayerSettings(
     val eqBandsDb: List<Float> = List(10) { 0f },
     val loudnessNormalization: Boolean = false,
     val nightMode: Boolean = false,
-    val deinterlaceMode: String = "off",
+    val deinterlaceMode: String = "no",
+    val softwareFallback: Boolean = true,
+    val fastLavcDecode: Boolean = true,
+    val storagePermissionRequestedOnce: Boolean = false,
     val picBrightness: Int = 0,
     val picContrast: Int = 0,
     val picSaturation: Int = 0,
@@ -136,11 +141,13 @@ class PlayerPreferencesRepository(private val context: Context) {
         val BACKGROUND_AUDIO = booleanPreferencesKey("background_audio")
         val PAUSE_ON_UNPLUG = booleanPreferencesKey("pause_on_unplug")
         val SLEEP_TIMER_DEFAULT = stringPreferencesKey("sleep_timer_default")
+        val SHOW_SUBTITLES = booleanPreferencesKey("show_subtitles")
         val AUTO_LOAD_SUBTITLES = booleanPreferencesKey("auto_load_subtitles")
         val PREFERRED_SUB_LANG = stringPreferencesKey("preferred_sub_lang")
         val SUBTITLE_ENCODING = stringPreferencesKey("subtitle_encoding")
         val DEFAULT_DECODER = stringPreferencesKey("default_decoder")
         val DEFAULT_ASPECT = stringPreferencesKey("default_aspect")
+        val REMEMBER_ASPECT_RATIO = booleanPreferencesKey("remember_aspect_ratio")
         val ORIENTATION_MODE = stringPreferencesKey("orientation_mode")
         val DEFAULT_SPEED = floatPreferencesKey("default_speed")
         val DOUBLE_TAP_SEEK_SEC = intPreferencesKey("double_tap_seek_sec")
@@ -222,6 +229,9 @@ class PlayerPreferencesRepository(private val context: Context) {
         val LOUDNESS_NORMALIZATION = booleanPreferencesKey("loudness_normalization")
         val NIGHT_MODE = booleanPreferencesKey("night_mode_enabled")
         val DEINTERLACE_MODE = stringPreferencesKey("deinterlace_mode")
+        val SOFTWARE_FALLBACK = booleanPreferencesKey("decoder_software_fallback")
+        val FAST_LAVC_DECODE = booleanPreferencesKey("decoder_fast_lavc")
+        val STORAGE_PERMISSION_REQUESTED_ONCE = booleanPreferencesKey("storage_permission_requested_once")
         val PIC_BRIGHTNESS = intPreferencesKey("pic_brightness")
         val PIC_CONTRAST = intPreferencesKey("pic_contrast")
         val PIC_SATURATION = intPreferencesKey("pic_saturation")
@@ -261,11 +271,13 @@ class PlayerPreferencesRepository(private val context: Context) {
             sleepTimerDefault = prefs[Keys.SLEEP_TIMER_DEFAULT]?.let {
                 runCatching { SleepTimerAction.valueOf(it) }.getOrNull()
             } ?: SleepTimerAction.PAUSE,
+            showSubtitlesEnabled = prefs[Keys.SHOW_SUBTITLES] ?: true,
             autoLoadSubtitles = prefs[Keys.AUTO_LOAD_SUBTITLES] ?: true,
             preferredSubLang = prefs[Keys.PREFERRED_SUB_LANG] ?: "English",
             subtitleEncoding = prefs[Keys.SUBTITLE_ENCODING] ?: "UTF-8",
             defaultDecoder = prefs[Keys.DEFAULT_DECODER]?.let { runCatching { DecoderMode.valueOf(it) }.getOrNull() } ?: DecoderMode.HW,
             defaultAspectMode = prefs[Keys.DEFAULT_ASPECT]?.let { runCatching { AspectMode.valueOf(it) }.getOrNull() } ?: AspectMode.FIT,
+            rememberAspectRatio = prefs[Keys.REMEMBER_ASPECT_RATIO] ?: true,
             orientationMode = prefs[Keys.ORIENTATION_MODE]?.let { runCatching { VideoOrientationMode.valueOf(it) }.getOrNull() } ?: VideoOrientationMode.VIDEO_AUTO,
             defaultSpeed = prefs[Keys.DEFAULT_SPEED] ?: 1.0f,
             doubleTapSeekSeconds = prefs[Keys.DOUBLE_TAP_SEEK_SEC] ?: 10,
@@ -331,7 +343,12 @@ class PlayerPreferencesRepository(private val context: Context) {
             eqBandsDb = parseFloatList(prefs[Keys.EQ_BANDS_JSON], 10),
             loudnessNormalization = prefs[Keys.LOUDNESS_NORMALIZATION] ?: false,
             nightMode = prefs[Keys.NIGHT_MODE] ?: false,
-            deinterlaceMode = prefs[Keys.DEINTERLACE_MODE] ?: "off",
+            deinterlaceMode = prefs[Keys.DEINTERLACE_MODE]?.let {
+                if (it.equals("off", ignoreCase = true)) "no" else it
+            } ?: "no",
+            softwareFallback = prefs[Keys.SOFTWARE_FALLBACK] ?: true,
+            fastLavcDecode = prefs[Keys.FAST_LAVC_DECODE] ?: true,
+            storagePermissionRequestedOnce = prefs[Keys.STORAGE_PERMISSION_REQUESTED_ONCE] ?: false,
             picBrightness = (prefs[Keys.PIC_BRIGHTNESS] ?: 0).coerceIn(-100, 100),
             picContrast = (prefs[Keys.PIC_CONTRAST] ?: 0).coerceIn(-100, 100),
             picSaturation = (prefs[Keys.PIC_SATURATION] ?: 0).coerceIn(-100, 100),
@@ -348,6 +365,13 @@ class PlayerPreferencesRepository(private val context: Context) {
     suspend fun setAccentPreset(preset: AccentPreset) = update { it[Keys.ACCENT_PRESET] = preset.name }
     suspend fun setAppLockEnabled(enabled: Boolean) = update { it[Keys.APP_LOCK_ENABLED] = enabled }
     suspend fun setVaultBiometricEnabled(enabled: Boolean) = update { it[Keys.VAULT_BIO_ENABLED] = enabled }
+    suspend fun getVaultBiometricEnabled(): Boolean =
+        context.dataStore.data.first()[Keys.VAULT_BIO_ENABLED] ?: false
+    suspend fun setStoragePermissionRequestedOnce(requested: Boolean = true) = update {
+        it[Keys.STORAGE_PERMISSION_REQUESTED_ONCE] = requested
+    }
+    suspend fun setSoftwareFallback(enabled: Boolean) = update { it[Keys.SOFTWARE_FALLBACK] = enabled }
+    suspend fun setFastLavcDecode(enabled: Boolean) = update { it[Keys.FAST_LAVC_DECODE] = enabled }
     suspend fun setPipAutoEnabled(enabled: Boolean) = update { it[Keys.PIP_AUTO_ENABLED] = enabled }
     suspend fun setPipPermissionPromptHandled(handled: Boolean) = update {
         it[Keys.PIP_PERMISSION_PROMPT_HANDLED] = handled
@@ -358,11 +382,13 @@ class PlayerPreferencesRepository(private val context: Context) {
     suspend fun setBackgroundAudio(enabled: Boolean) = update { it[Keys.BACKGROUND_AUDIO] = enabled }
     suspend fun setPauseOnUnplug(enabled: Boolean) = update { it[Keys.PAUSE_ON_UNPLUG] = enabled }
     suspend fun setSleepTimerDefault(action: SleepTimerAction) = update { it[Keys.SLEEP_TIMER_DEFAULT] = action.name }
+    suspend fun setShowSubtitles(enabled: Boolean) = update { it[Keys.SHOW_SUBTITLES] = enabled }
     suspend fun setAutoLoadSubtitles(enabled: Boolean) = update { it[Keys.AUTO_LOAD_SUBTITLES] = enabled }
     suspend fun setPreferredSubLang(lang: String) = update { it[Keys.PREFERRED_SUB_LANG] = lang }
     suspend fun setSubtitleEncoding(encoding: String) = update { it[Keys.SUBTITLE_ENCODING] = encoding }
     suspend fun setDefaultDecoder(mode: DecoderMode) = update { it[Keys.DEFAULT_DECODER] = mode.name }
     suspend fun setDefaultAspectMode(mode: AspectMode) = update { it[Keys.DEFAULT_ASPECT] = mode.name }
+    suspend fun setRememberAspectRatio(remember: Boolean) = update { it[Keys.REMEMBER_ASPECT_RATIO] = remember }
     suspend fun setOrientationMode(mode: VideoOrientationMode) = update { it[Keys.ORIENTATION_MODE] = mode.name }
     suspend fun setDefaultSpeed(speed: Float) = update { it[Keys.DEFAULT_SPEED] = speed.coerceIn(0.25f, 4.0f) }
     suspend fun setDoubleTapSeekSeconds(sec: Int) = update { it[Keys.DOUBLE_TAP_SEEK_SEC] = sec }
@@ -528,22 +554,46 @@ class PlayerPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun renameSavedUriKeys(oldUri: String, newUri: String) = update {
+    suspend fun renameSavedUriKeys(oldUri: String, newUri: String) =
+        migrateUriKeysMap(mapOf(oldUri to newUri))
+
+    suspend fun migrateUriKeysMap(uriChanges: Map<String, String>) = update {
+        if (uriChanges.isEmpty()) return@update
         val audioMap = parseIntMap(it[Keys.VIDEO_AUDIO_TRACKS_JSON]).toMutableMap()
-        audioMap.remove(oldUri)?.let { saved ->
-            audioMap[newUri] = saved
-            it[Keys.VIDEO_AUDIO_TRACKS_JSON] = encodeIntMap(audioMap)
+        var audioChanged = false
+        uriChanges.forEach { (oldUri, newUri) ->
+            if (oldUri != newUri) {
+                audioMap.remove(oldUri)?.let { saved ->
+                    audioMap[newUri] = saved
+                    audioChanged = true
+                }
+            }
         }
+        if (audioChanged) it[Keys.VIDEO_AUDIO_TRACKS_JSON] = encodeIntMap(audioMap)
+
         val subMap = parseIntMap(it[Keys.VIDEO_SUB_TRACKS_JSON]).toMutableMap()
-        subMap.remove(oldUri)?.let { saved ->
-            subMap[newUri] = saved
-            it[Keys.VIDEO_SUB_TRACKS_JSON] = encodeIntMap(subMap)
+        var subChanged = false
+        uriChanges.forEach { (oldUri, newUri) ->
+            if (oldUri != newUri) {
+                subMap.remove(oldUri)?.let { saved ->
+                    subMap[newUri] = saved
+                    subChanged = true
+                }
+            }
         }
+        if (subChanged) it[Keys.VIDEO_SUB_TRACKS_JSON] = encodeIntMap(subMap)
+
         val renameMap = parseStringMap(it[Keys.RENAMED_TITLES_JSON]).toMutableMap()
-        renameMap.remove(oldUri)?.let { saved ->
-            renameMap[newUri] = saved
-            it[Keys.RENAMED_TITLES_JSON] = encodeStringMap(renameMap)
+        var renameChanged = false
+        uriChanges.forEach { (oldUri, newUri) ->
+            if (oldUri != newUri) {
+                renameMap.remove(oldUri)?.let { saved ->
+                    renameMap[newUri] = saved
+                    renameChanged = true
+                }
+            }
         }
+        if (renameChanged) it[Keys.RENAMED_TITLES_JSON] = encodeStringMap(renameMap)
     }
 
     suspend fun pruneStaleEntries(activeVideoUris: Set<String>, activeFolderUris: Set<String>) = update {
@@ -594,11 +644,13 @@ class PlayerPreferencesRepository(private val context: Context) {
         it[Keys.PIP_AUTO_ENABLED] = false
         it[Keys.PAUSE_ON_UNPLUG] = true
         it[Keys.SLEEP_TIMER_DEFAULT] = SleepTimerAction.PAUSE.name
+        it[Keys.SHOW_SUBTITLES] = true
         it[Keys.AUTO_LOAD_SUBTITLES] = true
         it[Keys.PREFERRED_SUB_LANG] = "English"
         it[Keys.SUBTITLE_ENCODING] = "UTF-8"
         it[Keys.DEFAULT_DECODER] = DecoderMode.HW.name
         it[Keys.DEFAULT_ASPECT] = AspectMode.FIT.name
+        it[Keys.REMEMBER_ASPECT_RATIO] = true
         it[Keys.ORIENTATION_MODE] = VideoOrientationMode.VIDEO_AUTO.name
         it[Keys.DEFAULT_SPEED] = 1.0f
         it[Keys.DOUBLE_TAP_SEEK_SEC] = 10
@@ -641,7 +693,9 @@ class PlayerPreferencesRepository(private val context: Context) {
         it[Keys.EQ_BANDS_JSON] = encodeFloatList(List(10) { 0f })
         it[Keys.LOUDNESS_NORMALIZATION] = false
         it[Keys.NIGHT_MODE] = false
-        it[Keys.DEINTERLACE_MODE] = "off"
+        it[Keys.DEINTERLACE_MODE] = "no"
+        it[Keys.SOFTWARE_FALLBACK] = true
+        it[Keys.FAST_LAVC_DECODE] = true
         it[Keys.PIC_BRIGHTNESS] = 0
         it[Keys.PIC_CONTRAST] = 0
         it[Keys.PIC_SATURATION] = 0

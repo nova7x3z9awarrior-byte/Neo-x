@@ -191,4 +191,26 @@ interface KinoXDao {
 
     @Query("DELETE FROM bookmarks WHERE id = :id")
     suspend fun deleteBookmark(id: Long)
+
+    @Query("UPDATE bookmarks SET videoUri = :newUri WHERE videoUri = :oldUri")
+    suspend fun migrateBookmarkVideoUri(oldUri: String, newUri: String)
+
+    @Query("SELECT * FROM playlist_videos WHERE videoUri = :oldUri")
+    suspend fun getPlaylistRefsForVideo(oldUri: String): List<PlaylistVideoCrossRef>
+
+    @Query("DELETE FROM playlist_videos WHERE videoUri = :oldUri")
+    suspend fun deletePlaylistRefsForVideo(oldUri: String)
+
+    @Transaction
+    suspend fun migrateVideoUriReferences(oldUri: String, newUri: String) {
+        if (oldUri == newUri) return
+        migrateBookmarkVideoUri(oldUri, newUri)
+        val refs = getPlaylistRefsForVideo(oldUri)
+        if (refs.isNotEmpty()) {
+            deletePlaylistRefsForVideo(oldUri)
+            refs.forEach { ref ->
+                addVideoToPlaylist(ref.copy(videoUri = newUri))
+            }
+        }
+    }
 }

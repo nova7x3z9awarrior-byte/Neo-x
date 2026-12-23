@@ -134,6 +134,7 @@ fun LibraryScreen(
     searchQuery: String,
     isScanning: Boolean,
     hasMediaPermission: Boolean,
+    hasPartialMediaAccess: Boolean = false,
     settings: PlayerSettings,
     accentColor: Color,
     videoImageLoader: ImageLoader,
@@ -147,6 +148,7 @@ fun LibraryScreen(
     onOpenVault: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onRequestPermission: () -> Unit,
+    onRequestMediaPermission: (() -> Unit)? = null,
     onRescanAll: () -> Unit,
     onRescanFolder: (FolderEntity) -> Unit,
     onRenameFolder: (FolderEntity, String) -> Unit,
@@ -804,6 +806,22 @@ fun LibraryScreen(
                                         }
                                     )
                                 } else {
+                                    if (hasPartialMediaAccess && onRequestMediaPermission != null) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    "Select more videos",
+                                                    fontFamily = InterFamily,
+                                                    color = accentColor,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            },
+                                            onClick = {
+                                                topMenuExpanded = false
+                                                onRequestMediaPermission()
+                                            }
+                                        )
+                                    }
                                     if (!hasMediaPermission) {
                                         DropdownMenuItem(
                                             text = {
@@ -1158,7 +1176,8 @@ fun LibraryScreen(
                 if (!hasMediaPermission) {
                     AllFilesAccessEmptyScreen(
                         accentColor = accentColor,
-                        onAllowAccess = onRequestPermission
+                        onAllowAccess = onRequestPermission,
+                        onUseMediaPermission = onRequestMediaPermission
                     )
                 } else {
                     val pullRefreshState = rememberPullToRefreshState()
@@ -1455,6 +1474,7 @@ fun LibraryScreen(
                             actionTarget = ActionSheetTarget.FolderTarget(f, folderSizesBytes[f.treeUri] ?: 0L)
                         },
                             onRequestPermission = onRequestPermission,
+                            onRequestMediaPermission = onRequestMediaPermission,
                             onRescanAll = onRescanAll
                         )
                     }

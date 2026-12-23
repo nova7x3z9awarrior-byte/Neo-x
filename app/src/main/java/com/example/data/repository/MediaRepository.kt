@@ -1,8 +1,13 @@
 package com.example.data.repository
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import com.example.data.local.BookmarkEntity
 import com.example.data.local.FolderEntity
@@ -14,11 +19,18 @@ import com.example.data.local.VaultVideoEntity
 import com.example.data.local.VideoEntity
 import com.example.data.preferences.PlayerPreferencesRepository
 import com.example.data.vault.PrivateVaultManager
+import android.app.RecoverableSecurityException
+import android.content.IntentSender
+import android.media.MediaScannerConnection
+import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 
 class MediaRepository(
     private val context: Context,
@@ -270,6 +282,28 @@ class MediaRepository(
         dao.deleteBookmark(id)
     }
 
+    fun hasEnoughStorageForVault(videos: List<VideoEntity>): Boolean {
+        val totalBytes = videos.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+        return vaultManager.hasEnoughStorageForVault(totalBytes)
+    }
+
+    private fun hasDirectDiskWriteAccess(): Boolean {
+        return when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> Environment.isExternalStorageManager()
+            Build.VERSION.SDK_INT == Build.VERSION_CODES.Q ->
+                Environment.isExternalStorageLegacy() &&
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.WRITE_EXTERNAL_STORAGE
+                    ) == PackageManager.PERMISSION_GRANTED
+            else ->
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                ) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+
     // Private Vault
     sealed class VaultMoveOutcome {
         data class Success(val vaultItem: VaultVideoEntity, val originalDeleted: Boolean) : VaultMoveOutcome()
@@ -302,7 +336,8 @@ class MediaRepository(
         data class PendingPermission(
             val intentSender: android.content.IntentSender,
             val videoUris: List<String>,
-            val folderTreeUris: List<String>
+            val folderTreeUris: List<String>,
+            val deletedSoFarCount: Int = 0
         ) : PermanentDeleteOutcome()
         data object Failed : PermanentDeleteOutcome()
     }
@@ -312,17 +347,26 @@ class MediaRepository(
             if (videos.isEmpty()) return@withContext PermanentDeleteOutcome.Deleted(0)
             val videoUris = videos.map { it.uri }
             val parsedUris = videoUris.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
-            when (val res = vaultManager.deletePermanentRequestOrExecute(parsedUris)) {
-                is com.example.data.vault.DeleteOriginalResult.Deleted -> {
-                    finalizePermanentDeleteDb(videoUris, emptyList())
-                    PermanentDeleteOutcome.Deleted(videoUris.size)
+            val res = vaultManager.deletePermanentRequestOrExecuteDetailed(parsedUris)
+            if (res.deletedUris.isNotEmpty()) {
+                finalizePermanentDeleteDb(res.deletedUris.toList(), emptyList())
+            }
+            val sender = res.pendingPermission
+            if (sender != null) {
+                val remaining = videoUris.filterNot { it in res.deletedUris || it in res.failedUris }
+                if (remaining.isNotEmpty()) {
+                    return@withContext PermanentDeleteOutcome.PendingPermission(
+                        intentSender = sender,
+                        videoUris = remaining,
+                        folderTreeUris = emptyList(),
+                        deletedSoFarCount = res.deletedUris.size
+                    )
                 }
-                is com.example.data.vault.DeleteOriginalResult.PendingPermission -> {
-                    PermanentDeleteOutcome.PendingPermission(res.intentSender, videoUris, emptyList())
-                }
-                is com.example.data.vault.DeleteOriginalResult.Unavailable -> {
-                    PermanentDeleteOutcome.Failed
-                }
+            }
+            if (res.failedUris.isNotEmpty() && res.deletedUris.isEmpty()) {
+                PermanentDeleteOutcome.Failed
+            } else {
+                PermanentDeleteOutcome.Deleted(res.deletedUris.size.coerceAtLeast(videoUris.size - res.failedUris.size))
             }
         }
 
@@ -343,28 +387,67 @@ class MediaRepository(
             }
             val videoUris = allVideos.map { it.uri }
             val parsedUris = videoUris.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
-            when (val res = vaultManager.deletePermanentRequestOrExecute(parsedUris)) {
-                is com.example.data.vault.DeleteOriginalResult.Deleted -> {
-                    finalizePermanentDeleteDb(videoUris, folderTreeUris)
-                    PermanentDeleteOutcome.Deleted(videoUris.size)
-                }
-                is com.example.data.vault.DeleteOriginalResult.PendingPermission -> {
-                    PermanentDeleteOutcome.PendingPermission(res.intentSender, videoUris, folderTreeUris)
-                }
-                is com.example.data.vault.DeleteOriginalResult.Unavailable -> {
-                    folderTreeUris.forEach { pendingDeleteFolderDirs.remove(it) }
-                    PermanentDeleteOutcome.Failed
-                }
+            val res = vaultManager.deletePermanentRequestOrExecuteDetailed(parsedUris)
+            if (res.deletedUris.isNotEmpty()) {
+                finalizePermanentDeleteDb(res.deletedUris.toList(), emptyList())
+            }
+            val sender = res.pendingPermission
+            if (sender != null) {
+                val remaining = videoUris.filterNot { it in res.deletedUris || it in res.failedUris }
+                return@withContext PermanentDeleteOutcome.PendingPermission(
+                    intentSender = sender,
+                    videoUris = remaining,
+                    folderTreeUris = folderTreeUris,
+                    deletedSoFarCount = res.deletedUris.size
+                )
+            }
+            if (res.failedUris.isEmpty()) {
+                finalizePermanentDeleteDb(emptyList(), folderTreeUris)
+                PermanentDeleteOutcome.Deleted(res.deletedUris.size)
+            } else {
+                folderTreeUris.forEach { pendingDeleteFolderDirs.remove(it) }
+                PermanentDeleteOutcome.Failed
             }
         }
 
     suspend fun finalizeApprovedPermanentDelete(
         videoUris: List<String>,
-        folderTreeUris: List<String>
-    ) = withContext(Dispatchers.IO) {
+        folderTreeUris: List<String>,
+        deletedSoFarCount: Int = 0
+    ): PermanentDeleteOutcome = withContext(Dispatchers.IO) {
         val parsedUris = videoUris.mapNotNull { runCatching { Uri.parse(it) }.getOrNull() }
-        vaultManager.finalizePermanentLocalDeletes(parsedUris, alreadyApprovedViaMediaStore = true)
-        finalizePermanentDeleteDb(videoUris, folderTreeUris)
+        val res = vaultManager.finalizePermanentLocalDeletesDetailed(parsedUris, alreadyApprovedViaMediaStore = true)
+        if (res.deletedUris.isNotEmpty()) {
+            finalizePermanentDeleteDb(res.deletedUris.toList(), emptyList())
+        }
+        val totalDeleted = deletedSoFarCount + res.deletedUris.size
+        val sender = res.pendingPermission
+        if (sender != null) {
+            val remaining = videoUris.filterNot { it in res.deletedUris || it in res.failedUris }
+            if (remaining.isNotEmpty()) {
+                return@withContext PermanentDeleteOutcome.PendingPermission(
+                    intentSender = sender,
+                    videoUris = remaining,
+                    folderTreeUris = folderTreeUris,
+                    deletedSoFarCount = totalDeleted
+                )
+            }
+        }
+        if (res.failedUris.isEmpty() || folderTreeUris.isEmpty()) {
+            if (res.failedUris.isEmpty()) {
+                finalizePermanentDeleteDb(emptyList(), folderTreeUris)
+            } else {
+                folderTreeUris.forEach { pendingDeleteFolderDirs.remove(it) }
+            }
+            if (totalDeleted == 0 && res.failedUris.isNotEmpty()) {
+                PermanentDeleteOutcome.Failed
+            } else {
+                PermanentDeleteOutcome.Deleted(totalDeleted)
+            }
+        } else {
+            folderTreeUris.forEach { pendingDeleteFolderDirs.remove(it) }
+            PermanentDeleteOutcome.Failed
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -408,9 +491,7 @@ class MediaRepository(
             when {
                 treeUri.startsWith("mediastore://") -> {
                     val dirs = pendingDeleteFolderDirs.remove(treeUri).orEmpty()
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
-                        android.os.Environment.isExternalStorageManager()
-                    ) {
+                    if (hasDirectDiskWriteAccess()) {
                         for (dir in dirs) {
                             if (dir.exists() && dir.isDirectory && (dir.listFiles()?.isEmpty() == true)) {
                                 if (runCatching { dir.delete() }.getOrDefault(false)) {
@@ -475,124 +556,196 @@ class MediaRepository(
         preferences.setRenamedTitle(uriKey, newTitle)
     }
 
-    /**
-     * Renames the actual video file on disk when storage permissions allow,
-     * falling back to display-only rename if the underlying provider rejects renaming.
-     */
-    suspend fun renameVideoOnDisk(video: VideoEntity, requestedBaseName: String): Boolean = withContext(Dispatchers.IO) {
-        val sanitized = requestedBaseName.trim()
-            .replace(Regex("[/\\\\:*?\"<>|]"), "_")
-            .trim()
-        if (sanitized.isEmpty()) return@withContext false
-
-        val oldUriStr = video.uri
-        val oldUri = runCatching { Uri.parse(oldUriStr) }.getOrNull()
-        val currentDot = video.title.lastIndexOf('.')
-        val ext = if (currentDot in 1 until video.title.length - 1) {
-            video.title.substring(currentDot)
-        } else ""
-        val targetFileName = if (ext.isNotEmpty() && !sanitized.endsWith(ext, ignoreCase = true)) {
-            "$sanitized$ext"
-        } else {
-            sanitized
-        }
-
-        var renamedOnDisk = false
-        var newUriStr = oldUriStr
-
-        if (oldUri != null) {
-            when (oldUri.scheme?.lowercase()) {
-                "file" -> {
-                    val srcPath = oldUri.path
-                    if (!srcPath.isNullOrBlank()) {
-                        val srcFile = java.io.File(srcPath)
-                        val dstFile = java.io.File(srcFile.parentFile ?: srcFile, targetFileName)
-                        if (srcFile.exists() && !dstFile.exists() && runCatching { srcFile.renameTo(dstFile) }.getOrDefault(false)) {
-                            renamedOnDisk = true
-                            newUriStr = Uri.fromFile(dstFile).toString()
-                            runCatching {
-                                android.media.MediaScannerConnection.scanFile(
-                                    context,
-                                    arrayOf(srcFile.absolutePath, dstFile.absolutePath),
-                                    null,
-                                    null
-                                )
-                            }
-                        }
-                    }
-                }
-                "content" -> {
-                    if (oldUri.authority == android.provider.MediaStore.AUTHORITY) {
-                        // Try updating MediaStore DISPLAY_NAME (works directly with All Files Access or app-owned files)
-                        val updatedRows = runCatching {
-                            val values = android.content.ContentValues().apply {
-                                put(android.provider.MediaStore.Video.Media.DISPLAY_NAME, targetFileName)
-                            }
-                            context.contentResolver.update(oldUri, values, null, null)
-                        }.getOrDefault(0)
-                        if (updatedRows > 0) {
-                            renamedOnDisk = true
-                        } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
-                            android.os.Environment.isExternalStorageManager()
-                        ) {
-                            // Direct filesystem rename fallback under All Files Access
-                            val dataPath = runCatching {
-                                context.contentResolver.query(
-                                    oldUri,
-                                    arrayOf(android.provider.MediaStore.Video.Media.DATA),
-                                    null, null, null
-                                )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-                            }.getOrNull()
-                            if (!dataPath.isNullOrBlank()) {
-                                val srcFile = java.io.File(dataPath)
-                                val dstFile = java.io.File(srcFile.parentFile ?: srcFile, targetFileName)
-                                if (srcFile.exists() && !dstFile.exists() && runCatching { srcFile.renameTo(dstFile) }.getOrDefault(false)) {
-                                    renamedOnDisk = true
-                                    runCatching {
-                                        android.media.MediaScannerConnection.scanFile(
-                                            context,
-                                            arrayOf(srcFile.absolutePath, dstFile.absolutePath),
-                                            null,
-                                            null
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        val docRenamed = runCatching {
-                            android.provider.DocumentsContract.renameDocument(context.contentResolver, oldUri, targetFileName)
-                        }.getOrNull()
-                        if (docRenamed != null) {
-                            renamedOnDisk = true
-                            newUriStr = docRenamed.toString()
-                        }
-                    }
-                }
-            }
-        }
-
-        if (renamedOnDisk) {
-            if (newUriStr != oldUriStr) {
-                dao.deleteVideo(oldUriStr)
-                dao.upsertVideo(video.copy(uri = newUriStr, title = targetFileName))
-                preferences.renameSavedUriKeys(oldUriStr, newUriStr)
-            } else {
-                dao.upsertVideo(video.copy(title = targetFileName))
-            }
-            preferences.setRenamedTitle(oldUriStr, "")
-            preferences.setRenamedTitle(newUriStr, "")
-        } else {
-            preferences.setRenamedTitle(oldUriStr, sanitized)
-        }
-        renamedOnDisk
+    sealed class RenameVideoOutcome {
+        data object RenamedOnDisk : RenameVideoOutcome()
+        data object DisplayOnlyRenamed : RenameVideoOutcome()
+        data class PendingPermission(
+            val intentSender: IntentSender,
+            val video: VideoEntity,
+            val requestedBaseName: String,
+            val targetFileName: String
+        ) : RenameVideoOutcome()
+        data object Failed : RenameVideoOutcome()
     }
 
-    suspend fun renameFolderOnDisk(folder: FolderEntity, newName: String): Boolean = withContext(Dispatchers.IO) {
+    data class RenameFolderResult(
+        val renamedOnDisk: Boolean,
+        val updatedFolder: FolderEntity
+    )
+
+    /**
+     * Renames the actual video file on disk when storage permissions allow,
+     * requests OS write approval via MediaStore/RecoverableSecurityException on Android 10+ when needed,
+     * or falls back to display-only rename if the provider does not support renaming.
+     */
+    suspend fun renameVideoOnDisk(video: VideoEntity, requestedBaseName: String): RenameVideoOutcome =
+        withContext(Dispatchers.IO) {
+            val sanitized = requestedBaseName.trim()
+                .replace(Regex("[/\\\\:*?\"<>|]"), "_")
+                .trim()
+            if (sanitized.isEmpty()) return@withContext RenameVideoOutcome.Failed
+
+            val oldUriStr = video.uri
+            val oldUri = runCatching { Uri.parse(oldUriStr) }.getOrNull()
+            val currentDot = video.title.lastIndexOf('.')
+            val ext = if (currentDot in 1 until video.title.length - 1) {
+                video.title.substring(currentDot)
+            } else ""
+            val targetFileName = if (ext.isNotEmpty() && !sanitized.endsWith(ext, ignoreCase = true)) {
+                "$sanitized$ext"
+            } else {
+                sanitized
+            }
+
+            var renamedOnDisk = false
+            var newUriStr = oldUriStr
+
+            if (oldUri != null) {
+                when (oldUri.scheme?.lowercase()) {
+                    "file" -> {
+                        val srcPath = oldUri.path
+                        if (!srcPath.isNullOrBlank()) {
+                            val srcFile = java.io.File(srcPath)
+                            val dstFile = java.io.File(srcFile.parentFile ?: srcFile, targetFileName)
+                            if (srcFile.exists() && !dstFile.exists() && runCatching { srcFile.renameTo(dstFile) }.getOrDefault(false)) {
+                                renamedOnDisk = true
+                                newUriStr = Uri.fromFile(dstFile).toString()
+                                scanPathsAndWait(listOf(srcFile.absolutePath, dstFile.absolutePath))
+                            }
+                        }
+                    }
+                    "content" -> {
+                        if (oldUri.authority == MediaStore.AUTHORITY) {
+                            var recoverableException: RecoverableSecurityException? = null
+                            var updatedRows = 0
+                            try {
+                                val values = android.content.ContentValues().apply {
+                                    put(MediaStore.Video.Media.DISPLAY_NAME, targetFileName)
+                                }
+                                updatedRows = context.contentResolver.update(oldUri, values, null, null)
+                            } catch (secEx: SecurityException) {
+                                if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q &&
+                                    secEx is RecoverableSecurityException
+                                ) {
+                                    recoverableException = secEx
+                                }
+                            } catch (_: Throwable) {
+                            }
+
+                            if (updatedRows > 0) {
+                                renamedOnDisk = true
+                            } else if (hasDirectDiskWriteAccess()) {
+                                val dataPath = queryMediaStoreDataPath(oldUri)
+                                if (!dataPath.isNullOrBlank()) {
+                                    val srcFile = java.io.File(dataPath)
+                                    val dstFile = java.io.File(srcFile.parentFile ?: srcFile, targetFileName)
+                                    if (srcFile.exists() && !dstFile.exists() && runCatching { srcFile.renameTo(dstFile) }.getOrDefault(false)) {
+                                        renamedOnDisk = true
+                                        scanPathsAndWait(listOf(srcFile.absolutePath, dstFile.absolutePath))
+                                    }
+                                }
+                            } else {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                    val sender = runCatching {
+                                        MediaStore.createWriteRequest(context.contentResolver, listOf(oldUri)).intentSender
+                                    }.getOrNull()
+                                    if (sender != null) {
+                                        return@withContext RenameVideoOutcome.PendingPermission(
+                                            intentSender = sender,
+                                            video = video,
+                                            requestedBaseName = sanitized,
+                                            targetFileName = targetFileName
+                                        )
+                                    }
+                                } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && recoverableException != null) {
+                                    return@withContext RenameVideoOutcome.PendingPermission(
+                                        intentSender = recoverableException.userAction.actionIntent.intentSender,
+                                        video = video,
+                                        requestedBaseName = sanitized,
+                                        targetFileName = targetFileName
+                                    )
+                                }
+                            }
+                        } else {
+                            val docRenamed = runCatching {
+                                android.provider.DocumentsContract.renameDocument(context.contentResolver, oldUri, targetFileName)
+                            }.getOrNull()
+                            if (docRenamed != null) {
+                                renamedOnDisk = true
+                                newUriStr = docRenamed.toString()
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (renamedOnDisk) {
+                commitRenamedVideoRecord(video, oldUriStr, newUriStr, targetFileName)
+                RenameVideoOutcome.RenamedOnDisk
+            } else {
+                preferences.setRenamedTitle(oldUriStr, sanitized)
+                RenameVideoOutcome.DisplayOnlyRenamed
+            }
+        }
+
+    suspend fun finalizePendingVideoRename(
+        video: VideoEntity,
+        requestedBaseName: String,
+        targetFileName: String
+    ): RenameVideoOutcome = withContext(Dispatchers.IO) {
+        val oldUriStr = video.uri
+        val oldUri = runCatching { Uri.parse(oldUriStr) }.getOrNull()
+            ?: return@withContext RenameVideoOutcome.Failed
+        val updatedRows = runCatching {
+            val values = android.content.ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, targetFileName)
+            }
+            context.contentResolver.update(oldUri, values, null, null)
+        }.getOrDefault(0)
+        if (updatedRows > 0) {
+            commitRenamedVideoRecord(video, oldUriStr, oldUriStr, targetFileName)
+            RenameVideoOutcome.RenamedOnDisk
+        } else {
+            val dataPath = queryMediaStoreDataPath(oldUri)
+            if (!dataPath.isNullOrBlank()) {
+                val srcFile = java.io.File(dataPath)
+                val dstFile = java.io.File(srcFile.parentFile ?: srcFile, targetFileName)
+                if (srcFile.exists() && !dstFile.exists() && runCatching { srcFile.renameTo(dstFile) }.getOrDefault(false)) {
+                    scanPathsAndWait(listOf(srcFile.absolutePath, dstFile.absolutePath))
+                    commitRenamedVideoRecord(video, oldUriStr, oldUriStr, targetFileName)
+                    return@withContext RenameVideoOutcome.RenamedOnDisk
+                }
+            }
+            preferences.setRenamedTitle(oldUriStr, requestedBaseName)
+            RenameVideoOutcome.DisplayOnlyRenamed
+        }
+    }
+
+    private suspend fun commitRenamedVideoRecord(
+        video: VideoEntity,
+        oldUriStr: String,
+        newUriStr: String,
+        targetFileName: String
+    ) {
+        if (newUriStr != oldUriStr) {
+            dao.deleteVideo(oldUriStr)
+            dao.upsertVideo(video.copy(uri = newUriStr, title = targetFileName))
+            dao.migrateVideoUriReferences(oldUriStr, newUriStr)
+            preferences.renameSavedUriKeys(oldUriStr, newUriStr)
+        } else {
+            dao.upsertVideo(video.copy(title = targetFileName))
+        }
+        preferences.setRenamedTitle(oldUriStr, "")
+        preferences.setRenamedTitle(newUriStr, "")
+    }
+
+    suspend fun renameFolderOnDisk(folder: FolderEntity, newName: String): RenameFolderResult = withContext(Dispatchers.IO) {
         val sanitized = newName.trim().replace(Regex("[/\\\\:*?\"<>|]"), "_").trim()
-        if (sanitized.isEmpty()) return@withContext false
+        if (sanitized.isEmpty()) return@withContext RenameFolderResult(false, folder)
 
         var renamedOnDisk = false
+        var updatedFolder = folder.copy(name = sanitized)
+
         if (folder.treeUri.startsWith("content://") && !folder.treeUri.startsWith("mediastore://")) {
             val docUri = runCatching { Uri.parse(folder.treeUri) }.getOrNull()
             if (docUri != null) {
@@ -601,48 +754,113 @@ class MediaRepository(
                     doc?.renameTo(sanitized) == true
                 }.getOrDefault(false)
             }
-        } else if (folder.treeUri.startsWith("mediastore://") &&
-            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
-            android.os.Environment.isExternalStorageManager()
-        ) {
-            // Find the folder's real filesystem path from any video inside it
-            val sampleVideo = dao.getAllVideosOnce().firstOrNull { it.folderUri == folder.treeUri }
-            val samplePath = sampleVideo?.let { v ->
-                runCatching {
-                    context.contentResolver.query(
-                        Uri.parse(v.uri),
-                        arrayOf(android.provider.MediaStore.Video.Media.DATA),
-                        null, null, null
-                    )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-                }.getOrNull()
+        } else if (folder.treeUri.startsWith("mediastore://") && hasDirectDiskWriteAccess()) {
+            val preRenameVideos = dao.getAllVideosOnce().filter { it.folderUri == folder.treeUri }
+            val preRenamePaths = preRenameVideos.mapNotNull { v ->
+                queryMediaStoreDataPath(Uri.parse(v.uri))?.let { path -> path to v }
             }
-            val srcDir = samplePath?.let { java.io.File(it).parentFile }
+            val srcDir = preRenamePaths.firstOrNull()?.first?.let { java.io.File(it).parentFile }
             if (srcDir != null && srcDir.exists() && srcDir.isDirectory) {
                 val dstDir = java.io.File(srcDir.parentFile ?: srcDir, sanitized)
                 if (!dstDir.exists() && runCatching { srcDir.renameTo(dstDir) }.getOrDefault(false)) {
                     renamedOnDisk = true
-                    runCatching {
-                        android.media.MediaScannerConnection.scanFile(
-                            context,
-                            arrayOf(srcDir.absolutePath, dstDir.absolutePath),
-                            null,
-                            null
-                        )
-                    }
+                    val oldPaths = preRenamePaths.map { it.first }
+                    val newPaths = dstDir.listFiles()
+                        ?.filter { it.isFile }
+                        ?.map { it.absolutePath }
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: listOf(dstDir.absolutePath)
+                    scanPathsAndWait((oldPaths + newPaths).distinct())
                     scanDeviceMediaStore()
+
+                    // Preserve progress, favorites, playlists, bookmarks & track prefs if MediaStore reassigned URIs/bucketId
+                    val uriMigrations = LinkedHashMap<String, String>()
+                    var detectedNewBucketFolderUri: String? = null
+                    val videosNow = dao.getAllVideosOnce()
+                    val byPathAfter = videosNow.mapNotNull { v ->
+                        queryMediaStoreDataPath(Uri.parse(v.uri))?.let { p -> p to v }
+                    }.toMap()
+
+                    val updatedEntities = mutableListOf<VideoEntity>()
+                    preRenamePaths.forEach { (oldPath, oldVideo) ->
+                        val expectedNewPath = java.io.File(dstDir, java.io.File(oldPath).name).absolutePath
+                        val matched = byPathAfter[expectedNewPath]
+                        if (matched != null) {
+                            if (detectedNewBucketFolderUri == null && matched.folderUri?.startsWith("mediastore://") == true) {
+                                detectedNewBucketFolderUri = matched.folderUri
+                            }
+                            if (matched.uri != oldVideo.uri) {
+                                uriMigrations[oldVideo.uri] = matched.uri
+                                dao.migrateVideoUriReferences(oldVideo.uri, matched.uri)
+                                updatedEntities.add(
+                                    matched.copy(
+                                        lastPositionMs = maxOf(matched.lastPositionMs, oldVideo.lastPositionMs),
+                                        lastPlayedAt = maxOf(matched.lastPlayedAt, oldVideo.lastPlayedAt),
+                                        isFavorite = matched.isFavorite || oldVideo.isFavorite
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    if (updatedEntities.isNotEmpty()) {
+                        dao.upsertVideos(updatedEntities)
+                    }
+                    if (uriMigrations.isNotEmpty()) {
+                        preferences.migrateUriKeysMap(uriMigrations)
+                    }
+                    val targetFolderUri = detectedNewBucketFolderUri
+                    if (!targetFolderUri.isNullOrBlank()) {
+                        updatedFolder = dao.getFoldersOnce().firstOrNull { it.treeUri == targetFolderUri }
+                            ?: updatedFolder.copy(treeUri = targetFolderUri)
+                    }
                 }
             }
         }
 
         if (renamedOnDisk) {
             preferences.setRenamedTitle(folder.treeUri, "")
+            preferences.setRenamedTitle(updatedFolder.treeUri, "")
             if (folder.treeUri.startsWith("content://")) {
-                dao.upsertFolder(folder.copy(name = sanitized))
+                dao.upsertFolder(updatedFolder)
             }
         } else {
             preferences.setRenamedTitle(folder.treeUri, sanitized)
         }
-        renamedOnDisk
+        RenameFolderResult(renamedOnDisk = renamedOnDisk, updatedFolder = updatedFolder)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun queryMediaStoreDataPath(uri: Uri): String? = runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(MediaStore.Video.Media.DATA),
+            null,
+            null,
+            null
+        )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    }.getOrNull()
+
+    private suspend fun scanPathsAndWait(paths: List<String>, timeoutMs: Long = 4_000L) {
+        if (paths.isEmpty()) return
+        withTimeoutOrNull(timeoutMs) {
+            suspendCancellableCoroutine { cont ->
+                var remaining = paths.size
+                val lock = Any()
+                MediaScannerConnection.scanFile(
+                    context,
+                    paths.toTypedArray(),
+                    null
+                ) { _, _ ->
+                    val done = synchronized(lock) {
+                        remaining--
+                        remaining <= 0
+                    }
+                    if (done && cont.isActive) {
+                        cont.resume(Unit)
+                    }
+                }
+            }
+        }
     }
 
     suspend fun moveVideoToVaultDetailed(video: VideoEntity): VaultMoveOutcome = withContext(Dispatchers.IO) {
@@ -723,9 +941,41 @@ class MediaRepository(
     suspend fun finalizePendingBatchVaultMove(
         vaultItems: List<VaultVideoEntity>,
         originalVideos: List<VideoEntity>
-    ): VaultBatchMoveOutcome.Success = withContext(Dispatchers.IO) {
+    ): VaultBatchMoveOutcome = withContext(Dispatchers.IO) {
         val uris = originalVideos.mapNotNull { runCatching { Uri.parse(it.uri) }.getOrNull() }
         val del = vaultManager.finalizeOriginalsAfterPrompt(uris)
+        val sender = del.pendingPermission
+        if (sender != null) {
+            val handledUris = del.deletedUris + del.failedUris
+            val settledItems = mutableListOf<VaultVideoEntity>()
+            val settledVideos = mutableListOf<VideoEntity>()
+            val remainingItems = mutableListOf<VaultVideoEntity>()
+            val remainingVideos = mutableListOf<VideoEntity>()
+            originalVideos.forEachIndexed { idx, video ->
+                val item = vaultItems.getOrNull(idx)
+                if (video.uri in handledUris) {
+                    if (item != null) settledItems.add(item)
+                    settledVideos.add(video)
+                } else {
+                    if (item != null) remainingItems.add(item)
+                    remainingVideos.add(video)
+                }
+            }
+            if (settledVideos.isNotEmpty()) {
+                removeDeletedOriginalsAndPersistVault(
+                    vaultItems = settledItems,
+                    originalVideos = settledVideos,
+                    deletedUris = del.deletedUris
+                )
+            }
+            if (remainingVideos.isNotEmpty()) {
+                return@withContext VaultBatchMoveOutcome.PendingDelete(
+                    intentSender = sender,
+                    vaultItems = remainingItems,
+                    originalVideos = remainingVideos
+                )
+            }
+        }
         removeDeletedOriginalsAndPersistVault(
             vaultItems = vaultItems,
             originalVideos = originalVideos,
@@ -803,7 +1053,7 @@ class MediaRepository(
                     uri = result.restoredUri,
                     folderUri = restoredFolderUri,
                     title = item.title,
-                    mimeType = "video/mp4",
+                    mimeType = result.mimeType,
                     durationMs = item.durationMs,
                     sizeBytes = if (file.exists()) file.length() else item.sizeBytes,
                     width = item.width,

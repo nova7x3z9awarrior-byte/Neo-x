@@ -106,6 +106,7 @@ enum class PlaybackErrorKind {
 data class PlaybackUiState(
     val isInitialized: Boolean = false,
     val isFileLoaded: Boolean = false,
+    val activeMediaUri: String = "",
     val isPaused: Boolean = false,
     val isMuted: Boolean = false,
     val isBuffering: Boolean = false,

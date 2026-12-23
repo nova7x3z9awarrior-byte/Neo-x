@@ -78,7 +78,15 @@ sealed class PendingDeletePrompt {
     data class PermanentDelete(
         override val intentSender: IntentSender,
         val videoUris: List<String>,
-        val folderTreeUris: List<String>
+        val folderTreeUris: List<String>,
+        val deletedSoFarCount: Int = 0
+    ) : PendingDeletePrompt()
+
+    data class RenameVideo(
+        override val intentSender: IntentSender,
+        val video: VideoEntity,
+        val requestedBaseName: String,
+        val targetFileName: String
     ) : PendingDeletePrompt()
 }
 
@@ -115,6 +123,9 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _hasMediaPermission = MutableStateFlow(false)
     val hasMediaPermission: StateFlow<Boolean> = _hasMediaPermission.asStateFlow()
+
+    private val _hasPartialMediaAccess = MutableStateFlow(false)
+    val hasPartialMediaAccess: StateFlow<Boolean> = _hasPartialMediaAccess.asStateFlow()
 
     private var hasCompletedInitialScan = false
     private var pendingVaultVideos: List<VideoEntity> = emptyList()
@@ -167,6 +178,9 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _activeVideoDimensions = MutableStateFlow(16 to 9)
     val activeVideoDimensions: StateFlow<Pair<Int, Int>> = _activeVideoDimensions.asStateFlow()
+
+    private val _activePlayerError = MutableStateFlow<String?>(null)
+    val activePlayerError: StateFlow<String?> = _activePlayerError.asStateFlow()
 
     private var nextPlaybackSessionId = 0L
 
@@ -453,9 +467,10 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     private fun isVaultStreamUri(uri: String): Boolean =
         com.example.data.vault.VaultContentProvider.isVaultUri(uri, getApplication<Application>().packageName)
 
-    fun setMediaPermissionGranted(granted: Boolean, forceScan: Boolean = false) {
+    fun setMediaPermissionGranted(granted: Boolean, partialOnly: Boolean = false, forceScan: Boolean = false) {
         val wasGranted = _hasMediaPermission.value
         _hasMediaPermission.value = granted
+        _hasPartialMediaAccess.value = partialOnly
         if (granted) {
             registerMediaObserver()
             if (forceScan || !wasGranted || !hasCompletedInitialScan) {
@@ -628,11 +643,12 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         val clean = newName.trim()
         if (clean.isEmpty()) return
         viewModelScope.launch {
-            val onDisk = runCatching { repository.renameFolderOnDisk(folder, clean) }.getOrDefault(false)
+            val res = runCatching { repository.renameFolderOnDisk(folder, clean) }
+                .getOrDefault(MediaRepository.RenameFolderResult(false, folder))
             if (_selectedFolder.value?.treeUri == folder.treeUri) {
-                _selectedFolder.value = folder.copy(name = clean)
+                _selectedFolder.value = res.updatedFolder
             }
-            _uiMessage.tryEmit(if (onDisk) "Folder renamed on device" else "Display name updated")
+            _uiMessage.tryEmit(if (res.renamedOnDisk) "Folder renamed on device" else "Display name updated")
         }
     }
 
@@ -640,9 +656,49 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         val clean = newTitle.trim()
         if (clean.isEmpty()) return
         viewModelScope.launch {
-            val onDisk = runCatching { repository.renameVideoOnDisk(video, clean) }.getOrDefault(false)
-            _uiMessage.tryEmit(if (onDisk) "File renamed on device" else "Display name updated")
+            when (val outcome = runCatching { repository.renameVideoOnDisk(video, clean) }
+                .getOrDefault(MediaRepository.RenameVideoOutcome.Failed)) {
+                is MediaRepository.RenameVideoOutcome.RenamedOnDisk -> {
+                    _uiMessage.tryEmit("File renamed on device")
+                }
+                is MediaRepository.RenameVideoOutcome.DisplayOnlyRenamed -> {
+                    _uiMessage.tryEmit("Display name updated")
+                }
+                is MediaRepository.RenameVideoOutcome.PendingPermission -> {
+                    _pendingDeletePrompt.value = PendingDeletePrompt.RenameVideo(
+                        intentSender = outcome.intentSender,
+                        video = outcome.video,
+                        requestedBaseName = outcome.requestedBaseName,
+                        targetFileName = outcome.targetFileName
+                    )
+                }
+                is MediaRepository.RenameVideoOutcome.Failed -> {
+                    _uiMessage.tryEmit("Rename failed")
+                }
+            }
         }
+    }
+
+    fun confirmPendingVideoRename(prompt: PendingDeletePrompt.RenameVideo) {
+        _pendingDeletePrompt.value = null
+        viewModelScope.launch {
+            when (runCatching {
+                repository.finalizePendingVideoRename(prompt.video, prompt.requestedBaseName, prompt.targetFileName)
+            }.getOrDefault(MediaRepository.RenameVideoOutcome.Failed)) {
+                is MediaRepository.RenameVideoOutcome.RenamedOnDisk,
+                is MediaRepository.RenameVideoOutcome.DisplayOnlyRenamed -> {
+                    _uiMessage.tryEmit("File renamed on device")
+                }
+                else -> {
+                    _uiMessage.tryEmit("Rename failed")
+                }
+            }
+        }
+    }
+
+    fun cancelPendingVideoRename() {
+        _pendingDeletePrompt.value = null
+        _uiMessage.tryEmit("Rename cancelled")
     }
 
     fun deleteVideosBatch(videos: List<VideoEntity>) {
@@ -660,7 +716,8 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
                     _pendingDeletePrompt.value = PendingDeletePrompt.PermanentDelete(
                         intentSender = res.intentSender,
                         videoUris = res.videoUris,
-                        folderTreeUris = res.folderTreeUris
+                        folderTreeUris = res.folderTreeUris,
+                        deletedSoFarCount = res.deletedSoFarCount
                     )
                 }
                 is MediaRepository.PermanentDeleteOutcome.Failed -> {
@@ -689,7 +746,8 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
                     _pendingDeletePrompt.value = PendingDeletePrompt.PermanentDelete(
                         intentSender = res.intentSender,
                         videoUris = res.videoUris,
-                        folderTreeUris = res.folderTreeUris
+                        folderTreeUris = res.folderTreeUris,
+                        deletedSoFarCount = res.deletedSoFarCount
                     )
                 }
                 is MediaRepository.PermanentDeleteOutcome.Failed -> {
@@ -815,6 +873,12 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         if (videos.isEmpty()) return
         _isVaultBusy.value = true
         try {
+            if (!repository.hasEnoughStorageForVault(videos)) {
+                val msg = "Not enough free device storage to encrypt video(s) into Vault."
+                _vaultError.value = msg
+                _uiMessage.tryEmit(msg)
+                return
+            }
             when (val outcome = runCatching { repository.moveVideosToVaultBatch(videos) }
                 .getOrDefault(MediaRepository.VaultBatchMoveOutcome.Failed)) {
                 is MediaRepository.VaultBatchMoveOutcome.Success -> {
@@ -1167,19 +1231,31 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isVaultBusy.value = true
             try {
-                val outcome = runCatching {
+                when (val outcome = runCatching {
                     repository.finalizePendingBatchVaultMove(prompt.vaultItems, prompt.originalVideos)
-                }.getOrNull()
-                if (outcome != null && outcome.remainingOriginalsCount > 0) {
-                    val msg = "Encrypted ${outcome.movedCount} video(s) into Vault; ${outcome.remainingOriginalsCount} original(s) could not be deleted and remain in Library."
-                    _vaultError.value = msg
-                    _uiMessage.tryEmit(msg)
-                } else {
-                    _vaultError.value = null
-                    _uiMessage.tryEmit(
-                        if (prompt.vaultItems.size == 1) "Moved 1 video to Private Vault"
-                        else "Moved ${prompt.vaultItems.size} videos to Private Vault"
-                    )
+                }.getOrDefault(MediaRepository.VaultBatchMoveOutcome.Failed)) {
+                    is MediaRepository.VaultBatchMoveOutcome.PendingDelete -> {
+                        _pendingDeletePrompt.value = PendingDeletePrompt.VaultMove(
+                            intentSender = outcome.intentSender,
+                            vaultItems = outcome.vaultItems,
+                            originalVideos = outcome.originalVideos
+                        )
+                    }
+                    is MediaRepository.VaultBatchMoveOutcome.Success -> {
+                        if (outcome.remainingOriginalsCount > 0) {
+                            val msg = "Encrypted video(s) into Vault; ${outcome.remainingOriginalsCount} original(s) could not be deleted and remain in Library."
+                            _vaultError.value = msg
+                            _uiMessage.tryEmit(msg)
+                        } else {
+                            _vaultError.value = null
+                            _uiMessage.tryEmit("Moved to Private Vault")
+                        }
+                    }
+                    is MediaRepository.VaultBatchMoveOutcome.Failed -> {
+                        val msg = "Could not finish removing original video(s)."
+                        _vaultError.value = msg
+                        _uiMessage.tryEmit(msg)
+                    }
                 }
             } finally {
                 _isVaultBusy.value = false
@@ -1205,22 +1281,40 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     fun confirmPendingPermanentDelete(prompt: PendingDeletePrompt.PermanentDelete) {
         _pendingDeletePrompt.value = null
         viewModelScope.launch {
-            runCatching {
-                repository.finalizeApprovedPermanentDelete(prompt.videoUris, prompt.folderTreeUris)
-            }
-            val current = _selectedFolder.value?.treeUri
-            if (current != null && prompt.folderTreeUris.any { it == current }) {
-                _selectedFolder.value = null
-            }
-            _uiMessage.tryEmit(
-                when {
-                    prompt.folderTreeUris.isNotEmpty() ->
-                        if (prompt.folderTreeUris.size == 1) "Folder permanently deleted"
-                        else "${prompt.folderTreeUris.size} folders permanently deleted"
-                    prompt.videoUris.size == 1 -> "Video permanently deleted"
-                    else -> "${prompt.videoUris.size} videos permanently deleted"
+            when (val res = runCatching {
+                repository.finalizeApprovedPermanentDelete(
+                    videoUris = prompt.videoUris,
+                    folderTreeUris = prompt.folderTreeUris,
+                    deletedSoFarCount = prompt.deletedSoFarCount
+                )
+            }.getOrDefault(MediaRepository.PermanentDeleteOutcome.Failed)) {
+                is MediaRepository.PermanentDeleteOutcome.PendingPermission -> {
+                    _pendingDeletePrompt.value = PendingDeletePrompt.PermanentDelete(
+                        intentSender = res.intentSender,
+                        videoUris = res.videoUris,
+                        folderTreeUris = res.folderTreeUris,
+                        deletedSoFarCount = res.deletedSoFarCount
+                    )
                 }
-            )
+                is MediaRepository.PermanentDeleteOutcome.Deleted -> {
+                    val current = _selectedFolder.value?.treeUri
+                    if (current != null && prompt.folderTreeUris.any { it == current }) {
+                        _selectedFolder.value = null
+                    }
+                    _uiMessage.tryEmit(
+                        when {
+                            prompt.folderTreeUris.isNotEmpty() ->
+                                if (prompt.folderTreeUris.size == 1) "Folder permanently deleted"
+                                else "${prompt.folderTreeUris.size} folders permanently deleted"
+                            res.count <= 1 -> "Video permanently deleted"
+                            else -> "${res.count} videos permanently deleted"
+                        }
+                    )
+                }
+                is MediaRepository.PermanentDeleteOutcome.Failed -> {
+                    _uiMessage.tryEmit("Some files could not be deleted from storage")
+                }
+            }
         }
     }
 
@@ -1319,6 +1413,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         val list = if (queueList.isEmpty()) listOf(video) else queueList
         val idx = list.indexOfFirst { it.uri == video.uri }.coerceAtLeast(0)
         val sessionId = ++nextPlaybackSessionId
+        _activePlayerError.value = null
         _isPlayerAudioOnly.value = audioOnly
         _activeVideoDimensions.value = (video.width.takeIf { it > 0 } ?: 16) to (video.height.takeIf { it > 0 } ?: 9)
         _playbackQueue.value = ActivePlaybackQueue(
@@ -1334,10 +1429,12 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         isPlaying: Boolean,
         isAudioOnly: Boolean,
         width: Int,
-        height: Int
+        height: Int,
+        errorMessage: String? = null
     ) {
         _isPlayerActivelyPlaying.value = isPlaying
         _isPlayerAudioOnly.value = isAudioOnly
+        _activePlayerError.value = errorMessage
         if (width > 0 && height > 0) {
             _activeVideoDimensions.value = width to height
         }
@@ -1388,6 +1485,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         _playbackQueue.value = null
         _isPlayerActivelyPlaying.value = false
         _isPlayerAudioOnly.value = false
+        _activePlayerError.value = null
         vaultManager.wipeTempPlaybackCache()
     }
 
@@ -1438,6 +1536,9 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     fun updateShowRemainingTime(show: Boolean) = viewModelScope.launch { preferences.setShowRemainingTime(show) }
     fun resetAllUiSettings() = viewModelScope.launch { preferences.resetUiPreferencesToDefaults() }
     fun updateDecoder(mode: DecoderMode) = viewModelScope.launch { preferences.setDefaultDecoder(mode) }
+    fun updateSoftwareFallback(enabled: Boolean) = viewModelScope.launch { preferences.setSoftwareFallback(enabled) }
+    fun updateFastLavcDecode(enabled: Boolean) = viewModelScope.launch { preferences.setFastLavcDecode(enabled) }
+    fun markStoragePermissionRequestedOnce() = viewModelScope.launch { preferences.setStoragePermissionRequestedOnce(true) }
     fun updateAspectMode(mode: AspectMode) = viewModelScope.launch { preferences.setDefaultAspectMode(mode) }
     fun updateOrientationMode(mode: VideoOrientationMode) = viewModelScope.launch { preferences.setOrientationMode(mode) }
     fun updateDefaultSpeed(speed: Float) = viewModelScope.launch { preferences.setDefaultSpeed(speed) }
@@ -1458,6 +1559,8 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     fun updateResumeMode(mode: ResumeMode) = viewModelScope.launch { preferences.setResumeMode(mode) }
     fun updateVolumeBoost(enabled: Boolean) = viewModelScope.launch { preferences.setVolumeBoost(enabled) }
     fun updateAutoPlayNext(enabled: Boolean) = viewModelScope.launch { preferences.setAutoPlayNext(enabled) }
+    fun updateRememberAspectRatio(remember: Boolean) = viewModelScope.launch { preferences.setRememberAspectRatio(remember) }
+    fun updateShowSubtitles(enabled: Boolean) = viewModelScope.launch { preferences.setShowSubtitles(enabled) }
     fun updateSubtitleSize(size: Int) = viewModelScope.launch { preferences.setSubtitleFontSize(size) }
     fun updateSubtitlePos(pos: Int) = viewModelScope.launch { preferences.setSubtitlePosition(pos) }
     fun updateSubtitleFont(font: SubtitleFont) = viewModelScope.launch { preferences.setSubtitleFont(font) }

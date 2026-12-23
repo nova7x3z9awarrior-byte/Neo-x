@@ -2,6 +2,8 @@ package com.example.player
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -52,8 +54,11 @@ class KinoXMpvView @JvmOverloads constructor(
     private var initialSubColor: String = "#FFFFFFFF"
     private var initialSubBold: Boolean = false
     private var initialAutoLoadSubtitles: Boolean = true
+    private var initialShowSubtitles: Boolean = true
     private var initialPreferredSubLang: String = "English"
     private var initialSubtitleEncoding: String = "UTF-8"
+    private var initialSoftwareFallback: Boolean = true
+    private var initialFastLavcDecode: Boolean = true
     @Volatile
     private var isEngineInitialized: Boolean = false
     @Volatile
@@ -66,6 +71,7 @@ class KinoXMpvView @JvmOverloads constructor(
     private var lastSurfaceWidth: Int = 0
     private var lastSurfaceHeight: Int = 0
     private var pendingFilePath: String? = null
+    private var lastLoadScheme: String? = null
 
     // Throttle timestamps to prevent JNI & Compose recomposition storms during playback
     private var lastStatsRefreshMs: Long = 0L
@@ -84,7 +90,10 @@ class KinoXMpvView @JvmOverloads constructor(
         subBold: Boolean,
         autoLoadSubtitles: Boolean = true,
         preferredSubLang: String = "English",
-        subtitleEncoding: String = "UTF-8"
+        subtitleEncoding: String = "UTF-8",
+        showSubtitles: Boolean = true,
+        softwareFallback: Boolean = true,
+        fastLavcDecode: Boolean = true
     ) {
         if (isEngineInitialized) return
         initialDecoder = decoder
@@ -95,8 +104,12 @@ class KinoXMpvView @JvmOverloads constructor(
         initialSubColor = subColorHex
         initialSubBold = subBold
         initialAutoLoadSubtitles = autoLoadSubtitles
+        initialShowSubtitles = showSubtitles
         initialPreferredSubLang = preferredSubLang
         initialSubtitleEncoding = subtitleEncoding
+        initialSoftwareFallback = softwareFallback
+        initialFastLavcDecode = fastLavcDecode
+        subtitlesEnabled = showSubtitles && !preferredSubLang.equals("Off", ignoreCase = true)
 
         if (!assetsCopied) {
             synchronized(this@KinoXMpvView::class.java) {
@@ -168,9 +181,9 @@ class KinoXMpvView @JvmOverloads constructor(
         // Fast hardware/software decoding & instant seek recovery
         mpv.setOptionString("hwdec", initialDecoder.mpvValue)
         mpv.setOptionString("hwdec-codecs", "all")
-        mpv.setOptionString("hwdec-software-fallback", "yes")
+        mpv.setOptionString("hwdec-software-fallback", if (initialSoftwareFallback) "yes" else "no")
         mpv.setOptionString("vd-lavc-threads", "0")
-        mpv.setOptionString("vd-lavc-fast", "yes")
+        mpv.setOptionString("vd-lavc-fast", if (initialFastLavcDecode) "yes" else "no")
         mpv.setOptionString("vd-lavc-framedrop", "nonref")
         mpv.setOptionString("hr-seek", "no")
         mpv.setOptionString("hr-seek-framedrop", "yes")
@@ -205,7 +218,7 @@ class KinoXMpvView @JvmOverloads constructor(
             "french" -> "fre,fra,fr"
             else -> null
         }
-        if (initialPreferredSubLang.equals("Off", ignoreCase = true)) {
+        if (!initialShowSubtitles || initialPreferredSubLang.equals("Off", ignoreCase = true)) {
             mpv.setOptionString("sid", "no")
         } else if (slangCode != null) {
             mpv.setOptionString("slang", slangCode)
@@ -342,6 +355,47 @@ class KinoXMpvView @JvmOverloads constructor(
         mpv.observeProperty("video-params/h", MPV.mpvFormat.MPV_FORMAT_INT64)
     }
 
+    fun prepareMediaSwitch(nextUri: String) {
+        _subtitleText.value = ""
+        awaitLoadResultForCurrentFile = false
+        _playbackState.update {
+            it.copy(
+                activeMediaUri = nextUri,
+                isFileLoaded = false,
+                isCompleted = false,
+                isBuffering = true,
+                errorKind = PlaybackErrorKind.NONE,
+                errorMessage = null,
+                stats = MediaStats()
+            )
+        }
+    }
+
+    fun setSubtitlesGlobalEnabled(enabled: Boolean) {
+        initialShowSubtitles = enabled
+        if (!isEngineInitialized || isDestroyed) {
+            subtitlesEnabled = enabled
+            if (!enabled) _subtitleText.value = ""
+            return
+        }
+        if (!enabled) {
+            subtitlesEnabled = false
+            _subtitleText.value = ""
+            withMpv { mpv.setPropertyString("sid", "no") }
+            refreshTracks()
+        } else {
+            subtitlesEnabled = true
+            synchronized(mpvLock) {
+                if (!isEngineInitialized || isDestroyed) return
+                val currentSid = runCatching { mpv.getPropertyString("sid") }.getOrNull()
+                if (currentSid.isNullOrBlank() || currentSid == "no") {
+                    runCatching { mpv.setPropertyString("sid", "auto") }
+                }
+            }
+            refreshTracks()
+        }
+    }
+
     fun loadMedia(
         uriString: String,
         startPositionSec: Double = 0.0,
@@ -350,11 +404,13 @@ class KinoXMpvView @JvmOverloads constructor(
         if (!isEngineInitialized || isDestroyed) return
         _subtitleText.value = ""
         awaitLoadResultForCurrentFile = false
-        subtitlesEnabled = !initialPreferredSubLang.equals("Off", ignoreCase = true)
+        subtitlesEnabled = initialShowSubtitles && !initialPreferredSubLang.equals("Off", ignoreCase = true)
+        lastLoadScheme = runCatching { Uri.parse(uriString).scheme?.lowercase() }.getOrNull()
 
         if (uriString.isBlank()) {
             _playbackState.update {
                 it.copy(
+                    activeMediaUri = uriString,
                     isBuffering = false,
                     errorKind = PlaybackErrorKind.FILE_NOT_FOUND,
                     errorMessage = "Invalid or empty video path."
@@ -378,6 +434,7 @@ class KinoXMpvView @JvmOverloads constructor(
         val hadAbLoop = _playbackState.value.abRepeatA != null || _playbackState.value.abRepeatB != null
         _playbackState.update {
             it.copy(
+                activeMediaUri = uriString,
                 isFileLoaded = false,
                 isCompleted = false,
                 isBuffering = true,
@@ -479,6 +536,32 @@ class KinoXMpvView @JvmOverloads constructor(
                 )
             }
             return ResolvedSource.Ready(filePath)
+        }
+
+        if (scheme == "http") {
+            return ResolvedSource.Failed(
+                PlaybackErrorKind.ENGINE_ERROR,
+                "Unencrypted HTTP streams are blocked. Please use HTTPS, RTSP, or RTMP."
+            )
+        }
+
+        if (scheme in setOf("https", "rtsp", "rtmp")) {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val hasInternet = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
+                val net = cm?.activeNetwork
+                val caps = net?.let { cm.getNetworkCapabilities(it) }
+                caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            } else {
+                @Suppress("DEPRECATION")
+                cm?.activeNetworkInfo?.isConnected == true
+            }
+            if (!hasInternet) {
+                return ResolvedSource.Failed(
+                    PlaybackErrorKind.ENGINE_ERROR,
+                    "No internet connection to stream this video."
+                )
+            }
+            return ResolvedSource.Ready(uriString)
         }
 
         if (scheme != "content") {
@@ -815,14 +898,14 @@ class KinoXMpvView @JvmOverloads constructor(
         }.getOrNull()
     }
 
-    fun addExternalSubtitle(uri: Uri): Boolean {
+    fun addExternalSubtitle(uri: Uri, select: Boolean = true): Boolean {
         if (!isEngineInitialized || isDestroyed) return false
         val pfd = openReadFd(uri) ?: return false
-        subtitlesEnabled = true
+        if (select) subtitlesEnabled = true
         externalSubPfds.add(pfd)
         val ok = synchronized(mpvLock) {
             if (!isEngineInitialized || isDestroyed) return@synchronized false
-            runCatching { mpv.command("sub-add", "fd://${pfd.fd}", "select") }.isSuccess
+            runCatching { mpv.command("sub-add", "fd://${pfd.fd}", if (select) "select" else "cached") }.isSuccess
         }
         if (ok) refreshTracks()
         return ok
@@ -1305,11 +1388,16 @@ class KinoXMpvView @JvmOverloads constructor(
                     _playbackState.value.errorMessage == null
                 awaitLoadResultForCurrentFile = false
                 if (failedBeforeLoad) {
+                    val isNetworkStream = lastLoadScheme in setOf("http", "https", "rtsp", "rtmp")
                     _playbackState.update {
                         it.copy(
                             isBuffering = false,
-                            errorKind = PlaybackErrorKind.CORRUPT_OR_UNSUPPORTED,
-                            errorMessage = "This video appears to be corrupted or uses an unsupported format."
+                            errorKind = if (isNetworkStream) PlaybackErrorKind.ENGINE_ERROR else PlaybackErrorKind.CORRUPT_OR_UNSUPPORTED,
+                            errorMessage = if (isNetworkStream) {
+                                "Unable to connect or stream this online video."
+                            } else {
+                                "This video appears to be corrupted or uses an unsupported format."
+                            }
                         )
                     }
                 } else {

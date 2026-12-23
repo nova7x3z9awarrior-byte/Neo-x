@@ -66,9 +66,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.example.data.preferences.PlayerSettings
 import com.example.data.vault.BiometricHelper
@@ -185,6 +190,16 @@ fun SettingsScreen(
             viewModel.addSafFolder(treeUri)
             isStatusError = false
             statusMessage = "Custom SAF folder added"
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            isStatusError = true
+            statusMessage = "Allow notifications in device Settings for background playback controls."
+            Toast.makeText(context, "Notifications disabled · Allow in Settings for background controls", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -372,11 +387,12 @@ fun SettingsScreen(
             // 1. PLAYBACK
             val showBgAudio = matches("playback", "background audio", "minimized")
             val showAutoNext = matches("playback", "auto-play next video", "next", "queue")
+            val showRememberAspect = matches("playback", "remember aspect ratio", "aspect", "fit", "crop", "fill")
             val showDoubleTap = matches("playback", "double-tap to seek", "jump")
             val showResume = matches("playback", "resume playback", "start over", "ask")
             val showDefSpeed = matches("playback", "default playback speed", "speed")
             val showPitch = matches("playback", "pitch preservation", "voice")
-            if (showBgAudio || showAutoNext || showDoubleTap || showResume || showDefSpeed || showPitch) {
+            if (showBgAudio || showAutoNext || showRememberAspect || showDoubleTap || showResume || showDefSpeed || showPitch) {
                 anySectionMatched = true
                 item { SettingsSectionHeader("Playback") }
                 if (showBgAudio) {
@@ -387,7 +403,20 @@ fun SettingsScreen(
                             subtitle = "Continue playing audio when app is minimized",
                             checked = settings.backgroundAudio,
                             accentColor = accentColor,
-                            onCheckedChange = viewModel::updateBackgroundAudio,
+                            onCheckedChange = { wantOn ->
+                                viewModel.updateBackgroundAudio(wantOn)
+                                if (wantOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.POST_NOTIFICATIONS
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (!granted) {
+                                        runCatching {
+                                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                    }
+                                }
+                            },
                             testTag = "setting_background_audio"
                         )
                     }
@@ -401,7 +430,22 @@ fun SettingsScreen(
                             subtitle = "Automatically queue the next clip in folder",
                             checked = settings.autoPlayNextEnabled,
                             accentColor = accentColor,
-                            onCheckedChange = viewModel::updateAutoPlayNext
+                            onCheckedChange = viewModel::updateAutoPlayNext,
+                            testTag = "setting_auto_play_next_toggle"
+                        )
+                    }
+                }
+                if (showRememberAspect) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.DisplaySettings,
+                            title = "Remember aspect ratio",
+                            subtitle = "Keep last used Fit/Fill/Crop mode across videos",
+                            checked = settings.rememberAspectRatio,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updateRememberAspectRatio,
+                            testTag = "setting_remember_aspect_ratio_toggle"
                         )
                     }
                 }
@@ -572,6 +616,7 @@ fun SettingsScreen(
             }
 
             // 3. SUBTITLES
+            val showSubToggle = matches("subtitles", "show subtitles", "captions", "enable")
             val showAutoSub = matches("subtitles", "auto-load", "srt", "ass")
             val showSubLang = matches("subtitles", "preferred subtitle language", "language", "english", "urdu")
             val showSubFont = matches("subtitles", "subtitle font", "typeface", "roboto", "outfit")
@@ -580,11 +625,25 @@ fun SettingsScreen(
             val showSubShadow = matches("subtitles", "subtitle drop shadow", "shadow")
             val showSubBold = matches("subtitles", "bold subtitle text", "bold")
             val showSubEnc = matches("subtitles", "subtitle encoding", "utf-8", "character")
-            if (showAutoSub || showSubLang || showSubFont || showSubColor || showSubBox || showSubShadow || showSubBold || showSubEnc) {
+            if (showSubToggle || showAutoSub || showSubLang || showSubFont || showSubColor || showSubBox || showSubShadow || showSubBold || showSubEnc) {
                 anySectionMatched = true
                 item { SettingsSectionHeader("Subtitles") }
+                if (showSubToggle) {
+                    item {
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Subtitles,
+                            title = "Show subtitles",
+                            subtitle = "Display video captions during playback",
+                            checked = settings.showSubtitlesEnabled,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updateShowSubtitles,
+                            testTag = "setting_show_subtitles_toggle"
+                        )
+                    }
+                }
                 if (showAutoSub) {
                     item {
+                        if (showSubToggle) SettingsItemDivider()
                         SettingsToggleRow(
                             icon = Icons.Rounded.Subtitles,
                             title = "Auto-load subtitles",
@@ -597,7 +656,7 @@ fun SettingsScreen(
                 }
                 if (showSubLang) {
                     item {
-                        SettingsItemDivider()
+                        if (showSubToggle || showAutoSub) SettingsItemDivider()
                         SettingsPickerRow(
                             icon = Icons.Rounded.Subtitles,
                             title = "Preferred subtitle language",
@@ -1086,6 +1145,7 @@ fun SettingsScreen(
                                 viewModel.clearWatchHistory()
                                 isStatusError = false
                                 statusMessage = "Watch history cleared"
+                                Toast.makeText(context, "Watch history cleared", Toast.LENGTH_SHORT).show()
                             }
                         )
                     }
@@ -1103,6 +1163,7 @@ fun SettingsScreen(
                                 onClearThumbCaches()
                                 isStatusError = false
                                 statusMessage = "Thumbnail caches cleared"
+                                Toast.makeText(context, "Thumbnail caches cleared", Toast.LENGTH_SHORT).show()
                             }
                         )
                     }

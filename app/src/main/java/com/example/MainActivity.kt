@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Password
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -85,6 +86,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
@@ -168,6 +170,7 @@ class MainActivity : FragmentActivity() {
             val isPlayerActivelyPlaying by viewModel.isPlayerActivelyPlaying.collectAsStateWithLifecycle()
             val isPlayerAudioOnly by viewModel.isPlayerAudioOnly.collectAsStateWithLifecycle()
             val activeVideoDimensions by viewModel.activeVideoDimensions.collectAsStateWithLifecycle()
+            val activePlayerError by viewModel.activePlayerError.collectAsStateWithLifecycle()
 
             var appLockError by remember { mutableStateOf<String?>(null) }
             var startedCount by remember { mutableIntStateOf(0) }
@@ -215,6 +218,13 @@ class MainActivity : FragmentActivity() {
                             viewModel.cancelPendingPermanentDelete()
                         }
                     }
+                    is PendingDeletePrompt.RenameVideo -> {
+                        if (result.resultCode == Activity.RESULT_OK) {
+                            viewModel.confirmPendingVideoRename(req)
+                        } else {
+                            viewModel.cancelPendingVideoRename()
+                        }
+                    }
                     null -> Unit
                 }
             }
@@ -230,6 +240,7 @@ class MainActivity : FragmentActivity() {
                     when (req) {
                         is PendingDeletePrompt.VaultMove -> viewModel.rollbackPendingVaultMove(req)
                         is PendingDeletePrompt.PermanentDelete -> viewModel.cancelPendingPermanentDelete()
+                        is PendingDeletePrompt.RenameVideo -> viewModel.cancelPendingVideoRename()
                     }
                 }
             }
@@ -403,7 +414,7 @@ class MainActivity : FragmentActivity() {
                     val activeQueue = playbackQueue
                     val isPlayingNonVaultInBackground = activeQueue != null &&
                         !latestIsVaultPlaying &&
-                        (activeQueue.isBackgroundMinimized || isPlayerAudioOnly)
+                        (activeQueue.isBackgroundMinimized || isPlayerAudioOnly || settings.backgroundAudio)
                     val pausePlayerForAppLock = needsAppGate && !isPlayingNonVaultInBackground
                     if (activeQueue != null) {
                         PlayerScreen(
@@ -420,6 +431,7 @@ class MainActivity : FragmentActivity() {
                             onSaveBrightness = viewModel::saveBrightness,
                             onPitchCorrectionChange = viewModel::updatePitchCorrection,
                             onResumeModeChange = viewModel::updateResumeMode,
+                            onAspectModeChange = viewModel::updateAspectMode,
                             onToggleFavorite = {
                                 activeQueue.currentVideo?.let { viewModel.toggleFavorite(it) }
                             },
@@ -455,6 +467,8 @@ class MainActivity : FragmentActivity() {
                             onGetSavedAudioTrackId = viewModel::getSavedAudioTrackId,
                             onSaveSubtitleTrackId = viewModel::saveSubtitleTrackId,
                             onGetSavedSubtitleTrackId = viewModel::getSavedSubtitleTrackId,
+                            onSaveSoftwareFallback = viewModel::updateSoftwareFallback,
+                            onSaveFastLavcDecode = viewModel::updateFastLavcDecode,
                             isMinimized = activeQueue.isBackgroundMinimized,
                             onSaveHudLayout = viewModel::updateHudLayout,
                             onPipPermissionChoice = viewModel::markPipPermissionPromptHandled,
@@ -499,10 +513,11 @@ class MainActivity : FragmentActivity() {
                                     .testTag("background_audio_mini_bar"),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                val hasMiniBarError = !activePlayerError.isNullOrBlank()
                                 Icon(
-                                    imageVector = Icons.Rounded.Headphones,
-                                    contentDescription = "Playing in background",
-                                    tint = accentColor,
+                                    imageVector = if (hasMiniBarError) Icons.Rounded.WarningAmber else Icons.Rounded.Headphones,
+                                    contentDescription = if (hasMiniBarError) "Playback error" else "Playing in background",
+                                    tint = if (hasMiniBarError) Color(0xFFFFB020) else accentColor,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
@@ -517,10 +532,10 @@ class MainActivity : FragmentActivity() {
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "Playing in background · Tap to open",
+                                        text = if (hasMiniBarError) "Playback error · Tap to open" else "Playing in background · Tap to open",
                                         fontFamily = InterFamily,
                                         fontSize = 11.sp,
-                                        color = palette.inkSecondary,
+                                        color = if (hasMiniBarError) Color(0xFFFFB020) else palette.inkSecondary,
                                         maxLines = 1
                                     )
                                 }
@@ -985,10 +1000,32 @@ private fun MainShell(
         }
     }
 
+    var hasRequestedStorageRuntimeOnce by rememberSaveable { mutableStateOf(false) }
+
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val hasPartialMediaAccess by viewModel.hasPartialMediaAccess.collectAsStateWithLifecycle()
+
+    var lastLaunchWasMediaOnlyPrompt by remember { mutableStateOf(false) }
+
     val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        viewModel.setMediaPermissionGranted(granted)
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        val granted = hasAllFilesAccessPermission(context)
+        val partial = hasPartialVisualAccessOnly(context)
+        viewModel.setMediaPermissionGranted(granted, partialOnly = partial, forceScan = lastLaunchWasMediaOnlyPrompt && granted)
+        lastLaunchWasMediaOnlyPrompt = false
+        if (granted) {
+            viewModel.silentScanIfNeeded()
+        }
+    }
+
+    val openAppPermissionSettings: () -> Unit = {
+        onSuppressNextAutoLock()
+        val appDetails = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}")
+        )
+        runCatching { context.startActivity(appDetails) }
     }
 
     val openAllFilesAccessSettings: () -> Unit = {
@@ -1003,17 +1040,46 @@ private fun MainShell(
                 .onFailure {
                     runCatching { context.startActivity(fallbackIntent) }
                 }
+        } else if ((settings.storagePermissionRequestedOnce || hasRequestedStorageRuntimeOnce) &&
+            activity != null &&
+            !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.READ_EXTERNAL_STORAGE)
+        ) {
+            openAppPermissionSettings()
         } else {
-            permissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+            viewModel.markStoragePermissionRequestedOnce()
+            hasRequestedStorageRuntimeOnce = true
+            permissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.READ_EXTERNAL_STORAGE,
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE
+                )
+            )
         }
     }
+
+    val openMediaOnlyPermissionPrompt: (() -> Unit)? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        {
+            onSuppressNextAutoLock()
+            lastLaunchWasMediaOnlyPrompt = true
+            val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                arrayOf(
+                    Manifest.permission.READ_MEDIA_VIDEO,
+                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                )
+            } else {
+                arrayOf(Manifest.permission.READ_MEDIA_VIDEO)
+            }
+            permissionLauncher.launch(perms)
+        }
+    } else null
 
     var showAllFilesDialog by rememberSaveable { mutableStateOf(false) }
     var promptedAllFilesOnLaunch by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         val granted = hasAllFilesAccessPermission(context)
-        viewModel.setMediaPermissionGranted(granted)
+        val partial = hasPartialVisualAccessOnly(context)
+        viewModel.setMediaPermissionGranted(granted, partialOnly = partial)
         if (!granted && !promptedAllFilesOnLaunch) {
             promptedAllFilesOnLaunch = true
             showAllFilesDialog = true
@@ -1024,7 +1090,8 @@ private fun MainShell(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 val granted = hasAllFilesAccessPermission(context)
-                viewModel.setMediaPermissionGranted(granted)
+                val partial = hasPartialVisualAccessOnly(context)
+                viewModel.setMediaPermissionGranted(granted, partialOnly = partial)
                 if (granted) {
                     showAllFilesDialog = false
                     viewModel.silentScanIfNeeded()
@@ -1034,8 +1101,6 @@ private fun MainShell(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-
-    val settings by viewModel.settings.collectAsStateWithLifecycle()
     val selectedFolder by viewModel.selectedFolder.collectAsStateWithLifecycle()
     val selectedPlaylist by viewModel.selectedPlaylist.collectAsStateWithLifecycle()
     val activeQuickFilter by viewModel.activeQuickFilter.collectAsStateWithLifecycle()
@@ -1134,6 +1199,7 @@ private fun MainShell(
                     searchQuery = searchQuery,
                     isScanning = isScanning,
                     hasMediaPermission = hasMediaPermission,
+                    hasPartialMediaAccess = hasPartialMediaAccess,
                     settings = settings,
                     accentColor = accentColor,
                     videoImageLoader = sharedVideoImageLoader,
@@ -1150,6 +1216,7 @@ private fun MainShell(
                     },
                     onSearchQueryChange = viewModel::setSearchQuery,
                     onRequestPermission = openAllFilesAccessSettings,
+                    onRequestMediaPermission = openMediaOnlyPermissionPrompt,
                     onRescanAll = { viewModel.scanDeviceFolders() },
                     onRescanFolder = viewModel::rescanFolder,
                     onRenameFolder = viewModel::renameFolder,
@@ -1285,6 +1352,12 @@ private fun MainShell(
                 showAllFilesDialog = false
                 openAllFilesAccessSettings()
             },
+            onUseMediaPermission = openMediaOnlyPermissionPrompt?.let { launchMedia ->
+                {
+                    showAllFilesDialog = false
+                    launchMedia()
+                }
+            },
             onNotNow = {
                 showAllFilesDialog = false
             }
@@ -1293,14 +1366,42 @@ private fun MainShell(
 }
 
 private fun hasAllFilesAccessPermission(context: Context): Boolean {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        Environment.isExternalStorageManager()
-    } else {
-        ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.READ_EXTERNAL_STORAGE
-        ) == PackageManager.PERMISSION_GRANTED
+    return when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
+            Environment.isExternalStorageManager() ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.READ_MEDIA_VIDEO
+                ) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                ) == PackageManager.PERMISSION_GRANTED
+        }
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+            Environment.isExternalStorageManager() ||
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.READ_MEDIA_VIDEO
+                ) == PackageManager.PERMISSION_GRANTED
+        }
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+            Environment.isExternalStorageManager()
+        }
+        else -> {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+        }
     }
+}
+
+private fun hasPartialVisualAccessOnly(context: Context): Boolean {
+    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+        !Environment.isExternalStorageManager() &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
 }
 
 @Composable

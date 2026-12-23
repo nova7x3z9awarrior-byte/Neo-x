@@ -346,12 +346,18 @@ internal fun VaultPinGate(
                 }
             }
 
-            // Forgot PIN link — strictly Recovery Key only (biometrics cannot overwrite the PIN)
+            // Forgot PIN link — supports Recovery Key and/or enrolled Biometric reset
             if (!isSetupMode) {
+                val canResetViaBio = biometricEnabled && biometricAvailable
                 Spacer(modifier = Modifier.height(10.dp))
-                if (hasRecoverySecret) {
+                if (hasRecoverySecret || canResetViaBio) {
                     Text(
-                        text = if (isLockedOut) "Recovery locked ($lockoutLabel)" else "Forgot PIN? Use Recovery",
+                        text = when {
+                            isLockedOut -> "Recovery locked ($lockoutLabel)"
+                            hasRecoverySecret && canResetViaBio -> "Forgot PIN? Reset"
+                            hasRecoverySecret -> "Forgot PIN? Use Recovery"
+                            else -> "Forgot PIN? Use Biometric"
+                        },
                         fontFamily = InterFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
@@ -599,10 +605,11 @@ private fun ForgotPinDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = if (isLockedOut) {
-                        "Too many attempts. Recovery is locked for $lockoutLabel."
-                    } else {
-                        "Enter your recovery key and choose a new 4-digit PIN."
+                    text = when {
+                        isLockedOut -> "Too many attempts. Recovery is locked for $lockoutLabel."
+                        hasRecoverySecret && biometricAvailable -> "Enter your new 4-digit PIN and verify with your recovery key or biometric."
+                        biometricAvailable -> "Choose a new 4-digit PIN and verify with biometric."
+                        else -> "Enter your recovery key and choose a new 4-digit PIN."
                     },
                     fontFamily = InterFamily,
                     fontSize = 12.5.sp,
@@ -672,6 +679,46 @@ private fun ForgotPinDialog(
                         .fillMaxWidth()
                         .testTag("vault_forgot_new_pin_input")
                 )
+                if (biometricAvailable && !isLockedOut) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.pillBg)
+                            .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                            .clickable {
+                                if (newPin.length != 4) {
+                                    localError = "Enter a new 4-digit PIN first."
+                                } else {
+                                    localError = null
+                                    onResetWithBiometric(newPin) { ok ->
+                                        if (!ok) {
+                                            localError = "Biometric verification cancelled or PIN matches Decoy PIN."
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 12.dp)
+                            .testTag("vault_forgot_biometric_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Fingerprint,
+                            contentDescription = "Reset with biometric",
+                            tint = accentColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Reset with Biometric",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.5.sp,
+                            color = accentColor
+                        )
+                    }
+                }
                 if (!isLockedOut && !localError.isNullOrBlank()) {
                     Text(localError!!, fontFamily = InterFamily, fontSize = 12.sp, color = palette.danger)
                 }

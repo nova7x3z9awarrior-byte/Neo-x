@@ -106,13 +106,15 @@ internal fun FoldersContent(
     onLongPressFolder: (FolderEntity) -> Unit,
     onFolderMoreClick: (FolderEntity) -> Unit,
     onRequestPermission: () -> Unit,
+    onRequestMediaPermission: (() -> Unit)? = null,
     onRescanAll: () -> Unit
 ) {
     val palette = NexaTheme.colors
     if (!hasMediaPermission && folders.isEmpty()) {
         AllFilesAccessEmptyScreen(
             accentColor = accentColor,
-            onAllowAccess = onRequestPermission
+            onAllowAccess = onRequestPermission,
+            onUseMediaPermission = onRequestMediaPermission
         )
         return
     }

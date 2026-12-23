@@ -22,6 +22,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.LruCache
 import android.util.Size
+import android.webkit.MimeTypeMap
 import androidx.documentfile.provider.DocumentFile
 import com.example.data.local.VaultVideoEntity
 import com.example.data.preferences.PlayerPreferencesRepository
@@ -40,6 +41,7 @@ import java.io.RandomAccessFile
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -75,7 +77,8 @@ data class BatchDeleteOutcome(
 data class VaultRestoreResult(
     val success: Boolean,
     val displayPath: String = "",
-    val restoredUri: String = ""
+    val restoredUri: String = "",
+    val mimeType: String = "video/mp4"
 )
 
 private data class Nxc2Header(
@@ -305,7 +308,16 @@ class PrivateVaultManager(
         if (applyNewPinAndUnlock(newPin)) VaultAuthResult.Success else VaultAuthResult.KeystoreError
     }
 
-    suspend fun resetPinWithBiometric(newPin: String): Boolean = false
+    suspend fun resetPinWithBiometric(newPin: String): Boolean = withContext(Dispatchers.IO) {
+        if (getRemainingLockoutMs() > 0L) return@withContext false
+        if (!preferences.getVaultBiometricEnabled()) return@withContext false
+        if (!isValidPinFormat(newPin)) return@withContext false
+        if (matchesDecoyPinInternal(newPin)) return@withContext false
+        val masterV2 = runCatching { getOrCreateMasterKey(MASTER_KEY_ALIAS_V2) }.getOrNull()
+            ?: return@withContext false
+        val _ignoreCheck = masterV2.algorithm
+        applyNewPinAndUnlock(newPin)
+    }
 
     suspend fun getRemainingAppLockLockoutMs(): Long = withContext(Dispatchers.IO) {
         val state = preferences.getAppLockLockoutState()
@@ -591,6 +603,12 @@ class PrivateVaultManager(
         VaultAuthResult.Success
     }
 
+    fun hasEnoughStorageForVault(requiredBytes: Long): Boolean {
+        if (requiredBytes <= 0L) return true
+        val usable = runCatching { vaultDir.usableSpace }.getOrDefault(Long.MAX_VALUE)
+        return usable >= (requiredBytes + 4_194_304L)
+    }
+
     suspend fun encryptVideoIntoVault(
         sourceUri: Uri,
         title: String,
@@ -601,6 +619,7 @@ class PrivateVaultManager(
         allowWhenLocked: Boolean = false
     ): VaultVideoEntity? = withContext(Dispatchers.IO) {
         if (!unlocked && !allowWhenLocked) return@withContext null
+        if (sizeBytes > 0L && !hasEnoughStorageForVault(sizeBytes)) return@withContext null
         val masterKey = getOrCreateMasterKey(MASTER_KEY_ALIAS_V2) ?: return@withContext null
         val itemId = UUID.randomUUID().toString()
         val encVideoFile = safeChild(vaultDir, "v_${itemId}.nexa") ?: return@withContext null
@@ -905,26 +924,27 @@ class PrivateVaultManager(
     }
 
     /**
-     * Permanently deletes device video files atomically with respect to Scoped Storage prompts:
-     * On API 30+, if any MediaStore URIs require user confirmation, launches ONE batched
-     * createDeleteRequest BEFORE deleting local file:// items so Cancel never causes partial deletes.
+     * Permanently deletes device video files with exact per-URI outcomes:
+     * - API 30+: All Files Access deletes directly, otherwise launches one batched createDeleteRequest.
+     * - API 29 (Android 10): Returns pendingPermission on each RecoverableSecurityException while
+     *   preserving deletedUris so callers can prompt the user sequentially without losing batch state.
      */
-    suspend fun deletePermanentRequestOrExecute(sourceUris: List<Uri>): DeleteOriginalResult =
+    suspend fun deletePermanentRequestOrExecuteDetailed(sourceUris: List<Uri>): BatchDeleteOutcome =
         withContext(Dispatchers.IO) {
             val realUris = sourceUris.filter { uri ->
                 val scheme = uri.scheme?.lowercase()
                 scheme == "file" || scheme == "content"
             }
-            if (realUris.isEmpty()) return@withContext DeleteOriginalResult.Deleted
+            if (realUris.isEmpty()) return@withContext BatchDeleteOutcome()
 
             val hasAllFilesAccess = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                 Environment.isExternalStorageManager()
             if (hasAllFilesAccess) {
-                val directRes = finalizePermanentLocalDeletes(
+                val directRes = finalizePermanentLocalDeletesDetailed(
                     sourceUris = realUris,
                     alreadyApprovedViaMediaStore = false
                 )
-                if (directRes is DeleteOriginalResult.Deleted) {
+                if (directRes.failedUris.isEmpty() && directRes.pendingPermission == null) {
                     return@withContext directRes
                 }
             }
@@ -940,43 +960,70 @@ class PrivateVaultManager(
                         MediaStore.createDeleteRequest(context.contentResolver, mediaStoreUris).intentSender
                     }.getOrNull()
                     if (sender != null) {
-                        return@withContext DeleteOriginalResult.PendingPermission(sender)
+                        return@withContext BatchDeleteOutcome(pendingPermission = sender)
                     }
                 }
             }
-            finalizePermanentLocalDeletes(
+            finalizePermanentLocalDeletesDetailed(
                 sourceUris = realUris,
                 alreadyApprovedViaMediaStore = false
             )
         }
 
-    /**
-     * Deletes file://, MediaStore, and SAF content:// URIs on disk and verifies removal from MediaStore.
-     */
+    suspend fun deletePermanentRequestOrExecute(sourceUris: List<Uri>): DeleteOriginalResult {
+        val res = deletePermanentRequestOrExecuteDetailed(sourceUris)
+        return when {
+            res.pendingPermission != null -> DeleteOriginalResult.PendingPermission(res.pendingPermission)
+            res.failedUris.isNotEmpty() -> DeleteOriginalResult.Unavailable
+            else -> DeleteOriginalResult.Deleted
+        }
+    }
+
     suspend fun finalizePermanentLocalDeletes(
         sourceUris: List<Uri>,
         alreadyApprovedViaMediaStore: Boolean = true
-    ): DeleteOriginalResult =
+    ): DeleteOriginalResult {
+        val res = finalizePermanentLocalDeletesDetailed(sourceUris, alreadyApprovedViaMediaStore)
+        return when {
+            res.pendingPermission != null -> DeleteOriginalResult.PendingPermission(res.pendingPermission)
+            res.failedUris.isNotEmpty() -> DeleteOriginalResult.Unavailable
+            else -> DeleteOriginalResult.Deleted
+        }
+    }
+
+    /**
+     * Deletes file://, MediaStore, and SAF content:// URIs on disk and reports deleted/failed/pending URIs.
+     */
+    suspend fun finalizePermanentLocalDeletesDetailed(
+        sourceUris: List<Uri>,
+        alreadyApprovedViaMediaStore: Boolean = true
+    ): BatchDeleteOutcome =
         withContext(Dispatchers.IO) {
-            var anyFailed = false
+            val deleted = LinkedHashSet<String>()
+            val failed = LinkedHashSet<String>()
             val pathsToScan = mutableListOf<String>()
 
             for (uri in sourceUris) {
+                val raw = uri.toString()
                 when (uri.scheme?.lowercase()) {
                     "file" -> {
                         val path = uri.path
                         if (!path.isNullOrBlank()) {
                             val file = File(path)
                             if (file.exists()) {
-                                val deleted = runCatching { file.delete() }.getOrDefault(false)
-                                if (deleted && !file.exists()) {
+                                val fileDeleted = runCatching { file.delete() }.getOrDefault(false)
+                                if (fileDeleted && !file.exists()) {
                                     pathsToScan.add(path)
+                                    deleted.add(raw)
                                 } else {
-                                    anyFailed = true
+                                    failed.add(raw)
                                 }
                             } else {
                                 pathsToScan.add(path)
+                                deleted.add(raw)
                             }
+                        } else {
+                            failed.add(raw)
                         }
                     }
                     "content" -> {
@@ -985,6 +1032,7 @@ class PrivateVaultManager(
                                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                                 !uriStillExistsInMediaStore(uri)
                             ) {
+                                deleted.add(raw)
                                 continue
                             }
 
@@ -1015,11 +1063,14 @@ class PrivateVaultManager(
                             val fileStillExists = !diskPath.isNullOrBlank() && File(diskPath).exists()
                             if (fileStillExists) {
                                 if (recoverableException != null) {
-                                    return@withContext DeleteOriginalResult.PendingPermission(
-                                        recoverableException.userAction.actionIntent.intentSender
+                                    if (pathsToScan.isNotEmpty()) scanDeletedPathsAndWait(pathsToScan.distinct())
+                                    return@withContext BatchDeleteOutcome(
+                                        deletedUris = deleted,
+                                        failedUris = failed,
+                                        pendingPermission = recoverableException.userAction.actionIntent.intentSender
                                     )
                                 }
-                                anyFailed = true
+                                failed.add(raw)
                             } else if (uriStillExistsInMediaStore(uri)) {
                                 if (!diskPath.isNullOrBlank()) {
                                     scanDeletedPathsAndWait(listOf(diskPath))
@@ -1030,43 +1081,57 @@ class PrivateVaultManager(
                                 }
                                 if (uriStillExistsInMediaStore(uri)) {
                                     if (recoverableException != null && resolverRows <= 0) {
-                                        return@withContext DeleteOriginalResult.PendingPermission(
-                                            recoverableException.userAction.actionIntent.intentSender
+                                        if (pathsToScan.isNotEmpty()) scanDeletedPathsAndWait(pathsToScan.distinct())
+                                        return@withContext BatchDeleteOutcome(
+                                            deletedUris = deleted,
+                                            failedUris = failed,
+                                            pendingPermission = recoverableException.userAction.actionIntent.intentSender
                                         )
                                     }
-                                    anyFailed = true
+                                    failed.add(raw)
+                                } else {
+                                    deleted.add(raw)
                                 }
+                            } else {
+                                deleted.add(raw)
                             }
                         } else {
                             val safResult = runCatching {
                                 val doc = DocumentFile.fromSingleUri(context, uri)
                                 doc != null && (!doc.exists() || doc.delete())
                             }.getOrDefault(false)
-                            if (safResult) continue
+                            if (safResult) {
+                                deleted.add(raw)
+                                continue
+                            }
                             try {
                                 val rows = context.contentResolver.delete(uri, null, null)
-                                if (rows <= 0) anyFailed = true
+                                if (rows > 0) deleted.add(raw) else failed.add(raw)
                             } catch (secEx: SecurityException) {
                                 if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q &&
                                     secEx is RecoverableSecurityException
                                 ) {
-                                    return@withContext DeleteOriginalResult.PendingPermission(
-                                        secEx.userAction.actionIntent.intentSender
+                                    if (pathsToScan.isNotEmpty()) scanDeletedPathsAndWait(pathsToScan.distinct())
+                                    return@withContext BatchDeleteOutcome(
+                                        deletedUris = deleted,
+                                        failedUris = failed,
+                                        pendingPermission = secEx.userAction.actionIntent.intentSender
                                     )
                                 }
-                                anyFailed = true
+                                failed.add(raw)
                             } catch (_: Throwable) {
-                                anyFailed = true
+                                failed.add(raw)
                             }
                         }
                     }
+                    else -> failed.add(raw)
                 }
             }
 
             if (pathsToScan.isNotEmpty()) {
                 scanDeletedPathsAndWait(pathsToScan.distinct())
             }
-            if (anyFailed) DeleteOriginalResult.Unavailable else DeleteOriginalResult.Deleted
+            BatchDeleteOutcome(deletedUris = deleted, failedUris = failed)
         }
 
     @Suppress("DEPRECATION")
@@ -1330,19 +1395,26 @@ class PrivateVaultManager(
         val encFile = File(item.encryptedFilePath)
         if (!encFile.exists() || !isInsideVaultDir(encFile)) return@withContext VaultRestoreResult(false)
 
+        val knownExts = setOf(
+            "mp4", "mkv", "mov", "webm", "avi", "m4v", "3gp", "flv", "ts", "m2ts",
+            "wmv", "mpg", "mpeg", "ogv", "vob", "rmvb"
+        )
+        val rawExt = item.title.substringAfterLast('.', "").lowercase(Locale.US)
+        val ext = rawExt.takeIf { it in knownExts || (it.length in 2..5 && it.all(Char::isLetterOrDigit)) } ?: "mp4"
         val baseName = item.title
             .substringBeforeLast(".")
             .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
             .trim()
             .ifBlank { "vault_video_${item.id.take(6)}" }
-        val fileName = "$baseName.mp4"
+        val fileName = "$baseName.$ext"
+        val mimeType = resolveRestoreMimeType(ext)
 
         // Scoped storage: save to Movies/KinoX Vault/ using MediaStore IS_PENDING
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val relPath = "${Environment.DIRECTORY_MOVIES}/KinoX Vault"
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
-                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.MIME_TYPE, mimeType)
                 put(MediaStore.Video.Media.RELATIVE_PATH, relPath)
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
@@ -1362,7 +1434,8 @@ class PrivateVaultManager(
                     return@withContext VaultRestoreResult(
                         success = true,
                         displayPath = "Movies/KinoX Vault/$fileName",
-                        restoredUri = uri.toString()
+                        restoredUri = uri.toString(),
+                        mimeType = mimeType
                     )
                 } else {
                     runCatching { context.contentResolver.delete(uri, null, null) }
@@ -1379,7 +1452,7 @@ class PrivateVaultManager(
         var targetFile = safeChild(targetDir, fileName) ?: return@withContext VaultRestoreResult(false)
         var counter = 1
         while (targetFile.exists()) {
-            targetFile = safeChild(targetDir, "${baseName}_$counter.mp4") ?: return@withContext VaultRestoreResult(false)
+            targetFile = safeChild(targetDir, "${baseName}_$counter.$ext") ?: return@withContext VaultRestoreResult(false)
             counter++
         }
         val ok = runCatching {
@@ -1390,14 +1463,35 @@ class PrivateVaultManager(
             return@withContext VaultRestoreResult(false)
         }
         runCatching {
-            MediaScannerConnection.scanFile(context, arrayOf(targetFile.absolutePath), arrayOf("video/mp4"), null)
+            MediaScannerConnection.scanFile(context, arrayOf(targetFile.absolutePath), arrayOf(mimeType), null)
         }
         deleteEncryptedFiles(item)
         VaultRestoreResult(
             success = true,
             displayPath = targetFile.absolutePath,
-            restoredUri = Uri.fromFile(targetFile).toString()
+            restoredUri = Uri.fromFile(targetFile).toString(),
+            mimeType = mimeType
         )
+    }
+
+    private fun resolveRestoreMimeType(ext: String): String {
+        val mapped = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+        if (!mapped.isNullOrBlank() && mapped.startsWith("video/")) return mapped
+        return when (ext) {
+            "mkv" -> "video/x-matroska"
+            "mp4" -> "video/mp4"
+            "m4v" -> "video/x-m4v"
+            "mov" -> "video/quicktime"
+            "webm" -> "video/webm"
+            "avi" -> "video/x-msvideo"
+            "3gp" -> "video/3gpp"
+            "flv" -> "video/x-flv"
+            "ts", "m2ts" -> "video/mp2t"
+            "wmv" -> "video/x-ms-wmv"
+            "mpg", "mpeg" -> "video/mpeg"
+            "ogv" -> "video/ogg"
+            else -> "video/mp4"
+        }
     }
 
     suspend fun deleteVaultItemFiles(item: VaultVideoEntity) = withContext(Dispatchers.IO) {

@@ -174,6 +174,7 @@ fun AllFilesFolderIllustration(
 fun AllFilesAccessDialog(
     accentColor: Color,
     onOpenSettings: () -> Unit,
+    onUseMediaPermission: (() -> Unit)? = null,
     onNotNow: () -> Unit
 ) {
     val palette = NexaTheme.colors
@@ -245,7 +246,26 @@ fun AllFilesAccessDialog(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && onUseMediaPermission != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    TextButton(
+                        onClick = onUseMediaPermission,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("all_files_dialog_media_only")
+                    ) {
+                        Text(
+                            text = "USE MEDIA PERMISSION ONLY",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            letterSpacing = 0.3.sp,
+                            color = palette.inkSecondary
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
 
                 TextButton(
                     onClick = onNotNow,
@@ -275,6 +295,7 @@ fun AllFilesAccessDialog(
 fun AllFilesAccessEmptyScreen(
     accentColor: Color,
     onAllowAccess: () -> Unit,
+    onUseMediaPermission: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val palette = NexaTheme.colors
@@ -330,6 +351,24 @@ fun AllFilesAccessEmptyScreen(
                 fontSize = 14.sp,
                 letterSpacing = 0.5.sp
             )
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && onUseMediaPermission != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            TextButton(
+                onClick = onUseMediaPermission,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("all_files_screen_media_only")
+            ) {
+                Text(
+                    text = "Allow videos permission instead",
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.5.sp,
+                    color = accentColor
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
