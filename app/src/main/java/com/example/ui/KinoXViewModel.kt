@@ -474,10 +474,13 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         _hasPartialMediaAccess.value = partialOnly
         if (granted) {
             registerMediaObserver()
-            if (forceScan || !wasGranted || !hasCompletedInitialScan) {
+            if (forceScan) {
                 hasCompletedInitialScan = true
                 lastSilentScanMs = SystemClock.elapsedRealtime()
                 scanDeviceFolders()
+            } else if (!wasGranted || !hasCompletedInitialScan) {
+                hasCompletedInitialScan = true
+                silentScanIfNeeded(minIntervalMs = 0L)
             }
         } else {
             unregisterMediaObserver()

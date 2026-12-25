@@ -142,7 +142,7 @@ internal fun LibrarySortBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 380.dp)
+                .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState())
         ) {
             val entries = SortOrder.entries
@@ -299,7 +299,7 @@ internal fun ItemActionBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 420.dp)
+                .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {

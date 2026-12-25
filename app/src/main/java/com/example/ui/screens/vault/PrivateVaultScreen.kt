@@ -1189,7 +1189,7 @@ private fun VaultSortSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 380.dp)
+                .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState())
         ) {
             val entries = SortOrder.entries

@@ -13,22 +13,27 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,7 +48,6 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -66,8 +70,9 @@ import kotlin.math.roundToInt
 
 /**
  * Shared edge-to-edge modal bottom sheet dialog with:
- * - Reliable navigation bar bottom inset measurement from BOTH host and dialog windows so action
- *   rows (like Delete) sit cleanly above Android 3-button or gesture navigation bars.
+ * - Reliable WindowInsets safe bottom/top padding across Android 7-17 (including One UI edge-to-edge)
+ *   so action/sort rows never clip under gesture pills or 3-button navigation bars.
+ * - Container-aware max height via BoxWithConstraints so lists expand naturally without cutting off items.
  * - Zero-lag synchronous drag offset + single tracked animation Job so swipe-down / flick-down
  *   NEVER gets cancelled or stuck mid-screen.
  */
@@ -81,22 +86,31 @@ internal fun NexaBottomSheetDialog(
     maxWidth: Dp = 520.dp,
     horizontalPadding: Dp = 18.dp,
     topPadding: Dp = 14.dp,
-    bottomPadding: Dp = 8.dp,
-    bottomInsetExtra: Dp = 6.dp,
+    bottomPadding: Dp = 12.dp,
+    bottomInsetExtra: Dp = 10.dp,
     testTag: String? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val density = LocalDensity.current
     val hostView = LocalView.current
 
-    val composeHostNavBottomPx = with(density) {
-        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().roundToPx()
+    val hostBottomInsetPx = with(density) {
+        WindowInsets.navigationBars.union(WindowInsets.displayCutout).union(WindowInsets.ime)
+            .asPaddingValues().calculateBottomPadding().roundToPx()
     }
-    val hostRootNavBottomPx = remember(hostView, composeHostNavBottomPx) {
-        val insets = ViewCompat.getRootWindowInsets(hostView)
-        val visible = insets?.getInsets(WindowInsetsCompat.Type.navigationBars())?.bottom ?: 0
-        max(visible, composeHostNavBottomPx)
+    val hostRootBottomPx = ViewCompat.getRootWindowInsets(hostView)
+        ?.getInsets(
+            WindowInsetsCompat.Type.navigationBars() or
+                WindowInsetsCompat.Type.displayCutout() or
+                WindowInsetsCompat.Type.ime()
+        )?.bottom ?: 0
+    val hostTopInsetPx = with(density) {
+        WindowInsets.statusBars.union(WindowInsets.displayCutout)
+            .asPaddingValues().calculateTopPadding().roundToPx()
     }
+    val hostRootTopPx = ViewCompat.getRootWindowInsets(hostView)
+        ?.getInsets(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout())
+        ?.top ?: 0
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -116,9 +130,12 @@ internal fun NexaBottomSheetDialog(
             dialogWindow.setGravity(Gravity.BOTTOM)
             dialogWindow.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
             dialogWindow.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            dialogWindow.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)
-            dialogWindow.navigationBarColor = android.graphics.Color.TRANSPARENT
-            dialogWindow.statusBarColor = android.graphics.Color.TRANSPARENT
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                @Suppress("DEPRECATION")
+                dialogWindow.navigationBarColor = android.graphics.Color.TRANSPARENT
+                @Suppress("DEPRECATION")
+                dialogWindow.statusBarColor = android.graphics.Color.TRANSPARENT
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 dialogWindow.isNavigationBarContrastEnforced = false
                 dialogWindow.isStatusBarContrastEnforced = false
@@ -128,19 +145,38 @@ internal fun NexaBottomSheetDialog(
             controller.isAppearanceLightStatusBars = !isDark
         }
 
-        val dialogComposeNavBottomPx = with(density) {
-            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().roundToPx()
+        val dialogBottomInsetPx = with(density) {
+            WindowInsets.navigationBars.union(WindowInsets.displayCutout).union(WindowInsets.ime)
+                .asPaddingValues().calculateBottomPadding().roundToPx()
         }
-        val dialogVisibleNavBottomPx = ViewCompat.getRootWindowInsets(dialogView)
-            ?.getInsets(WindowInsetsCompat.Type.navigationBars())
-            ?.bottom ?: 0
-        var measuredOverlapPx by remember { mutableIntStateOf(-1) }
-        val effectiveNavOverlapPx = if (measuredOverlapPx >= 0) {
-            measuredOverlapPx
-        } else {
-            max(dialogComposeNavBottomPx, dialogVisibleNavBottomPx)
+        val dialogRootBottomPx = ViewCompat.getRootWindowInsets(dialogView)
+            ?.getInsets(
+                WindowInsetsCompat.Type.navigationBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime()
+            )?.bottom ?: 0
+        val dialogTopInsetPx = with(density) {
+            WindowInsets.statusBars.union(WindowInsets.displayCutout)
+                .asPaddingValues().calculateTopPadding().roundToPx()
         }
-        val safeBottomInset = with(density) { effectiveNavOverlapPx.toDp() }
+        val dialogRootTopPx = ViewCompat.getRootWindowInsets(dialogView)
+            ?.getInsets(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout())
+            ?.top ?: 0
+
+        val effectiveBottomPx = max(
+            max(dialogBottomInsetPx, dialogRootBottomPx),
+            max(hostBottomInsetPx, hostRootBottomPx)
+        )
+        val effectiveTopPx = max(
+            max(dialogTopInsetPx, dialogRootTopPx),
+            max(hostTopInsetPx, hostRootTopPx)
+        )
+        val safeBottomInset = with(density) { effectiveBottomPx.toDp() }
+        val safeTopInset = with(density) { effectiveTopPx.toDp() }
+        val computedBottomPadding = maxOf(
+            bottomPadding,
+            if (safeBottomInset > 0.dp) safeBottomInset + bottomInsetExtra else 16.dp
+        )
 
         val scope = rememberCoroutineScope()
         // Synchronous float state eliminates queued snapTo coroutines overwriting animateTo!
@@ -250,22 +286,9 @@ internal fun NexaBottomSheetDialog(
         val backdropInteraction = remember { MutableInteractionSource() }
         val sheetInteraction = remember { MutableInteractionSource() }
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .onGloballyPositioned {
-                    if (hostRootNavBottomPx > 0 && hostView.height > 0 && dialogView.height > 0) {
-                        val hostLoc = IntArray(2)
-                        val dialogLoc = IntArray(2)
-                        hostView.getLocationOnScreen(hostLoc)
-                        dialogView.getLocationOnScreen(dialogLoc)
-                        val navTopOnScreen = (hostLoc[1] + hostView.height) - hostRootNavBottomPx
-                        val dialogBottomOnScreen = dialogLoc[1] + dialogView.height
-                        measuredOverlapPx = (dialogBottomOnScreen - navTopOnScreen).coerceIn(0, hostRootNavBottomPx)
-                    } else {
-                        measuredOverlapPx = 0
-                    }
-                }
                 .background(Color.Black.copy(alpha = scrimAlpha * backdropProgress))
                 .clickable(
                     interactionSource = backdropInteraction,
@@ -274,10 +297,14 @@ internal fun NexaBottomSheetDialog(
                 ),
             contentAlignment = Alignment.BottomCenter
         ) {
+            val maxSheetHeight = (maxHeight - safeTopInset - 28.dp)
+                .coerceAtLeast(220.dp)
+                .coerceAtMost(maxHeight * 0.88f)
             Column(
                 modifier = Modifier
                     .widthIn(max = maxWidth)
                     .fillMaxWidth()
+                    .heightIn(max = maxSheetHeight)
                     .onSizeChanged { sheetHeightPx = it.height.toFloat() }
                     .offset { IntOffset(0, offsetPx.roundToInt()) }
                     .nestedScroll(nestedScrollConnection)
@@ -312,7 +339,7 @@ internal fun NexaBottomSheetDialog(
                         start = horizontalPadding,
                         end = horizontalPadding,
                         top = topPadding,
-                        bottom = if (safeBottomInset > 0.dp) safeBottomInset + bottomInsetExtra else bottomPadding
+                        bottom = computedBottomPadding
                     )
                     .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
                 content = content

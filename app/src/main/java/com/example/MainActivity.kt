@@ -15,16 +15,28 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -68,6 +80,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -76,10 +89,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -404,6 +424,8 @@ class MainActivity : FragmentActivity() {
                 }
 
                 Box(modifier = Modifier.fillMaxSize().background(palette.bgPlain)) {
+                    val hasBackgroundMiniBar = playbackQueue != null && playbackQueue?.isBackgroundMinimized == true
+                    val isPlayerFullscreenNow = playbackQueue != null && playbackQueue?.isBackgroundMinimized == false
                     MainShell(
                         viewModel = viewModel,
                         accentColor = accentColor,
@@ -411,7 +433,9 @@ class MainActivity : FragmentActivity() {
                         openSettingsTrigger = pendingOpenSettings,
                         onSettingsTriggerConsumed = { pendingOpenSettings = false },
                         onSuppressNextAutoLock = { suppressNextAutoLock = true },
-                        onBottomBarVisibilityChange = { isBottomBarVisible = it }
+                        onBottomBarVisibilityChange = { isBottomBarVisible = it },
+                        allowDoubleBackExit = !needsAppGate && !isPlayerFullscreenNow,
+                        hasBackgroundMiniBar = hasBackgroundMiniBar
                     )
 
                     // Fullscreen libmpv PlayerScreen synced to active theme accentColor
@@ -987,7 +1011,9 @@ private fun MainShell(
     openSettingsTrigger: Boolean,
     onSettingsTriggerConsumed: () -> Unit,
     onSuppressNextAutoLock: () -> Unit,
-    onBottomBarVisibilityChange: (Boolean) -> Unit = {}
+    onBottomBarVisibilityChange: (Boolean) -> Unit = {},
+    allowDoubleBackExit: Boolean = true,
+    hasBackgroundMiniBar: Boolean = false
 ) {
     val palette = NexaTheme.colors
     val context = LocalContext.current
@@ -1139,6 +1165,40 @@ private fun MainShell(
         onBottomBarVisibilityChange(showBottomBar)
     }
 
+    var showExitConfirmToast by remember { mutableStateOf(false) }
+    var lastBackPressElapsedMs by remember { mutableLongStateOf(0L) }
+    val exitConfirmWindowMs = 2000L
+
+    val isAtHomeRoot = currentRoute == KinoXRoutes.HOME &&
+        selectedFolder == null &&
+        selectedPlaylist == null &&
+        activeQuickFilter == null
+
+    LaunchedEffect(showExitConfirmToast, lastBackPressElapsedMs) {
+        if (showExitConfirmToast) {
+            delay(exitConfirmWindowMs)
+            showExitConfirmToast = false
+        }
+    }
+
+    LaunchedEffect(isAtHomeRoot, allowDoubleBackExit) {
+        if ((!isAtHomeRoot || !allowDoubleBackExit) && showExitConfirmToast) {
+            showExitConfirmToast = false
+        }
+    }
+
+    // Registered before NavHost so inner screens, sheets, search, selection, and folders always handle Back first.
+    BackHandler(enabled = isAtHomeRoot && allowDoubleBackExit && !showAllFilesDialog) {
+        val now = SystemClock.elapsedRealtime()
+        if (showExitConfirmToast && (now - lastBackPressElapsedMs) in 0L..exitConfirmWindowMs) {
+            showExitConfirmToast = false
+            activity?.finish()
+        } else {
+            lastBackPressElapsedMs = now
+            showExitConfirmToast = true
+        }
+    }
+
     Scaffold(
         containerColor = palette.bgPlain,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -1169,6 +1229,13 @@ private fun MainShell(
             }
         }
     ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(palette.bgPlain)
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(innerPadding)
+        ) {
         NavHost(
             navController = navController,
             startDestination = KinoXRoutes.HOME,
@@ -1176,11 +1243,7 @@ private fun MainShell(
             exitTransition = { ExitTransition.None },
             popEnterTransition = { EnterTransition.None },
             popExitTransition = { ExitTransition.None },
-            modifier = Modifier
-                .fillMaxSize()
-                .background(palette.bgPlain)
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(innerPadding)
+            modifier = Modifier.fillMaxSize()
         ) {
             composable(KinoXRoutes.HOME) {
                 LibraryScreen(
@@ -1348,6 +1411,34 @@ private fun MainShell(
                 )
             }
         }
+
+        AnimatedVisibility(
+            visible = showExitConfirmToast,
+            enter = fadeIn(animationSpec = tween(durationMillis = 180)) +
+                slideInVertically(
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    initialOffsetY = { it / 2 }
+                ) +
+                scaleIn(
+                    initialScale = 0.94f,
+                    animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
+                ),
+            exit = fadeOut(animationSpec = tween(durationMillis = 160)) +
+                slideOutVertically(
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                    targetOffsetY = { it / 2 }
+                ) +
+                scaleOut(
+                    targetScale = 0.95f,
+                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)
+                ),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = if (hasBackgroundMiniBar) 78.dp else 18.dp)
+        ) {
+            ExitConfirmPill()
+        }
+        }
     }
 
     if (showAllFilesDialog && !hasMediaPermission) {
@@ -1407,6 +1498,53 @@ private fun hasPartialVisualAccessOnly(context: Context): Boolean {
         !Environment.isExternalStorageManager() &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+}
+
+@Composable
+private fun ExitConfirmPill() {
+    val palette = NexaTheme.colors
+    val pillShape = remember { RoundedCornerShape(999.dp) }
+    val surfaceColor = if (palette.isDark) palette.surfaceHover else palette.surfaceElevated
+    Row(
+        modifier = Modifier
+            .shadow(
+                elevation = if (palette.isDark) 10.dp else 8.dp,
+                shape = pillShape,
+                ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.45f else 0.14f),
+                spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.55f else 0.18f)
+            )
+            .clip(pillShape)
+            .background(surfaceColor)
+            .padding(start = 13.dp, end = 17.dp, top = 10.dp, bottom = 10.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .testTag("exit_confirm_toast"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier.size(20.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                contentDescription = null,
+                modifier = Modifier
+                    .size(20.dp)
+                    .graphicsLayer {
+                        scaleX = 1.72f
+                        scaleY = 1.72f
+                    }
+            )
+        }
+        Text(
+            text = stringResource(id = R.string.tap_again_to_exit),
+            fontFamily = InterFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 13.sp,
+            color = palette.inkPrimary,
+            maxLines = 1
+        )
+    }
 }
 
 @Composable

@@ -100,6 +100,8 @@ import com.example.player.PlayerHudLayout
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.NexaBackChevronIcon
+import com.example.ui.theme.NexaFolderLockIcon
+import com.example.ui.theme.NexaScreenRotateIcon
 import com.example.ui.theme.onAccentColor
 import com.example.utils.formatDurationSeconds
 import kotlinx.coroutines.flow.StateFlow
@@ -372,11 +374,11 @@ internal fun PlayerOsdOverlay(
                         onClick = onRotate,
                         modifier = Modifier.testTag("rotate_screen_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ScreenRotation,
-                            contentDescription = "Rotate screen",
+                        NexaScreenRotateIcon(
                             tint = InkPrimary,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier
+                                .size(22.dp)
+                                .semantics { contentDescription = "Rotate screen" }
                         )
                     }
                 }
@@ -1053,15 +1055,18 @@ private fun PlayerSeekAndTransportSection(
                     .testTag(if (isLocked) "unlock_screen_button" else "lock_screen_button"),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Outlined.LockOpen,
-                    contentDescription = if (isLocked) {
-                        if (isKidsLock) "Long-press to unlock Kids Lock" else "Unlock screen"
-                    } else {
-                        "Lock screen (long-press for Kids Lock)"
-                    },
+                NexaFolderLockIcon(
                     tint = if (isLocked && isKidsLock) accentColor else InkPrimary,
-                    modifier = Modifier.size(22.dp)
+                    unlocked = !isLocked,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .semantics {
+                            contentDescription = if (isLocked) {
+                                if (isKidsLock) "Long-press to unlock Kids Lock" else "Unlock screen"
+                            } else {
+                                "Lock screen (long-press for Kids Lock)"
+                            }
+                        }
                 )
             }
 

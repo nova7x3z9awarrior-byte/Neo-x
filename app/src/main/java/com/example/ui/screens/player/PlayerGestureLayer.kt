@@ -13,8 +13,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import com.example.data.preferences.PlayerSettings
 import com.example.player.KinoXMpvView
@@ -43,9 +45,12 @@ internal fun PlayerGestureLayer(
     onBrightnessChange: (Float) -> Unit,
     onSaveBrightness: (Float) -> Unit,
     onScaleOffsetChange: (Float, Offset) -> Unit,
+    onHideControlsForDrag: () -> Unit,
     onLongPress2xStart: () -> Unit,
+    onLongPressSpeedChange: (Float) -> Unit,
     onLongPress2xEnd: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     val latestIsLocked by rememberUpdatedState(isLocked)
     val latestLongPress2x by rememberUpdatedState(isLongPress2xActive)
     val latestBrightness by rememberUpdatedState(currentBrightness)
@@ -81,18 +86,46 @@ internal fun PlayerGestureLayer(
                     },
                     onLongPress = {
                         if (latestIsLocked || !latestSettings.gestureLongPress2xEnabled) return@detectTapGestures
+                        val state = mpvView.playbackState.value
+                        if (state.isPaused || state.isCompleted) return@detectTapGestures
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onLongPress2xStart()
                     }
                 )
             }
-            // Dedicated Final-pass release watcher so Long-Press 2x ALWAYS restores speed on lift/cancel
+            // Dedicated Final-pass watcher: tracks horizontal swipe speed steps during hold & always restores speed on lift/cancel
             .pointerInput(Unit) {
+                val speedStepPx = 68.dp.toPx()
                 awaitEachGesture {
+                    var wasLongPressActive = false
+                    var anchorX = 0f
+                    var lastEmittedSpeed = 0f
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Final)
-                        if (event.changes.none { it.pressed }) {
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) {
                             if (latestLongPress2x) onLongPress2xEnd()
                             break
+                        }
+                        if (latestLongPress2x) {
+                            val primaryX = pressed.first().position.x
+                            val baseSpeed = latestSettings.longPressFastSpeed.coerceIn(1.25f, 4.0f)
+                            if (!wasLongPressActive) {
+                                wasLongPressActive = true
+                                anchorX = primaryX
+                                lastEmittedSpeed = baseSpeed
+                            } else {
+                                val dx = primaryX - anchorX
+                                val extraSteps = (dx / speedStepPx).toInt().coerceAtLeast(0)
+                                val targetSpeed = (baseSpeed + extraSteps * 1.0f).coerceIn(baseSpeed, 4.0f)
+                                if (abs(targetSpeed - lastEmittedSpeed) >= 0.05f) {
+                                    lastEmittedSpeed = targetSpeed
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onLongPressSpeedChange(targetSpeed)
+                                }
+                            }
+                        } else if (wasLongPressActive) {
+                            wasLongPressActive = false
                         }
                     }
                 }
@@ -103,6 +136,7 @@ internal fun PlayerGestureLayer(
                 if (isLocked) return@pointerInput
                 val minRangePx = 220.dp.toPx()
                 val maxRangePx = 360.dp.toPx()
+                val verticalEdgeExclusionPx = 32.dp.toPx()
                 awaitEachGesture {
                     val firstDown = awaitFirstDown(requireUnconsumed = false)
                     val startPos = firstDown.position
@@ -191,14 +225,19 @@ internal fun PlayerGestureLayer(
                                 if (abs(totalDragX) > touchSlop || abs(totalDragY) > touchSlop) {
                                     val isLeftHalf = startPos.x < size.width * 0.5f
                                     val isVolumeSide = if (s.volumeSwipeOnRight) !isLeftHalf else isLeftHalf
+                                    val isInVerticalEdgeZone = startPos.y < verticalEdgeExclusionPx ||
+                                        startPos.y > size.height - verticalEdgeExclusionPx
                                     dragMode = when {
                                         abs(totalDragX) > abs(totalDragY) && s.gestureSeekEnabled ->
                                             GestureHudType.SEEK
-                                        !isVolumeSide && s.gestureBrightnessEnabled ->
+                                        !isInVerticalEdgeZone && !isVolumeSide && s.gestureBrightnessEnabled ->
                                             GestureHudType.BRIGHTNESS
-                                        isVolumeSide && s.gestureVolumeEnabled ->
+                                        !isInVerticalEdgeZone && isVolumeSide && s.gestureVolumeEnabled ->
                                             GestureHudType.VOLUME
                                         else -> null
+                                    }
+                                    if (dragMode == GestureHudType.BRIGHTNESS || dragMode == GestureHudType.VOLUME) {
+                                        onHideControlsForDrag()
                                     }
                                 }
                             }

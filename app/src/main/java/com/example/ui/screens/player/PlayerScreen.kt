@@ -298,6 +298,7 @@ fun PlayerScreen(
 
     var isLongPress2xActive by remember { mutableStateOf(false) }
     var speedBeforeLongPress by remember { mutableFloatStateOf(1.0f) }
+    var longPressActiveSpeed by remember { mutableFloatStateOf(settings.longPressFastSpeed.coerceIn(1.25f, 4.0f)) }
 
     // Isolated state holder: brightness/volume/seek drags never recompose PlayerScreen or AndroidView
     val hudState = remember { GestureHudState() }
@@ -1393,7 +1394,7 @@ fun PlayerScreen(
     }
 
     val isCustomizingHud = activeSheet == ActivePlayerSheet.CONTROLS_LAYOUT
-    val isOsdShowing = !isLocked && !isInPipMode && (
+    val isOsdShowing = !isLocked && !isInPipMode && !isLongPress2xActive && (
         isCustomizingHud || (osdVisible && activeSheet == ActivePlayerSheet.NONE)
     )
     val effectiveBottomLiftDp = if (isOsdShowing && bottomControlsHeightPx > 0) {
@@ -1483,10 +1484,20 @@ fun PlayerScreen(
                     videoScale = scale
                     videoOffset = offset
                 },
+                onHideControlsForDrag = {
+                    osdVisible = false
+                },
                 onLongPress2xStart = {
+                    val baseSpeed = settings.longPressFastSpeed.coerceIn(1.25f, 4.0f)
                     speedBeforeLongPress = mpvView.playbackState.value.speed
+                    longPressActiveSpeed = baseSpeed
                     isLongPress2xActive = true
-                    mpvView.setSpeed(settings.longPressFastSpeed.coerceIn(1.25f, 4.0f))
+                    osdVisible = false
+                    mpvView.setSpeed(baseSpeed)
+                },
+                onLongPressSpeedChange = { newSpeed ->
+                    longPressActiveSpeed = newSpeed
+                    mpvView.setSpeed(newSpeed)
                 },
                 onLongPress2xEnd = {
                     isLongPress2xActive = false
@@ -1699,7 +1710,7 @@ fun PlayerScreen(
         LongPress2xPill(
             visible = isLongPress2xActive && !isInPipMode,
             accentColor = accentColor,
-            speed = settings.longPressFastSpeed,
+            speed = longPressActiveSpeed,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .windowInsetsPadding(

@@ -378,7 +378,8 @@ fun NexaSelectionCheckbox(
 @Composable
 fun NexaFolderLockIcon(
     tint: Color,
-    modifier: Modifier = Modifier.size(22.dp)
+    modifier: Modifier = Modifier.size(22.dp),
+    unlocked: Boolean = false
 ) {
     Canvas(modifier = modifier) {
         val sx = size.width / 24f
@@ -386,16 +387,29 @@ fun NexaFolderLockIcon(
         val stroke = 1.85f * sx
         val strokeStyle = Stroke(width = stroke, cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
 
-        // Padlock shackle
-        val shackle = Path().apply {
-            moveTo(7.8f * sx, 10.6f * sy)
-            lineTo(7.8f * sx, 7.6f * sy)
-            cubicTo(
-                7.8f * sx, 4.9f * sy,
-                16.2f * sx, 4.9f * sy,
-                16.2f * sx, 7.6f * sy
-            )
-            lineTo(16.2f * sx, 10.6f * sy)
+        // Padlock shackle (open on the right side when unlocked)
+        val shackle = if (unlocked) {
+            Path().apply {
+                moveTo(7.8f * sx, 10.6f * sy)
+                lineTo(7.8f * sx, 6.2f * sy)
+                cubicTo(
+                    7.8f * sx, 3.5f * sy,
+                    16.2f * sx, 3.5f * sy,
+                    16.2f * sx, 6.2f * sy
+                )
+                lineTo(16.2f * sx, 7.3f * sy)
+            }
+        } else {
+            Path().apply {
+                moveTo(7.8f * sx, 10.6f * sy)
+                lineTo(7.8f * sx, 7.6f * sy)
+                cubicTo(
+                    7.8f * sx, 4.9f * sy,
+                    16.2f * sx, 4.9f * sy,
+                    16.2f * sx, 7.6f * sy
+                )
+                lineTo(16.2f * sx, 10.6f * sy)
+            }
         }
         drawPath(shackle, color = tint, style = strokeStyle)
 
@@ -421,6 +435,84 @@ fun NexaFolderLockIcon(
             strokeWidth = 1.55f * sx,
             cap = StrokeCap.Round
         )
+    }
+}
+
+/**
+ * Custom tilted phone with curved rotation arrows matching the reference screen-rotate icon.
+ */
+@Composable
+fun NexaScreenRotateIcon(
+    tint: Color,
+    modifier: Modifier = Modifier.size(22.dp)
+) {
+    Canvas(modifier = modifier) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val stroke = 1.9f * sx
+        val strokeStyle = Stroke(
+            width = stroke,
+            cap = StrokeCap.Round,
+            join = androidx.compose.ui.graphics.StrokeJoin.Round
+        )
+
+        // Tilted rounded smartphone body (+45° clockwise from horizontal)
+        val cx = 12f * sx
+        val cy = 12f * sy
+        val phoneW = 12.6f * sx
+        val phoneH = 7.4f * sy
+        drawContext.canvas.save()
+        drawContext.canvas.translate(cx, cy)
+        drawContext.canvas.rotate(45f)
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(-phoneW / 2f, -phoneH / 2f),
+            size = Size(phoneW, phoneH),
+            cornerRadius = CornerRadius(1.9f * sx, 1.9f * sy),
+            style = strokeStyle
+        )
+        drawContext.canvas.restore()
+
+        val arcOval = androidx.compose.ui.geometry.Rect(
+            left = 3.4f * sx,
+            top = 3.4f * sy,
+            right = 20.6f * sx,
+            bottom = 20.6f * sy
+        )
+
+        // Top-right curved arrow sweeping counter-clockwise upward and left
+        val topRightArc = Path().apply {
+            arcTo(
+                rect = arcOval,
+                startAngleDegrees = -10f,
+                sweepAngleDegrees = -68f,
+                forceMoveTo = false
+            )
+        }
+        drawPath(topRightArc, color = tint, style = strokeStyle)
+        val topRightHead = Path().apply {
+            moveTo(16.1f * sx, 2.3f * sy)
+            lineTo(13.8f * sx, 3.6f * sy)
+            lineTo(15.7f * sx, 5.5f * sy)
+        }
+        drawPath(topRightHead, color = tint, style = strokeStyle)
+
+        // Bottom-left curved arrow sweeping counter-clockwise downward and right
+        val bottomLeftArc = Path().apply {
+            arcTo(
+                rect = arcOval,
+                startAngleDegrees = 170f,
+                sweepAngleDegrees = -68f,
+                forceMoveTo = false
+            )
+        }
+        drawPath(bottomLeftArc, color = tint, style = strokeStyle)
+        val bottomLeftHead = Path().apply {
+            moveTo(7.9f * sx, 21.7f * sy)
+            lineTo(10.2f * sx, 20.4f * sy)
+            lineTo(8.3f * sx, 18.5f * sy)
+        }
+        drawPath(bottomLeftHead, color = tint, style = strokeStyle)
     }
 }
 

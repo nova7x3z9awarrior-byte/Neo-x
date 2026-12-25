@@ -74,9 +74,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -111,6 +113,8 @@ import com.example.ui.theme.NexaTrashIcon
 import com.example.ui.theme.onAccentColor
 import com.example.utils.formatFileSize
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -191,10 +195,10 @@ fun LibraryScreen(
     var manualFolderSelectionMode by remember { mutableStateOf(false) }
     var manualVideoSelectionMode by remember { mutableStateOf(false) }
     var sortResetNonce by remember { mutableIntStateOf(0) }
-    var isScrollControlsVisible by remember { mutableStateOf(true) }
-    var accumulatedScrollDelta by remember { mutableFloatStateOf(0f) }
-    var lastToggleTimeMs by remember { mutableLongStateOf(0L) }
+    var subHeaderHeightPx by remember { mutableFloatStateOf(0f) }
+    var subHeaderCollapsePx by remember { mutableFloatStateOf(0f) }
     var isListAtTop by remember { mutableStateOf(true) }
+    val isScrollControlsVisible = subHeaderHeightPx <= 0f || subHeaderCollapsePx < subHeaderHeightPx * 0.5f
 
     val clearSelectionState: () -> Unit = {
         selectionOverflowExpanded = false
@@ -202,42 +206,6 @@ fun LibraryScreen(
         manualVideoSelectionMode = false
         selectedFolderUris = emptySet()
         selectedVideoUris = emptySet()
-    }
-
-    val density = LocalDensity.current
-    val hideThresholdPx = with(density) { 28.dp.toPx() }
-    val showThresholdPx = with(density) { 18.dp.toPx() }
-
-    val controlsNestedScrollConnection = remember(hideThresholdPx, showThresholdPx) {
-        object : NestedScrollConnection {
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource
-            ): Offset {
-                val dy = consumed.y
-                if (dy == 0f || source != NestedScrollSource.UserInput) return Offset.Zero
-                val now = android.os.SystemClock.elapsedRealtime()
-                if (now - lastToggleTimeMs < 240L) return Offset.Zero
-
-                if (dy < 0f) {
-                    accumulatedScrollDelta = if (accumulatedScrollDelta < 0f) accumulatedScrollDelta + dy else dy
-                    if (isScrollControlsVisible && !isListAtTop && accumulatedScrollDelta < -hideThresholdPx) {
-                        isScrollControlsVisible = false
-                        accumulatedScrollDelta = 0f
-                        lastToggleTimeMs = now
-                    }
-                } else {
-                    accumulatedScrollDelta = if (accumulatedScrollDelta > 0f) accumulatedScrollDelta + dy else dy
-                    if (!isScrollControlsVisible && accumulatedScrollDelta > showThresholdPx) {
-                        isScrollControlsVisible = true
-                        accumulatedScrollDelta = 0f
-                        lastToggleTimeMs = now
-                    }
-                }
-                return Offset.Zero
-            }
-        }
     }
 
     val searchFocusRequester = remember { FocusRequester() }
@@ -343,11 +311,49 @@ fun LibraryScreen(
         }
     }
 
+    val hasCollapsibleHeader = hasMediaPermission &&
+        (isHomeRoot || (activeQuickFilter != HomeQuickFilter.PLAYLISTS && selectedPlaylist == null))
+    val subHeaderLockedOpen = searchExpanded || isAnySelectionMode || browseDropdownExpanded
+    val canCollapseSubHeader = hasCollapsibleHeader && !subHeaderLockedOpen &&
+        if (isShowingFoldersList) folders.size > 4 else currentVisibleVideos.size > 4
+
+    val latestCanCollapse = androidx.compose.runtime.rememberUpdatedState(canCollapseSubHeader)
+    val latestHeaderHeight = androidx.compose.runtime.rememberUpdatedState(subHeaderHeightPx)
+    val controlsNestedScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val maxCollapse = latestHeaderHeight.value
+                if (maxCollapse <= 0f || !latestCanCollapse.value) return Offset.Zero
+                val dy = available.y
+                if (dy == 0f) return Offset.Zero
+
+                if (dy < 0f && subHeaderCollapsePx < maxCollapse) {
+                    // Dragging finger up / scrolling down: collapse header 1:1 with finger
+                    val remaining = maxCollapse - subHeaderCollapsePx
+                    val consume = maxOf(dy, -remaining)
+                    subHeaderCollapsePx = (subHeaderCollapsePx - consume).coerceIn(0f, maxCollapse)
+                    return Offset(0f, consume)
+                } else if (dy > 0f && subHeaderCollapsePx > 0f) {
+                    // Dragging finger down / scrolling up: expand header 1:1 with finger
+                    val consume = minOf(dy, subHeaderCollapsePx)
+                    subHeaderCollapsePx = (subHeaderCollapsePx - consume).coerceIn(0f, maxCollapse)
+                    return Offset(0f, consume)
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    LaunchedEffect(subHeaderLockedOpen, canCollapseSubHeader) {
+        if (subHeaderLockedOpen || !canCollapseSubHeader) {
+            subHeaderCollapsePx = 0f
+        }
+    }
+
     LaunchedEffect(selectedFolder?.treeUri, selectedPlaylist?.id, activeQuickFilter, showAllVideos) {
         clearSelectionState()
-        isScrollControlsVisible = true
+        subHeaderCollapsePx = 0f
         isListAtTop = true
-        accumulatedScrollDelta = 0f
         if (searchExpanded || searchQuery.isNotEmpty()) {
             searchExpanded = false
             onSearchQueryChange("")
@@ -355,9 +361,8 @@ fun LibraryScreen(
     }
 
     LaunchedEffect(isListAtTop) {
-        if (isListAtTop && !isScrollControlsVisible) {
-            isScrollControlsVisible = true
-            accumulatedScrollDelta = 0f
+        if (isListAtTop && subHeaderCollapsePx > 0f) {
+            subHeaderCollapsePx = 0f
         }
     }
 
@@ -912,36 +917,40 @@ fun LibraryScreen(
                 )
             }
 
-            // --- COLLAPSIBLE SUB-HEADER (Quick-Filter Pills + Folders/All Videos toggle & Sort row) ---
-            val hasCollapsibleHeader = hasMediaPermission &&
-                (isHomeRoot || (activeQuickFilter != HomeQuickFilter.PLAYLISTS && selectedPlaylist == null))
-            val showSubHeader = isScrollControlsVisible || searchExpanded || isAnySelectionMode || browseDropdownExpanded
+            // --- COLLAPSIBLE SUB-HEADER (1:1 finger-tracked Quick-Filter Pills + Folders/All Videos & Sort row) ---
             if (hasCollapsibleHeader) {
-                AnimatedVisibility(
-                    visible = showSubHeader,
-                    enter = expandVertically(
-                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                        expandFrom = Alignment.Top
-                    ) + slideInVertically(
-                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-                        initialOffsetY = { -it / 2 }
-                    ) + fadeIn(animationSpec = tween(durationMillis = 180)),
-                    exit = shrinkVertically(
-                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-                        shrinkTowards = Alignment.Top
-                    ) + slideOutVertically(
-                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-                        targetOffsetY = { -it / 2 }
-                    ) + fadeOut(animationSpec = tween(durationMillis = 150)),
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .zIndex(1f)
                         .clipToBounds()
+                        .layout { measurable, constraints ->
+                            val placeable = measurable.measure(constraints.copy(minHeight = 0))
+                            val fullH = placeable.height.toFloat()
+                            if (abs(subHeaderHeightPx - fullH) > 0.5f) {
+                                subHeaderHeightPx = fullH
+                            }
+                            val collapse = if (subHeaderLockedOpen || !canCollapseSubHeader) {
+                                0
+                            } else {
+                                subHeaderCollapsePx.roundToInt().coerceIn(0, placeable.height)
+                            }
+                            val visibleH = (placeable.height - collapse).coerceAtLeast(0)
+                            layout(placeable.width, visibleH) {
+                                placeable.placeRelative(0, -collapse)
+                            }
+                        }
                 ) {
+                    val collapseFraction = if (subHeaderHeightPx > 0f && !subHeaderLockedOpen && canCollapseSubHeader) {
+                        (subHeaderCollapsePx / subHeaderHeightPx).coerceIn(0f, 1f)
+                    } else 0f
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(palette.bgPlain)
+                            .graphicsLayer {
+                                alpha = (1f - collapseFraction * 0.85f).coerceIn(0f, 1f)
+                            }
                     ) {
                         if (isHomeRoot) {
                             Spacer(modifier = Modifier.height(6.dp))
@@ -1580,9 +1589,8 @@ fun LibraryScreen(
                 accentColor = accentColor,
                 onSelectOrder = { order ->
                     sortResetNonce++
-                    isScrollControlsVisible = true
+                    subHeaderCollapsePx = 0f
                     isListAtTop = true
-                    accumulatedScrollDelta = 0f
                     onChangeSortOrder(order)
                     sortSheetOpen = false
                 },

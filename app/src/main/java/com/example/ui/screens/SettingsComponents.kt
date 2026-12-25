@@ -389,7 +389,7 @@ internal fun SettingsPickerBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 380.dp)
+                .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState())
         ) {
             model.options.forEachIndexed { idx, label ->
@@ -552,7 +552,7 @@ internal fun SafFoldersManageSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 320.dp)
+                    .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {

@@ -1,5 +1,15 @@
 package com.example.ui.screens.player
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -35,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -54,6 +65,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -131,41 +143,76 @@ internal fun LongPress2xPill(
     speed: Float = 2.0f,
     modifier: Modifier = Modifier
 ) {
-    if (!visible) return
-    val speedStr = remember(speed) {
-        val rounded = if (speed % 1f == 0f) {
-            String.format(java.util.Locale.US, "%.1f", speed)
+    var displayedSpeed by remember { mutableFloatStateOf(speed) }
+    val popScale = remember { Animatable(1.0f) }
+    LaunchedEffect(speed, visible) {
+        if (visible && speed != displayedSpeed) {
+            displayedSpeed = speed
+            popScale.snapTo(1.14f)
+            popScale.animateTo(
+                targetValue = 1.0f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+        } else if (visible) {
+            displayedSpeed = speed
+        }
+    }
+    val speedStr = remember(displayedSpeed) {
+        val rounded = if (displayedSpeed % 1f == 0f) {
+            String.format(java.util.Locale.US, "%.1f", displayedSpeed)
         } else {
-            String.format(java.util.Locale.US, "%.2f", speed).trimEnd('0').trimEnd('.')
+            String.format(java.util.Locale.US, "%.2f", displayedSpeed).trimEnd('0').trimEnd('.')
         }
         "${rounded}x"
     }
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(Color(0xFF1F1F23).copy(alpha = 0.56f))
-            .padding(horizontal = 10.dp, vertical = 4.dp)
-            .testTag("long_press_2x_pill"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.FastForward,
-            contentDescription = "Fast play $speedStr",
-            tint = Color.White,
-            modifier = Modifier.size(14.dp)
-        )
-        Text(
-            text = speedStr,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = 0.1.sp
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(animationSpec = tween(durationMillis = 150)) +
+            scaleIn(
+                initialScale = 0.84f,
+                animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing)
             ),
-            color = Color.White,
-            maxLines = 1,
-            softWrap = false
-        )
+        exit = fadeOut(animationSpec = tween(durationMillis = 150)) +
+            scaleOut(
+                targetScale = 0.88f,
+                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing)
+            ),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier
+                .graphicsLayer {
+                    scaleX = popScale.value
+                    scaleY = popScale.value
+                }
+                .clip(RoundedCornerShape(50))
+                .background(Color(0xFF1F1F23).copy(alpha = 0.56f))
+                .padding(horizontal = 11.dp, vertical = 4.5.dp)
+                .testTag("long_press_2x_pill"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.FastForward,
+                contentDescription = "Fast play $speedStr",
+                tint = Color.White,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = speedStr,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.1.sp
+                ),
+                color = Color.White,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }
 
