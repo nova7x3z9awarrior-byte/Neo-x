@@ -30,21 +30,14 @@ class VideoThumbnailFetcher(
     private val options: Options
 ) : Fetcher {
 
-    override suspend fun fetch(): FetchResult? = THUMB_SEMAPHORE.withPermit {
-        withContext(Dispatchers.IO) {
-            val widthPx = (options.size.width as? Dimension.Pixels)?.px?.coerceIn(240, 640) ?: 360
-            val heightPx = (options.size.height as? Dimension.Pixels)?.px?.coerceIn(135, 360) ?: 240
+    override suspend fun fetch(): FetchResult? = withContext(Dispatchers.IO) {
+        val widthPx = (options.size.width as? Dimension.Pixels)?.px?.coerceIn(240, 640) ?: 360
+        val heightPx = (options.size.height as? Dimension.Pixels)?.px?.coerceIn(135, 360) ?: 240
 
-            // 1. Check persistent fallback cache first (instant load for previously decoded 10-bit/HDR/MKV files)
-            VideoThumbCache.readCached(context, uri)?.let { cached ->
-                return@withContext DrawableResult(
-                    drawable = cached.toDrawable(context.resources),
-                    isSampled = true,
-                    dataSource = DataSource.DISK
-                )
-            }
+        // Fast phase (cache -> MediaStore -> MediaMetadataRetriever) guarded by 3-permit semaphore
+        val fastBitmap = THUMB_SEMAPHORE.withPermit {
+            VideoThumbCache.readCached(context, uri)?.let { return@withPermit it }
 
-            // 2. Try fast OS-cached MediaStore thumbnail
             val fromMediaStore = loadViaMediaStore(widthPx, heightPx)
             val fromRetriever = if (fromMediaStore == null) {
                 loadViaRetriever(widthPx, heightPx, useFileDescriptor = false)
@@ -53,25 +46,26 @@ class VideoThumbnailFetcher(
                     } else null)
             } else null
 
-            // 3. Fallback to headless libmpv/FFmpeg software decoder for 10-bit HEVC, HDR, Dolby Vision & heavy MKVs
-            val raw = fromMediaStore
-                ?: fromRetriever
-                ?: VideoThumbCache.extractViaMpv(context, uri, widthPx, heightPx)
-                ?: return@withContext null
-
-            val bitmap = ensureSoftwareBitmap(raw) ?: return@withContext null
-
-            // Persist non-MediaStore frames so heavy videos never re-decode on future launches
+            val raw = fromMediaStore ?: fromRetriever ?: return@withPermit null
+            val safe = ensureSoftwareBitmap(raw) ?: return@withPermit null
             if (fromMediaStore == null && fromRetriever != null) {
-                VideoThumbCache.saveCached(context, uri, bitmap, notifyUi = false)
+                VideoThumbCache.saveCached(context, uri, safe, notifyUi = false)
             }
-
-            DrawableResult(
-                drawable = bitmap.toDrawable(context.resources),
-                isSampled = true,
-                dataSource = DataSource.DISK
-            )
+            safe
         }
+
+        // Slow fallback phase runs outside THUMB_SEMAPHORE (has its own 1-permit semaphore)
+        // so normal 8-bit thumbnails never stall behind 10-bit HEVC/HDR/MKV software decoding.
+        val bitmap = fastBitmap
+            ?: VideoThumbCache.extractViaMpv(context, uri, widthPx, heightPx)
+                ?.let { ensureSoftwareBitmap(it) }
+            ?: return@withContext null
+
+        DrawableResult(
+            drawable = bitmap.toDrawable(context.resources),
+            isSampled = true,
+            dataSource = DataSource.DISK
+        )
     }
 
     private fun ensureSoftwareBitmap(bmp: Bitmap): Bitmap? {
