@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,12 +26,17 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -95,21 +101,22 @@ internal fun NexaBottomSheetDialog(
     val hostView = LocalView.current
 
     val hostBottomInsetPx = with(density) {
-        WindowInsets.navigationBars.union(WindowInsets.displayCutout).union(WindowInsets.ime)
+        WindowInsets.safeDrawing.union(WindowInsets.tappableElement)
             .asPaddingValues().calculateBottomPadding().roundToPx()
     }
     val hostRootBottomPx = ViewCompat.getRootWindowInsets(hostView)
         ?.getInsets(
-            WindowInsetsCompat.Type.navigationBars() or
+            WindowInsetsCompat.Type.systemBars() or
                 WindowInsetsCompat.Type.displayCutout() or
+                WindowInsetsCompat.Type.tappableElement() or
                 WindowInsetsCompat.Type.ime()
         )?.bottom ?: 0
     val hostTopInsetPx = with(density) {
-        WindowInsets.statusBars.union(WindowInsets.displayCutout)
+        WindowInsets.safeDrawing
             .asPaddingValues().calculateTopPadding().roundToPx()
     }
     val hostRootTopPx = ViewCompat.getRootWindowInsets(hostView)
-        ?.getInsets(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout())
+        ?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
         ?.top ?: 0
 
     Dialog(
@@ -123,13 +130,7 @@ internal fun NexaBottomSheetDialog(
         SideEffect {
             val dialogWindow = (dialogView.parent as? DialogWindowProvider)?.window ?: return@SideEffect
             WindowCompat.setDecorFitsSystemWindows(dialogWindow, false)
-            dialogWindow.setLayout(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT
-            )
-            dialogWindow.setGravity(Gravity.BOTTOM)
             dialogWindow.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
-            dialogWindow.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
                 @Suppress("DEPRECATION")
                 dialogWindow.navigationBarColor = android.graphics.Color.TRANSPARENT
@@ -143,24 +144,67 @@ internal fun NexaBottomSheetDialog(
             val controller = WindowInsetsControllerCompat(dialogWindow, dialogWindow.decorView)
             controller.isAppearanceLightNavigationBars = !isDark
             controller.isAppearanceLightStatusBars = !isDark
+
+            val attrs = dialogWindow.attributes
+            val desiredFlags = (attrs.flags
+                or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                or WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS) and
+                WindowManager.LayoutParams.FLAG_DIM_BEHIND.inv() and
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS.inv()
+            val desiredCutoutMode = when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ->
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                else -> attrs.layoutInDisplayCutoutMode
+            }
+            val desiredSoftInput = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+            val needsUpdate = attrs.width != WindowManager.LayoutParams.MATCH_PARENT ||
+                attrs.height != WindowManager.LayoutParams.MATCH_PARENT ||
+                attrs.gravity != Gravity.FILL ||
+                attrs.x != 0 ||
+                attrs.y != 0 ||
+                attrs.flags != desiredFlags ||
+                attrs.softInputMode != desiredSoftInput ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                    attrs.layoutInDisplayCutoutMode != desiredCutoutMode)
+
+            if (needsUpdate) {
+                attrs.width = WindowManager.LayoutParams.MATCH_PARENT
+                attrs.height = WindowManager.LayoutParams.MATCH_PARENT
+                attrs.gravity = Gravity.FILL
+                attrs.x = 0
+                attrs.y = 0
+                attrs.flags = desiredFlags
+                attrs.softInputMode = desiredSoftInput
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    attrs.layoutInDisplayCutoutMode = desiredCutoutMode
+                }
+                dialogWindow.attributes = attrs
+                ViewCompat.requestApplyInsets(dialogView)
+            }
+        }
+        LaunchedEffect(dialogView) {
+            ViewCompat.requestApplyInsets(dialogView)
         }
 
         val dialogBottomInsetPx = with(density) {
-            WindowInsets.navigationBars.union(WindowInsets.displayCutout).union(WindowInsets.ime)
+            WindowInsets.safeDrawing.union(WindowInsets.tappableElement)
                 .asPaddingValues().calculateBottomPadding().roundToPx()
         }
         val dialogRootBottomPx = ViewCompat.getRootWindowInsets(dialogView)
             ?.getInsets(
-                WindowInsetsCompat.Type.navigationBars() or
+                WindowInsetsCompat.Type.systemBars() or
                     WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.tappableElement() or
                     WindowInsetsCompat.Type.ime()
             )?.bottom ?: 0
         val dialogTopInsetPx = with(density) {
-            WindowInsets.statusBars.union(WindowInsets.displayCutout)
+            WindowInsets.safeDrawing
                 .asPaddingValues().calculateTopPadding().roundToPx()
         }
         val dialogRootTopPx = ViewCompat.getRootWindowInsets(dialogView)
-            ?.getInsets(WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout())
+            ?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             ?.top ?: 0
 
         val effectiveBottomPx = max(
@@ -173,9 +217,12 @@ internal fun NexaBottomSheetDialog(
         )
         val safeBottomInset = with(density) { effectiveBottomPx.toDp() }
         val safeTopInset = with(density) { effectiveTopPx.toDp() }
+        val effectiveExtra = maxOf(bottomInsetExtra, 10.dp)
         val computedBottomPadding = maxOf(
             bottomPadding,
-            if (safeBottomInset > 0.dp) safeBottomInset + bottomInsetExtra else 16.dp
+            if (safeBottomInset > 0.dp) safeBottomInset + effectiveExtra
+            else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) 28.dp
+            else 18.dp
         )
 
         val scope = rememberCoroutineScope()
@@ -294,10 +341,11 @@ internal fun NexaBottomSheetDialog(
                     interactionSource = backdropInteraction,
                     indication = null,
                     onClick = { animateDismiss() }
-                ),
+                )
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
             contentAlignment = Alignment.BottomCenter
         ) {
-            val maxSheetHeight = (maxHeight - safeTopInset - 28.dp)
+            val maxSheetHeight = (maxHeight - safeTopInset - 24.dp)
                 .coerceAtLeast(220.dp)
                 .coerceAtMost(maxHeight * 0.88f)
             Column(

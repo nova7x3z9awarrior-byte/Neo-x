@@ -649,22 +649,29 @@ internal fun SettingsInfoBottomSheet(
             color = palette.inkPrimary
         )
         Spacer(modifier = Modifier.height(12.dp))
-        bullets.forEach { (heading, detail) ->
-            Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                Text(
-                    text = heading,
-                    fontFamily = InterFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.5.sp,
-                    color = palette.inkPrimary
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = detail,
-                    fontFamily = InterFamily,
-                    fontSize = 12.5.sp,
-                    color = palette.inkSecondary
-                )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState())
+        ) {
+            bullets.forEach { (heading, detail) ->
+                Column(modifier = Modifier.padding(vertical = 6.dp)) {
+                    Text(
+                        text = heading,
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.5.sp,
+                        color = palette.inkPrimary
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = detail,
+                        fontFamily = InterFamily,
+                        fontSize = 12.5.sp,
+                        color = palette.inkSecondary
+                    )
+                }
             }
         }
         Spacer(modifier = Modifier.height(14.dp))

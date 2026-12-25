@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.util.Size
 import androidx.core.graphics.drawable.toDrawable
@@ -21,8 +22,11 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
- * Reliable video thumbnail fetcher using Android's OS-cached MediaStore.loadThumbnail on API 29+
- * with automatic fallback to MediaMetadataRetriever frame extraction for short/SAF/file videos.
+ * 3-Tier Video Thumbnail Pipeline:
+ * - Tier 1 (Zero wait, no semaphore): Disk fallback cache & Android MediaStore OS thumbnail cache.
+ * - Tier 2 (Fast system lane, 3 permits, max 2 keyframe tries): Hardware MediaMetadataRetriever.
+ * - Tier 3 (Dedicated FFmpeg CPU lane, 2 permits, outside Tier 2): Native FFmpeg extraction
+ *   for 10-bit HEVC, HDR/Dolby Vision, AV1, and large MKV files.
  */
 class VideoThumbnailFetcher(
     private val context: Context,
@@ -34,32 +38,48 @@ class VideoThumbnailFetcher(
         val widthPx = (options.size.width as? Dimension.Pixels)?.px?.coerceIn(240, 640) ?: 360
         val heightPx = (options.size.height as? Dimension.Pixels)?.px?.coerceIn(135, 360) ?: 240
 
-        // Fast phase (cache -> MediaStore -> MediaMetadataRetriever) guarded by 3-permit semaphore
-        val fastBitmap = THUMB_SEMAPHORE.withPermit {
-            VideoThumbCache.readCached(context, uri)?.let { return@withPermit it }
-
-            val fromMediaStore = loadViaMediaStore(widthPx, heightPx)
-            val fromRetriever = if (fromMediaStore == null) {
-                loadViaRetriever(widthPx, heightPx, useFileDescriptor = false)
-                    ?: (if (uri.scheme.equals("content", ignoreCase = true)) {
-                        loadViaRetriever(widthPx, heightPx, useFileDescriptor = true)
-                    } else null)
-            } else null
-
-            val raw = fromMediaStore ?: fromRetriever ?: return@withPermit null
-            val safe = ensureSoftwareBitmap(raw) ?: return@withPermit null
-            if (fromMediaStore == null && fromRetriever != null) {
-                VideoThumbCache.saveCached(context, uri, safe, notifyUi = false)
+        // Tier 1: Instant disk cache or negative cache (no semaphore contention)
+        VideoThumbCache.readCached(context, uri)?.let { cached ->
+            ensureSoftwareBitmap(cached)?.let { safe ->
+                return@withContext DrawableResult(
+                    drawable = safe.toDrawable(context.resources),
+                    isSampled = true,
+                    dataSource = DataSource.DISK
+                )
             }
+        }
+        if (VideoThumbCache.isFailed(uri)) return@withContext null
+
+        // Tier 1b: Instant OS MediaStore cache on API 29+ (never blocked behind slow decoders)
+        loadViaMediaStore(widthPx, heightPx)?.let { mediaStoreBmp ->
+            ensureSoftwareBitmap(mediaStoreBmp)?.let { safe ->
+                return@withContext DrawableResult(
+                    drawable = safe.toDrawable(context.resources),
+                    isSampled = true,
+                    dataSource = DataSource.DISK
+                )
+            }
+        }
+
+        // Tier 2: Fast MediaMetadataRetriever (max 2 sync-keyframe attempts inside 3-permit semaphore)
+        val fastBitmap = THUMB_SEMAPHORE.withPermit {
+            VideoThumbCache.readCached(context, uri)?.let { cached ->
+                ensureSoftwareBitmap(cached)?.let { return@withPermit it }
+            }
+            val retrieved = loadViaRetrieverFast(widthPx, heightPx) ?: return@withPermit null
+            val safe = ensureSoftwareBitmap(retrieved) ?: return@withPermit null
+            VideoThumbCache.saveCached(context, uri, safe, notifyUi = false)
             safe
         }
 
-        // Slow fallback phase runs outside THUMB_SEMAPHORE (has its own 1-permit semaphore)
-        // so normal 8-bit thumbnails never stall behind 10-bit HEVC/HDR/MKV software decoding.
+        // Tier 3: Dedicated native FFmpeg CPU lane (runs outside THUMB_SEMAPHORE)
         val bitmap = fastBitmap
-            ?: VideoThumbCache.extractViaMpv(context, uri, widthPx, heightPx)
+            ?: VideoThumbCache.extractViaFfmpeg(context, uri, widthPx, heightPx)
                 ?.let { ensureSoftwareBitmap(it) }
-            ?: return@withContext null
+            ?: run {
+                VideoThumbCache.markFailed(uri)
+                return@withContext null
+            }
 
         DrawableResult(
             drawable = bitmap.toDrawable(context.resources),
@@ -85,40 +105,30 @@ class VideoThumbnailFetcher(
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         if (!uri.scheme.equals("content", ignoreCase = true)) return null
         if (!uri.authority.equals(MediaStore.AUTHORITY, ignoreCase = true)) return null
-        val targetSizes = listOf(
-            Size(maxOf(widthPx, 360), maxOf(heightPx, 240)),
-            Size(512, 384)
-        )
-        for (size in targetSizes) {
-            val bmp = runCatching {
-                context.contentResolver.loadThumbnail(uri, size, null)
-            }.getOrNull()
-            if (bmp != null && !bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
-                return bmp
-            }
-        }
-        return null
+        val targetSize = Size(maxOf(widthPx, 360), maxOf(heightPx, 240))
+        val bmp = runCatching {
+            context.contentResolver.loadThumbnail(uri, targetSize, null)
+        }.getOrNull()
+        return bmp?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
     }
 
-    private fun loadViaRetriever(
-        widthPx: Int,
-        heightPx: Int,
-        useFileDescriptor: Boolean
-    ): Bitmap? {
+    private fun loadViaRetrieverFast(widthPx: Int, heightPx: Int): Bitmap? {
         val retriever = MediaMetadataRetriever()
-        var pfd: android.os.ParcelFileDescriptor? = null
+        var pfd: ParcelFileDescriptor? = null
         return try {
             val scheme = uri.scheme.orEmpty().lowercase()
-            when {
-                scheme == "file" && !uri.path.isNullOrBlank() -> {
-                    retriever.setDataSource(uri.path)
+            when (scheme) {
+                "file" -> {
+                    val path = uri.path?.takeIf { it.isNotBlank() } ?: return null
+                    retriever.setDataSource(path)
                 }
-                scheme == "content" && useFileDescriptor -> {
-                    pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return null
-                    retriever.setDataSource(pfd.fileDescriptor)
-                }
-                scheme == "content" -> {
-                    retriever.setDataSource(context, uri)
+                "content" -> {
+                    try {
+                        retriever.setDataSource(context, uri)
+                    } catch (_: Throwable) {
+                        pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return null
+                        retriever.setDataSource(pfd.fileDescriptor)
+                    }
                 }
                 else -> return null
             }
@@ -126,19 +136,17 @@ class VideoThumbnailFetcher(
             val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: 0L
             val preferredTimeUs = when {
-                durationMs > 3_000L -> minOf(2_000L, durationMs / 5L) * 1_000L
+                durationMs > 3_000L -> (durationMs / 10L).coerceIn(1_500L, 8_000L) * 1_000L
                 durationMs > 500L -> (durationMs / 3L) * 1_000L
                 else -> 0L
             }
-            val candidateTimesUs = linkedSetOf(preferredTimeUs, 1_000_000L, 0L, -1L)
 
-            for (timeUs in candidateTimesUs) {
-                val frame = extractFrame(retriever, timeUs, widthPx, heightPx)
-                if (frame != null) return frame
-            }
-            runCatching { retriever.frameAtTime }.getOrNull()?.let { raw ->
-                scaleBitmapDown(raw, widthPx, heightPx)
-            }
+            extractKeyframeFast(retriever, preferredTimeUs, widthPx, heightPx)
+                ?: if (preferredTimeUs > 0L) {
+                    extractKeyframeFast(retriever, 0L, widthPx, heightPx)
+                } else {
+                    null
+                }
         } catch (_: Throwable) {
             null
         } finally {
@@ -147,53 +155,35 @@ class VideoThumbnailFetcher(
         }
     }
 
-    private fun extractFrame(
+    private fun extractKeyframeFast(
         retriever: MediaMetadataRetriever,
         timeUs: Long,
         widthPx: Int,
         heightPx: Int
     ): Bitmap? {
-        val syncOptions = intArrayOf(
-            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-            MediaMetadataRetriever.OPTION_PREVIOUS_SYNC,
-            MediaMetadataRetriever.OPTION_NEXT_SYNC
-        )
-        // First try scaled extraction (API 27+) across sync modes
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            for (option in syncOptions) {
-                val scaled = try {
-                    retriever.getScaledFrameAtTime(timeUs, option, widthPx, heightPx)
-                } catch (_: Throwable) {
-                    null
-                }
-                if (scaled != null && !scaled.isRecycled && scaled.width > 0 && scaled.height > 0) {
-                    return scaled
-                }
+            val scaled = runCatching {
+                retriever.getScaledFrameAtTime(
+                    timeUs,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    widthPx,
+                    heightPx
+                )
+            }.getOrNull()
+            if (scaled != null && !scaled.isRecycled && scaled.width > 0 && scaled.height > 0) {
+                return scaled
             }
         }
-        // Fallback: unscaled decode + safe software downscale (fixes OEM failures on 1080p/4K/HEVC)
-        val fallbackOptions = intArrayOf(
-            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-            MediaMetadataRetriever.OPTION_PREVIOUS_SYNC,
-            MediaMetadataRetriever.OPTION_CLOSEST
-        )
-        for (option in fallbackOptions) {
-            val raw = try {
-                retriever.getFrameAtTime(timeUs, option)
-            } catch (_: OutOfMemoryError) {
-                System.gc()
-                null
-            } catch (_: Throwable) {
-                null
-            }
-            if (raw != null && !raw.isRecycled && raw.width > 0 && raw.height > 0) {
-                return scaleBitmapDown(raw, widthPx, heightPx)
-            }
+        val raw = runCatching {
+            retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+        }.getOrNull()
+        if (raw != null && !raw.isRecycled && raw.width > 0 && raw.height > 0) {
+            return scaleBitmapDown(raw, widthPx, heightPx)
         }
         return null
     }
 
-    private fun scaleBitmapDown(raw: Bitmap, widthPx: Int, heightPx: Int): Bitmap? {
+    private fun scaleBitmapDown(raw: Bitmap, widthPx: Int, heightPx: Int): Bitmap {
         val maxW = widthPx.coerceAtLeast(1)
         val maxH = heightPx.coerceAtLeast(1)
         return if (raw.width > maxW || raw.height > maxH) {
@@ -204,8 +194,6 @@ class VideoThumbnailFetcher(
                 val scaled = Bitmap.createScaledBitmap(raw, dstW, dstH, true)
                 if (scaled !== raw) raw.recycle()
                 scaled
-            } catch (_: OutOfMemoryError) {
-                raw
             } catch (_: Throwable) {
                 raw
             }

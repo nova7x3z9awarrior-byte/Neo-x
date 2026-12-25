@@ -3,15 +3,12 @@ package com.example.utils
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.SurfaceTexture
 import android.net.Uri
 import android.os.Build
-import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
-import android.view.Surface
 import com.example.data.vault.VaultContentProvider
-import `is`.xyz.mpv.MPV
+import io.github.anilbeesetti.nextlib.mediainfo.MediaThumbnailRetriever
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,20 +18,30 @@ import kotlinx.coroutines.sync.withPermit
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.Collections
 
 /**
- * Persistent JPEG disk cache for video thumbnails that Android's system MediaStore /
- * MediaMetadataRetriever cannot decode (e.g., 10-bit HEVC, HDR/Dolby Vision, large MKVs),
- * plus a single-threaded offscreen libmpv (FFmpeg software) fallback extractor.
+ * Persistent JPEG disk cache, bounded negative cache, and native FFmpeg CPU extractor
+ * (via nextlib-mediainfo sharing mpv's FFmpeg 9 shared libraries) for video thumbnails
+ * that Android's MediaStore / MediaMetadataRetriever cannot decode (10-bit HEVC, HDR/DV, MKV).
  */
 object VideoThumbCache {
     private const val TAG = "VideoThumbCache"
     private const val CACHE_DIR_NAME = "video_thumbs_fallback"
-    private const val MAX_LOAD_WAIT_MS = 10_000L
-    private const val MAX_SEEK_WAIT_MS = 3_500L
-    private const val POLL_INTERVAL_MS = 80L
+    private const val MAX_FAILED_CACHE_ENTRIES = 256
+    private const val FAILED_CACHE_TTL_MS = 10L * 60L * 1000L
 
-    private val mpvExtractSemaphore = Semaphore(1)
+    private val ffmpegExtractSemaphore = Semaphore(2)
+
+    @Volatile
+    private var nativeLibsLoaded = false
+
+    private val failedUris: MutableMap<String, Long> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, Long>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean =
+                size > MAX_FAILED_CACHE_ENTRIES
+        }
+    )
 
     private val _updatedUris = MutableStateFlow<Map<String, Int>>(emptyMap())
     val updatedUris: StateFlow<Map<String, Int>> = _updatedUris.asStateFlow()
@@ -44,7 +51,27 @@ object VideoThumbCache {
 
     fun clear(context: Context) {
         runCatching { File(context.applicationContext.cacheDir, CACHE_DIR_NAME).deleteRecursively() }
+        failedUris.clear()
         _updatedUris.value = emptyMap()
+    }
+
+    fun isFailed(uri: Uri): Boolean {
+        val key = uri.toString()
+        val recordedAt = failedUris[key] ?: return false
+        val expired = SystemClock.elapsedRealtime() - recordedAt > FAILED_CACHE_TTL_MS
+        if (expired) {
+            failedUris.remove(key)
+            return false
+        }
+        return true
+    }
+
+    fun markFailed(uri: Uri) {
+        failedUris[uri.toString()] = SystemClock.elapsedRealtime()
+    }
+
+    fun clearFailed(uri: Uri) {
+        failedUris.remove(uri.toString())
     }
 
     fun getCachedFile(context: Context, uri: Uri): File =
@@ -65,6 +92,7 @@ object VideoThumbCache {
     }
 
     fun saveCached(context: Context, uri: Uri, bitmap: Bitmap, notifyUi: Boolean = false): Boolean {
+        clearFailed(uri)
         if (VaultContentProvider.isVaultUri(uri, context.packageName)) return false
         val safeBmp = toSoftwareCopyIfNeeded(bitmap) ?: return false
         val target = getCachedFile(context, uri)
@@ -117,188 +145,130 @@ object VideoThumbCache {
     }
 
     /**
-     * Single-threaded offscreen libmpv (FFmpeg software) extractor using an offscreen
-     * SurfaceTexture + `vo=gpu` + `hwdec=no` + `grabThumbnail()`.
-     * Works reliably for 10-bit HEVC, HDR/Dolby Vision, AV1, and large MKVs where Android's
-     * system MediaMetadataRetriever returns null.
+     * Native FFmpeg CPU extractor via MediaThumbnailRetriever (libmediainfo.so backed by
+     * libmpv's FFmpeg 9 shared libraries). Zero GL surface, zero MPV instance overhead.
      */
-    suspend fun extractViaMpv(
+    suspend fun extractViaFfmpeg(
         context: Context,
         uri: Uri,
         maxWidth: Int,
         maxHeight: Int
-    ): Bitmap? = mpvExtractSemaphore.withPermit {
-        if (VaultContentProvider.isVaultUri(uri, context.packageName)) return@withPermit null
-        readCached(context, uri)?.let { return@withPermit it }
+    ): Bitmap? = ffmpegExtractSemaphore.withPermit {
+        val isVault = VaultContentProvider.isVaultUri(uri, context.packageName)
+        if (!isVault) {
+            readCached(context, uri)?.let { return@withPermit it }
+        }
+        if (isFailed(uri)) return@withPermit null
+
+        ensureNativeLibsLoaded()
 
         val appCtx = context.applicationContext
-        val maxDim = maxOf(maxWidth, maxHeight).coerceIn(240, 420)
-        val surfW = maxWidth.coerceIn(160, 420)
-        val surfH = maxHeight.coerceIn(90, 280)
+        val targetW = maxWidth.coerceIn(240, 480)
+        val targetH = maxHeight.coerceIn(135, 320)
 
-        var pfd: ParcelFileDescriptor? = null
-        var surfaceTexture: SurfaceTexture? = null
-        var surface: Surface? = null
-        var mpv: MPV? = null
         var bestFrame: Bitmap? = null
-
         return@withPermit try {
-            val sourcePath = when (uri.scheme.orEmpty().lowercase()) {
-                "file" -> uri.path?.takeIf { File(it).exists() } ?: return@withPermit null
-                "content" -> {
-                    pfd = appCtx.contentResolver.openFileDescriptor(uri, "r") ?: return@withPermit null
-                    "fd://${pfd.fd}"
+            MediaThumbnailRetriever().use { retriever ->
+                val scheme = uri.scheme.orEmpty().lowercase()
+                when (scheme) {
+                    "file" -> {
+                        val path = uri.path?.takeIf { File(it).exists() } ?: return@withPermit null
+                        retriever.setDataSource(path)
+                    }
+                    "content" -> {
+                        retriever.setDataSource(appCtx, uri)
+                    }
+                    else -> return@withPermit null
                 }
-                else -> return@withPermit null
-            }
 
-            val configDir = File(appCtx.filesDir, "mpv_thumb_cfg").apply { mkdirs() }.absolutePath
-            val mpvCacheDir = File(appCtx.cacheDir, "mpv_thumb_cache").apply { mkdirs() }.absolutePath
+                val durationMs = runCatching { retriever.durationMillis }.getOrDefault(0L)
+                val primaryTimeUs = when {
+                    durationMs > 3_000L -> (durationMs / 10L).coerceIn(1_500L, 12_000L) * 1_000L
+                    durationMs > 500L -> (durationMs / 3L) * 1_000L
+                    else -> 0L
+                }
 
-            val st = SurfaceTexture(0).apply {
-                setDefaultBufferSize(surfW, surfH)
-            }
-            surfaceTexture = st
-            val surf = Surface(st)
-            surface = surf
+                bestFrame = extractAndScale(retriever, targetW, targetH) {
+                    getFrameAtTime(primaryTimeUs)
+                }
 
-            val instance = MPV(appCtx, configDir, mpvCacheDir)
-            mpv = instance
+                if (bestFrame == null || isMostlyDarkFrame(bestFrame)) {
+                    val secondaryBmp = if (primaryTimeUs > 0L) {
+                        extractAndScale(retriever, targetW, targetH) { getFrameAtTime(0L) }
+                    } else {
+                        null
+                    } ?: extractAndScale(retriever, targetW, targetH) { getFrameAtIndex(0) }
 
-            // Apply runtime properties (safe after MPV constructor calls nativeInit)
-            instance.setPropertyString("vo", "gpu")
-            instance.setPropertyString("gpu-context", "android")
-            instance.setPropertyString("gpu-api", "opengl")
-            instance.setPropertyString("opengl-es", "yes")
-            instance.setPropertyString("gpu-sw", "yes")
-            instance.setPropertyString("gpu-debug", "no")
-            instance.setPropertyString("hwdec", "no")
-            instance.setPropertyString("ao", "null")
-            instance.setPropertyString("aid", "no")
-            instance.setPropertyString("sid", "no")
-            instance.setPropertyString("sub-auto", "no")
-            instance.setPropertyString("load-scripts", "no")
-            instance.setPropertyString("vd-lavc-threads", "2")
-            instance.setPropertyString("hr-seek", "no")
-            instance.setPropertyString("cache", "no")
-            instance.setPropertyString("demuxer-readahead-secs", "2")
-            instance.setPropertyString("demuxer-max-bytes", "4194304")
-            instance.setPropertyString("msg-level", "all=no")
-            instance.setPropertyString("keep-open", "yes")
-            instance.setPropertyBoolean("mute", true)
-            instance.setPropertyString("start", "10%")
-            instance.attachSurface(surf)
-            instance.setPropertyBoolean("pause", false)
-
-            instance.command("loadfile", sourcePath)
-
-            // Wait until libmpv actually opens the file and decodes a video frame (never abort on initial core-idle!)
-            val loaded = waitForDecodedVideoFrame(instance, MAX_LOAD_WAIT_MS)
-            if (loaded) {
-                instance.setPropertyBoolean("pause", true)
-                Thread.sleep(100L)
-                bestFrame = grabSoftwareThumbnail(instance, maxDim)
-
-                // If the grabbed frame is missing or mostly black, seek forward once or twice and retry
-                val retryPercents = listOf("22", "4", "0")
-                for (pct in retryPercents) {
-                    val current = bestFrame
-                    if (current != null && !isMostlyDarkFrame(current)) break
-
-                    val prevPos = runCatching { instance.getPropertyDouble("time-pos") }.getOrNull() ?: -1.0
-                    instance.command("seek", pct, "absolute-percent+keyframes")
-                    instance.setPropertyBoolean("pause", false)
-                    waitAfterSeek(instance, prevPos, MAX_SEEK_WAIT_MS)
-                    instance.setPropertyBoolean("pause", true)
-                    Thread.sleep(90L)
-
-                    val retryBmp = grabSoftwareThumbnail(instance, maxDim)
-                    if (retryBmp != null) {
-                        val replace = current == null || !isMostlyDarkFrame(retryBmp)
-                        if (replace) {
-                            if (current != null && current !== retryBmp) runCatching { current.recycle() }
-                            bestFrame = retryBmp
+                    if (secondaryBmp != null) {
+                        if (bestFrame == null || !isMostlyDarkFrame(secondaryBmp)) {
+                            bestFrame?.let { runCatching { it.recycle() } }
+                            bestFrame = secondaryBmp
                         } else {
-                            runCatching { retryBmp.recycle() }
+                            runCatching { secondaryBmp.recycle() }
                         }
                     }
                 }
-            } else {
-                Log.w(TAG, "libmpv timed out waiting for decoded frame: $uri")
             }
 
-            if (bestFrame != null) {
-                saveCached(appCtx, uri, bestFrame, notifyUi = false)
+            val result = bestFrame
+            if (result != null && !isVault) {
+                saveCached(appCtx, uri, result, notifyUi = false)
+            } else if (result == null) {
+                markFailed(uri)
             }
-            bestFrame
+            result
         } catch (t: Throwable) {
-            Log.w(TAG, "libmpv fallback thumbnail failed for $uri", t)
+            Log.w(TAG, "FFmpeg thumbnail extraction failed for $uri", t)
             bestFrame?.let { runCatching { it.recycle() } }
+            markFailed(uri)
             null
-        } finally {
-            // Strictly detach & close MPV BEFORE releasing the backing Surface/SurfaceTexture
-            mpv?.let { instance ->
-                runCatching { instance.setPropertyString("vo", "null") }
-                runCatching { instance.detachSurface() }
-                runCatching { instance.close() }
-            }
-            runCatching { surface?.release() }
-            runCatching { surfaceTexture?.release() }
-            runCatching { pfd?.close() }
         }
     }
 
-    private fun waitForDecodedVideoFrame(instance: MPV, timeoutMs: Long): Boolean {
-        val deadline = SystemClock.elapsedRealtime() + timeoutMs
-        var sawMediaPath = false
-        while (SystemClock.elapsedRealtime() < deadline) {
-            val activePath = runCatching { instance.getPropertyString("path") }.getOrNull()
-            if (!activePath.isNullOrBlank()) {
-                sawMediaPath = true
-            }
-            val videoW = runCatching { instance.getPropertyInt("video-params/w") }.getOrNull() ?: 0
-            val voConfigured = runCatching { instance.getPropertyBoolean("vo-configured") }.getOrNull() == true
-            val timePos = runCatching { instance.getPropertyDouble("time-pos") }.getOrNull()
-            if (videoW > 0 && voConfigured && timePos != null && timePos >= 0.0) {
-                return true
-            }
-            if (sawMediaPath) {
-                val eof = runCatching { instance.getPropertyBoolean("eof-reached") }.getOrNull() == true
-                val idle = runCatching { instance.getPropertyBoolean("core-idle") }.getOrNull() == true
-                if (eof) return videoW > 0
-                if (idle && activePath.isNullOrBlank()) return false
-            }
-            Thread.sleep(POLL_INTERVAL_MS)
-        }
-        return (runCatching { instance.getPropertyInt("video-params/w") }.getOrNull() ?: 0) > 0
-    }
-
-    private fun waitAfterSeek(instance: MPV, previousPosSec: Double, timeoutMs: Long) {
-        val deadline = SystemClock.elapsedRealtime() + timeoutMs
-        Thread.sleep(100L)
-        while (SystemClock.elapsedRealtime() < deadline) {
-            val seeking = runCatching { instance.getPropertyBoolean("seeking") }.getOrNull() == true
-            val pos = runCatching { instance.getPropertyDouble("time-pos") }.getOrNull() ?: previousPosSec
-            if (!seeking && (previousPosSec < 0.0 || kotlin.math.abs(pos - previousPosSec) > 0.2)) {
-                Thread.sleep(80L)
-                return
-            }
-            Thread.sleep(POLL_INTERVAL_MS)
-        }
-    }
-
-    private fun grabSoftwareThumbnail(instance: MPV, maxDim: Int): Bitmap? {
-        val raw = runCatching { instance.grabThumbnail(maxDim) }.getOrNull() ?: return null
+    private inline fun extractAndScale(
+        retriever: MediaThumbnailRetriever,
+        targetW: Int,
+        targetH: Int,
+        block: MediaThumbnailRetriever.() -> Bitmap?
+    ): Bitmap? {
+        val raw = runCatching { retriever.block() }.getOrNull() ?: return null
         if (raw.isRecycled || raw.width <= 0 || raw.height <= 0) return null
-        return toSoftwareCopyIfNeeded(raw)
+        val soft = toSoftwareCopyIfNeeded(raw) ?: return null
+        if (soft !== raw) runCatching { raw.recycle() }
+        return scaleBitmapDown(soft, targetW, targetH)
+    }
+
+    private fun scaleBitmapDown(raw: Bitmap, maxW: Int, maxH: Int): Bitmap {
+        if (raw.width <= maxW && raw.height <= maxH) return raw
+        return try {
+            val scale = minOf(maxW.toFloat() / raw.width, maxH.toFloat() / raw.height)
+            val dstW = (raw.width * scale).toInt().coerceAtLeast(1)
+            val dstH = (raw.height * scale).toInt().coerceAtLeast(1)
+            val scaled = Bitmap.createScaledBitmap(raw, dstW, dstH, true)
+            if (scaled !== raw) runCatching { raw.recycle() }
+            scaled
+        } catch (_: Throwable) {
+            raw
+        }
+    }
+
+    private fun ensureNativeLibsLoaded() {
+        if (nativeLibsLoaded) return
+        synchronized(this) {
+            if (nativeLibsLoaded) return
+            // Preload FFmpeg libraries in dependency order before libmediainfo.so loads
+            val libs = arrayOf("avutil", "swresample", "avcodec", "avformat", "swscale")
+            for (lib in libs) {
+                runCatching { System.loadLibrary(lib) }
+            }
+            nativeLibsLoaded = true
+        }
     }
 
     private fun toSoftwareCopyIfNeeded(bmp: Bitmap): Bitmap? {
         if (bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) return null
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bmp.config == Bitmap.Config.HARDWARE) {
-            runCatching {
-                bmp.copy(Bitmap.Config.ARGB_8888, false)
-            }.getOrNull()
+            runCatching { bmp.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
         } else {
             bmp
         }

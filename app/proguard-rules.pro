@@ -8,6 +8,11 @@
     public *;
     protected *;
 }
+-keep class io.github.anilbeesetti.nextlib.mediainfo.** { *; }
+-keepclassmembers class io.github.anilbeesetti.nextlib.mediainfo.** {
+    native <methods>;
+    <init>(...);
+}
 -keep class com.example.player.KinoXMpvView { *; }
 -keepclassmembers class com.example.player.KinoXMpvView {
     public void event*(...);

@@ -1,4 +1,57 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.tasks.CacheableTask
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+
+@CacheableTask
+abstract class StripNextlibFfmpegTask : DefaultTask() {
+  @get:InputFiles
+  @get:PathSensitive(PathSensitivity.NAME_ONLY)
+  abstract val inputAars: ConfigurableFileCollection
+
+  @get:OutputFile
+  abstract val outputAar: RegularFileProperty
+
+  @TaskAction
+  fun strip() {
+    val input = inputAars.singleFile
+    val output = outputAar.get().asFile
+    output.parentFile.mkdirs()
+    ZipFile(input).use { zip ->
+      ZipOutputStream(output.outputStream().buffered()).use { out ->
+        val entries = zip.entries()
+        while (entries.hasMoreElements()) {
+          val entry = entries.nextElement()
+          val name = entry.name
+          val isDuplicateFfmpegSo = name.startsWith("jni/") && (
+            name.endsWith("/libavcodec.so") ||
+              name.endsWith("/libavformat.so") ||
+              name.endsWith("/libavutil.so") ||
+              name.endsWith("/libswresample.so") ||
+              name.endsWith("/libswscale.so") ||
+              name.endsWith("/libc++_shared.so")
+            )
+          if (isDuplicateFfmpegSo) continue
+          val copy = ZipEntry(name).apply { time = entry.time }
+          out.putNextEntry(copy)
+          if (!entry.isDirectory) {
+            zip.getInputStream(entry).use { it.copyTo(out) }
+          }
+          out.closeEntry()
+        }
+      }
+    }
+  }
+}
 
 plugins {
   alias(libs.plugins.android.application)
@@ -72,6 +125,17 @@ secrets {
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
+val nextlibUpstream by configurations.creating {
+  isTransitive = false
+  isCanBeConsumed = false
+  isCanBeResolved = true
+}
+
+val stripNextlibFfmpeg = tasks.register<StripNextlibFfmpegTask>("stripNextlibFfmpeg") {
+  inputAars.from(nextlibUpstream)
+  outputAar.set(layout.buildDirectory.file("generated/nextlib-stripped/nextlib-mediainfo-stripped.aar"))
+}
+
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
@@ -102,6 +166,8 @@ dependencies {
   implementation(libs.coil.compose)
   implementation(libs.coil.video)
   implementation(libs.mpv.android.lib)
+  nextlibUpstream(libs.nextlib.mediainfo)
+  implementation(files(stripNextlibFfmpeg.flatMap { it.outputAar }))
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   // Uncomment to use Firestore:
