@@ -1135,7 +1135,9 @@ fun LibraryScreen(
                     }
                 }
             }
-                        if (selectedFolder != null) {
+                        if (isScanning && hasMediaPermission) {
+                            ScanningWaveProgressBar(accentColor = accentColor)
+                        } else if (selectedFolder != null) {
                             HorizontalDivider(
                                 color = palette.lineSubtle,
                                 thickness = 1.dp
@@ -1223,8 +1225,13 @@ fun LibraryScreen(
                     )
                 } else {
                     val pullRefreshState = rememberPullToRefreshState()
+                    val isEmptyInitialScan = isScanning &&
+                        selectedFolder == null &&
+                        selectedPlaylist == null &&
+                        activeQuickFilter == null &&
+                        if (showAllVideos) allVideos.isEmpty() else folders.isEmpty()
                     PullToRefreshBox(
-                        isRefreshing = isScanning,
+                        isRefreshing = isScanning && !isEmptyInitialScan,
                         onRefresh = {
                             if (selectedFolder != null) {
                                 onRescanFolder(selectedFolder)
@@ -1237,7 +1244,7 @@ fun LibraryScreen(
                         indicator = {
                             PullToRefreshDefaults.Indicator(
                                 state = pullRefreshState,
-                                isRefreshing = isScanning,
+                                isRefreshing = isScanning && !isEmptyInitialScan,
                                 containerColor = palette.surfaceElevated,
                                 color = accentColor,
                                 modifier = Modifier.align(Alignment.TopCenter)
@@ -1262,6 +1269,7 @@ fun LibraryScreen(
                         emptyTitle = "Folder Is Empty",
                         emptySubtitle = "No matching videos found in this folder.",
                         emptyActionLabel = "Rescan",
+                        isScanning = isScanning,
                         onEmptyAction = { onRescanFolder(selectedFolder) },
                         onPlayVideo = { onPlayVideo(it, folderVideos) },
                         onToggleSelectVideo = { v ->
@@ -1479,6 +1487,7 @@ fun LibraryScreen(
                         emptyTitle = "No Videos Found",
                         emptySubtitle = "No matching videos were found on your device.",
                         emptyActionLabel = "Rescan Folders",
+                        isScanning = isScanning,
                         onEmptyAction = onRescanAll,
                         onPlayVideo = { onPlayVideo(it, allVideos) },
                         onToggleSelectVideo = { v ->

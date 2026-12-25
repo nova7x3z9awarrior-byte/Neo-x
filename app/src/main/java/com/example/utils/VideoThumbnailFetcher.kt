@@ -23,8 +23,10 @@ import kotlinx.coroutines.withContext
 
 /**
  * 3-Tier Video Thumbnail Pipeline:
- * - Tier 1 (Zero wait, no semaphore): Disk fallback cache & Android MediaStore OS thumbnail cache.
- * - Tier 2 (Fast system lane, 3 permits, max 2 keyframe tries): Hardware MediaMetadataRetriever.
+ * - Tier 1 (Zero wait, no semaphore): Disk fallback cache & Android MediaStore OS thumbnail cache
+ *   (dark/blank frames rejected so 10-bit HEVC or black-intro thumbnails auto-upgrade to Tier 3).
+ * - Tier 2 (Fast system lane, 3 permits, max 2 keyframe tries): Hardware MediaMetadataRetriever
+ *   seeking 5-10 min into long videos and rejecting black/blank frames.
  * - Tier 3 (Dedicated FFmpeg CPU lane, 2 permits, outside Tier 2): Native FFmpeg extraction
  *   for 10-bit HEVC, HDR/Dolby Vision, AV1, and large MKV files.
  */
@@ -50,24 +52,32 @@ class VideoThumbnailFetcher(
         }
         if (VideoThumbCache.isFailed(uri)) return@withContext null
 
-        // Tier 1b: Instant OS MediaStore cache on API 29+ (never blocked behind slow decoders)
+        // Tier 1b: Instant OS MediaStore cache on API 29+ (reject dark/blank OS frames!)
         loadViaMediaStore(widthPx, heightPx)?.let { mediaStoreBmp ->
             ensureSoftwareBitmap(mediaStoreBmp)?.let { safe ->
-                return@withContext DrawableResult(
-                    drawable = safe.toDrawable(context.resources),
-                    isSampled = true,
-                    dataSource = DataSource.DISK
-                )
+                if (!VideoThumbCache.isMostlyDarkFrame(safe)) {
+                    return@withContext DrawableResult(
+                        drawable = safe.toDrawable(context.resources),
+                        isSampled = true,
+                        dataSource = DataSource.DISK
+                    )
+                } else {
+                    runCatching { safe.recycle() }
+                }
             }
         }
 
-        // Tier 2: Fast MediaMetadataRetriever (max 2 sync-keyframe attempts inside 3-permit semaphore)
+        // Tier 2: Fast MediaMetadataRetriever (max 2 keyframe attempts, rejecting black frames)
         val fastBitmap = THUMB_SEMAPHORE.withPermit {
             VideoThumbCache.readCached(context, uri)?.let { cached ->
                 ensureSoftwareBitmap(cached)?.let { return@withPermit it }
             }
             val retrieved = loadViaRetrieverFast(widthPx, heightPx) ?: return@withPermit null
             val safe = ensureSoftwareBitmap(retrieved) ?: return@withPermit null
+            if (VideoThumbCache.isMostlyDarkFrame(safe)) {
+                runCatching { safe.recycle() }
+                return@withPermit null
+            }
             VideoThumbCache.saveCached(context, uri, safe, notifyUi = false)
             safe
         }
@@ -76,6 +86,14 @@ class VideoThumbnailFetcher(
         val bitmap = fastBitmap
             ?: VideoThumbCache.extractViaFfmpeg(context, uri, widthPx, heightPx)
                 ?.let { ensureSoftwareBitmap(it) }
+                ?.takeIf { bmp ->
+                    if (VideoThumbCache.isMostlyDarkFrame(bmp)) {
+                        runCatching { bmp.recycle() }
+                        false
+                    } else {
+                        true
+                    }
+                }
             ?: run {
                 VideoThumbCache.markFailed(uri)
                 return@withContext null
@@ -135,18 +153,19 @@ class VideoThumbnailFetcher(
 
             val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull() ?: 0L
-            val preferredTimeUs = when {
-                durationMs > 3_000L -> (durationMs / 10L).coerceIn(1_500L, 8_000L) * 1_000L
-                durationMs > 500L -> (durationMs / 3L) * 1_000L
-                else -> 0L
-            }
+            val candidatesMs = VideoThumbCache.pickCandidateTimesMs(durationMs).take(2)
 
-            extractKeyframeFast(retriever, preferredTimeUs, widthPx, heightPx)
-                ?: if (preferredTimeUs > 0L) {
-                    extractKeyframeFast(retriever, 0L, widthPx, heightPx)
+            for (timeMs in candidatesMs) {
+                val frame = extractKeyframeFast(retriever, timeMs * 1_000L, widthPx, heightPx)
+                    ?: continue
+                val soft = ensureSoftwareBitmap(frame) ?: continue
+                if (!VideoThumbCache.isMostlyDarkFrame(soft)) {
+                    return soft
                 } else {
-                    null
+                    runCatching { soft.recycle() }
                 }
+            }
+            null
         } catch (_: Throwable) {
             null
         } finally {

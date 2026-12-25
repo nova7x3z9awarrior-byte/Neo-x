@@ -5,23 +5,32 @@ import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.AttributeSet
 import android.view.SurfaceHolder
+import android.view.ViewGroup
 import com.example.data.vault.VaultContentProvider
 import `is`.xyz.mpv.BaseMPVView
 import `is`.xyz.mpv.MPV
 import `is`.xyz.mpv.MPVNode
 import `is`.xyz.mpv.Utils
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
 class KinoXMpvView @JvmOverloads constructor(
@@ -41,6 +50,7 @@ class KinoXMpvView @JvmOverloads constructor(
     val subtitleText: StateFlow<String> = _subtitleText.asStateFlow()
 
     private val mpvLock = Any()
+    private val pfdLock = Any()
     private var activeVideoPfd: ParcelFileDescriptor? = null
     private var pendingClosePfd: ParcelFileDescriptor? = null
     private val externalSubPfds = mutableListOf<ParcelFileDescriptor>()
@@ -66,6 +76,7 @@ class KinoXMpvView @JvmOverloads constructor(
     private var subtitlesEnabled: Boolean = true
     @Volatile
     private var awaitLoadResultForCurrentFile: Boolean = false
+    private val ignoreNextStopEndEvent = AtomicBoolean(false)
     private var isSurfaceAttached: Boolean = false
     private var lastSurfaceWidth: Int = 0
     private var lastSurfaceHeight: Int = 0
@@ -155,6 +166,138 @@ class KinoXMpvView @JvmOverloads constructor(
                 subPosition = subPos
             )
         }
+    }
+
+    fun isWarmAndReady(): Boolean = isEngineInitialized && !isDestroyed
+
+    fun applyRuntimeSettings(
+        decoder: DecoderMode,
+        speed: Float,
+        pitchCorrection: Boolean,
+        subSize: Int,
+        subPos: Int,
+        subColorHex: String,
+        subBold: Boolean,
+        preferredSubLang: String,
+        subtitleEncoding: String,
+        showSubtitles: Boolean,
+        softwareFallback: Boolean,
+        fastLavcDecode: Boolean
+    ) {
+        initialDecoder = decoder
+        initialSpeed = speed
+        initialPitchCorrection = pitchCorrection
+        initialSubSize = subSize
+        initialSubPos = subPos
+        initialSubColor = subColorHex
+        initialSubBold = subBold
+        initialShowSubtitles = showSubtitles
+        initialPreferredSubLang = preferredSubLang
+        initialSubtitleEncoding = subtitleEncoding
+        initialSoftwareFallback = softwareFallback
+        initialFastLavcDecode = fastLavcDecode
+        subtitlesEnabled = showSubtitles && !preferredSubLang.equals("Off", ignoreCase = true)
+
+        val subCodepage = when (subtitleEncoding.uppercase()) {
+            "WINDOWS-1256" -> "cp1256"
+            "ISO-8859-1" -> "iso-8859-1"
+            else -> "utf-8"
+        }
+        val slangCode = when (preferredSubLang.lowercase()) {
+            "english" -> "eng,en"
+            "urdu" -> "urd,ur"
+            "hindi" -> "hin,hi"
+            "arabic" -> "ara,ar"
+            "spanish" -> "spa,es"
+            "french" -> "fre,fra,fr"
+            else -> ""
+        }
+        withMpv {
+            mpv.setPropertyString("hwdec", decoder.mpvValue)
+            mpv.setPropertyString("hwdec-software-fallback", if (softwareFallback) "yes" else "no")
+            mpv.setPropertyString("vd-lavc-fast", if (fastLavcDecode) "yes" else "no")
+            mpv.setPropertyDouble("speed", speed.coerceIn(0.25f, 4.0f).toDouble())
+            mpv.setPropertyString("audio-pitch-correction", if (pitchCorrection) "yes" else "no")
+            mpv.setPropertyString("sub-codepage", subCodepage)
+            mpv.setPropertyString("slang", slangCode)
+            mpv.setPropertyString("sid", if (!subtitlesEnabled) "no" else "auto")
+            mpv.setPropertyString("sub-bold", if (subBold) "yes" else "no")
+            mpv.setPropertyInt("sub-font-size", subSize.coerceIn(16, 80))
+            mpv.setPropertyInt("sub-pos", subPos.coerceIn(10, 100))
+        }
+        _playbackState.value = PlaybackUiState(
+            isInitialized = isEngineInitialized && !isDestroyed,
+            decoderMode = decoder,
+            speed = speed,
+            audioPitchCorrection = pitchCorrection,
+            subFontSize = subSize,
+            subPosition = subPos
+        )
+    }
+
+    fun prepareForPark(): Boolean {
+        if (!isEngineInitialized || isDestroyed) return false
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            (parent as? ViewGroup)?.removeView(this)
+        }
+        detachSurfaceSafely()
+        lastSurfaceWidth = 0
+        lastSurfaceHeight = 0
+
+        val ok = synchronized(mpvLock) {
+            if (!isEngineInitialized || isDestroyed) return@synchronized false
+            pendingFilePath = null
+            pendingStartSec = 0.0
+            pendingResumeSeekSec = 0.0
+            lastEmittedPosSec = -1.0
+            lastStatsRefreshMs = 0L
+            lastPreviewSeekMs = 0L
+            seekLockUntilMs = 0L
+            awaitLoadResultForCurrentFile = false
+            lastLoadScheme = null
+            runCatching {
+                val wasActive = runCatching { mpv.getPropertyBoolean("idle-active") == false }.getOrDefault(true)
+                mpv.setPropertyBoolean("pause", true)
+                if (wasActive) {
+                    ignoreNextStopEndEvent.set(true)
+                    mpv.command("stop")
+                }
+                mpv.setPropertyString("start", "none")
+                mpv.setPropertyString("loop-file", "no")
+                mpv.setPropertyString("ab-loop-a", "no")
+                mpv.setPropertyString("ab-loop-b", "no")
+                mpv.setPropertyBoolean("mute", false)
+                mpv.setPropertyInt("volume", 100)
+                mpv.setPropertyDouble("audio-delay", 0.0)
+                mpv.setPropertyDouble("sub-delay", 0.0)
+                mpv.setPropertyDouble("sub-speed", 1.0)
+                mpv.setPropertyInt("video-rotate", 0)
+                mpv.setPropertyString("vf", "")
+                mpv.setPropertyString("af", "")
+                mpv.setPropertyString("deinterlace", "no")
+                mpv.setPropertyInt("brightness", 0)
+                mpv.setPropertyInt("contrast", 0)
+                mpv.setPropertyInt("saturation", 0)
+                mpv.setPropertyInt("gamma", 0)
+                mpv.setPropertyDouble("sharpen", 0.0)
+            }.isSuccess
+        }
+        if (!ok) return false
+
+        closeActivePfd()
+        closePendingClosePfd()
+        closeExternalSubPfds()
+        _subtitleText.value = ""
+        _positionSec.value = 0.0
+        _playbackState.value = PlaybackUiState(
+            isInitialized = true,
+            decoderMode = initialDecoder,
+            speed = initialSpeed,
+            audioPitchCorrection = initialPitchCorrection,
+            subFontSize = initialSubSize,
+            subPosition = initialSubPos
+        )
+        return true
     }
 
     override fun initOptions() {
@@ -394,12 +537,8 @@ class KinoXMpvView @JvmOverloads constructor(
         }
     }
 
-    fun loadMedia(
-        uriString: String,
-        startPositionSec: Double = 0.0,
-        startDetachedAudio: Boolean = false
-    ) {
-        if (!isEngineInitialized || isDestroyed) return
+    private fun prepareLoadState(uriString: String, startPositionSec: Double): Boolean {
+        if (!isEngineInitialized || isDestroyed) return false
         _subtitleText.value = ""
         awaitLoadResultForCurrentFile = false
         subtitlesEnabled = initialShowSubtitles && !initialPreferredSubLang.equals("Off", ignoreCase = true)
@@ -414,12 +553,14 @@ class KinoXMpvView @JvmOverloads constructor(
                     errorMessage = "Invalid or empty video path."
                 )
             }
-            return
+            return false
         }
         // Keep previous video PFD alive until the new file starts loading to avoid mid-switch EOF errors
-        closePendingClosePfd()
-        pendingClosePfd = activeVideoPfd
-        activeVideoPfd = null
+        synchronized(pfdLock) {
+            runCatching { pendingClosePfd?.close() }
+            pendingClosePfd = activeVideoPfd
+            activeVideoPfd = null
+        }
         closeExternalSubPfds()
         pendingStartSec = startPositionSec
         pendingResumeSeekSec = 0.0
@@ -444,10 +585,27 @@ class KinoXMpvView @JvmOverloads constructor(
             )
         }
         if (hadAbLoop) clearABRepeat()
+        return true
+    }
 
-        val resolved = resolvePlayablePath(uriString)
+    private fun commitResolvedSource(
+        uriString: String,
+        resolved: ResolvedSource,
+        startDetachedAudio: Boolean
+    ) {
+        if (!isEngineInitialized || isDestroyed || _playbackState.value.activeMediaUri != uriString) {
+            if (resolved is ResolvedSource.Ready) {
+                runCatching { resolved.openedPfd?.close() }
+            }
+            return
+        }
         val targetPath = when (resolved) {
-            is ResolvedSource.Ready -> resolved.path
+            is ResolvedSource.Ready -> {
+                synchronized(pfdLock) {
+                    activeVideoPfd = resolved.openedPfd
+                }
+                resolved.path
+            }
             is ResolvedSource.Failed -> {
                 closePendingClosePfd()
                 _playbackState.update {
@@ -496,8 +654,38 @@ class KinoXMpvView @JvmOverloads constructor(
         }
     }
 
+    fun loadMedia(
+        uriString: String,
+        startPositionSec: Double = 0.0,
+        startDetachedAudio: Boolean = false
+    ) {
+        if (!prepareLoadState(uriString, startPositionSec)) return
+        val resolved = resolvePlayablePath(uriString)
+        commitResolvedSource(uriString, resolved, startDetachedAudio)
+    }
+
+    suspend fun loadMediaAsync(
+        uriString: String,
+        startPositionSec: Double = 0.0,
+        startDetachedAudio: Boolean = false
+    ) {
+        if (!prepareLoadState(uriString, startPositionSec)) return
+        val resolved = withContext(Dispatchers.IO) {
+            resolvePlayablePath(uriString)
+        }
+        try {
+            currentCoroutineContext().ensureActive()
+            commitResolvedSource(uriString, resolved, startDetachedAudio)
+        } catch (ce: CancellationException) {
+            if (resolved is ResolvedSource.Ready) {
+                runCatching { resolved.openedPfd?.close() }
+            }
+            throw ce
+        }
+    }
+
     private sealed class ResolvedSource {
-        data class Ready(val path: String) : ResolvedSource()
+        data class Ready(val path: String, val openedPfd: ParcelFileDescriptor? = null) : ResolvedSource()
         data class Failed(val kind: PlaybackErrorKind, val message: String) : ResolvedSource()
     }
 
@@ -582,8 +770,7 @@ class KinoXMpvView @JvmOverloads constructor(
                     "This video file is empty or corrupted."
                 )
             }
-            activeVideoPfd = pfd
-            return ResolvedSource.Ready("fd://${pfd.fd}")
+            return ResolvedSource.Ready("fd://${pfd.fd}", pfd)
         }
 
         if (isVault) {
@@ -631,8 +818,7 @@ class KinoXMpvView @JvmOverloads constructor(
                     ParcelFileDescriptor.open(diskFile, ParcelFileDescriptor.MODE_READ_ONLY)
                 }.getOrNull()
                 if (directPfd != null) {
-                    activeVideoPfd = directPfd
-                    return ResolvedSource.Ready("fd://${directPfd.fd}")
+                    return ResolvedSource.Ready("fd://${directPfd.fd}", directPfd)
                 }
                 if (diskFile.canRead()) {
                     return ResolvedSource.Ready(diskPath)
@@ -900,7 +1086,9 @@ class KinoXMpvView @JvmOverloads constructor(
         if (!isEngineInitialized || isDestroyed) return false
         val pfd = openReadFd(uri) ?: return false
         if (select) subtitlesEnabled = true
-        externalSubPfds.add(pfd)
+        synchronized(pfdLock) {
+            externalSubPfds.add(pfd)
+        }
         val ok = synchronized(mpvLock) {
             if (!isEngineInitialized || isDestroyed) return@synchronized false
             runCatching { mpv.command("sub-add", "fd://${pfd.fd}", if (select) "select" else "cached") }.isSuccess
@@ -912,7 +1100,9 @@ class KinoXMpvView @JvmOverloads constructor(
     fun addExternalAudio(uri: Uri): Boolean {
         if (!isEngineInitialized || isDestroyed) return false
         val pfd = openReadFd(uri) ?: return false
-        externalAudioPfds.add(pfd)
+        synchronized(pfdLock) {
+            externalAudioPfds.add(pfd)
+        }
         val ok = synchronized(mpvLock) {
             if (!isEngineInitialized || isDestroyed) return@synchronized false
             runCatching { mpv.command("audio-add", "fd://${pfd.fd}", "select") }.isSuccess
@@ -1331,6 +1521,7 @@ class KinoXMpvView @JvmOverloads constructor(
         if (isDestroyed || !isEngineInitialized) return
         when (eventId) {
             MPV.mpvEvent.MPV_EVENT_START_FILE -> {
+                ignoreNextStopEndEvent.set(false)
                 closePendingClosePfd()
                 awaitLoadResultForCurrentFile = true
                 _subtitleText.value = ""
@@ -1405,6 +1596,9 @@ class KinoXMpvView @JvmOverloads constructor(
                         }
                 }.getOrNull()
                 val isStopOrRedirect = endReason == 2 || endReason == 3 || endReason == 5
+                if (endReason == 2 && ignoreNextStopEndEvent.getAndSet(false)) {
+                    return
+                }
                 val failedBeforeLoad = !isStopOrRedirect &&
                     awaitLoadResultForCurrentFile &&
                     !_playbackState.value.isFileLoaded &&
@@ -1458,25 +1652,39 @@ class KinoXMpvView @JvmOverloads constructor(
     }
 
     private fun closeActivePfd() {
-        runCatching { activeVideoPfd?.close() }
-        activeVideoPfd = null
+        val pfd = synchronized(pfdLock) {
+            activeVideoPfd.also { activeVideoPfd = null }
+        }
+        runCatching { pfd?.close() }
     }
 
     private fun closePendingClosePfd() {
-        runCatching { pendingClosePfd?.close() }
-        pendingClosePfd = null
+        val pfd = synchronized(pfdLock) {
+            pendingClosePfd.also { pendingClosePfd = null }
+        }
+        runCatching { pfd?.close() }
     }
 
     private fun closeExternalSubPfds() {
-        externalSubPfds.forEach { pfd -> runCatching { pfd.close() } }
-        externalSubPfds.clear()
-        externalAudioPfds.forEach { pfd -> runCatching { pfd.close() } }
-        externalAudioPfds.clear()
+        val (subs, audios) = synchronized(pfdLock) {
+            val s = externalSubPfds.toList()
+            externalSubPfds.clear()
+            val a = externalAudioPfds.toList()
+            externalAudioPfds.clear()
+            s to a
+        }
+        subs.forEach { pfd -> runCatching { pfd.close() } }
+        audios.forEach { pfd -> runCatching { pfd.close() } }
     }
 
     companion object {
         @Volatile
         private var assetsCopied: Boolean = false
+        private val warmPoolLock = Any()
+        private var warmEngine: KinoXMpvView? = null
+        private var activeEngineCount: Int = 0
+        private var prewarmScheduled: Boolean = false
+
         private const val STATS_THROTTLE_MS = 800L
         private const val POS_UPDATE_DELTA_SEC = 0.20
         private const val SEEK_PREVIEW_THROTTLE_MS = 85L
@@ -1500,6 +1708,162 @@ class KinoXMpvView @JvmOverloads constructor(
                 isDaemon = true
                 start()
             }
+        }
+
+        fun prewarmEngine(context: Context) {
+            val appCtx = context.applicationContext
+            synchronized(warmPoolLock) {
+                if (warmEngine != null || activeEngineCount > 0 || prewarmScheduled) return
+                prewarmScheduled = true
+            }
+            Thread {
+                if (!assetsCopied) {
+                    synchronized(KinoXMpvView::class.java) {
+                        if (!assetsCopied) {
+                            if (runCatching { Utils.copyAssets(appCtx) }.isSuccess) {
+                                assetsCopied = true
+                            }
+                        }
+                    }
+                }
+                Handler(Looper.getMainLooper()).post {
+                    Looper.myQueue().addIdleHandler {
+                        val shouldInit = synchronized(warmPoolLock) {
+                            warmEngine == null && activeEngineCount == 0
+                        }
+                        if (shouldInit) {
+                            val prewarmed = KinoXMpvView(appCtx).apply {
+                                setupAndInitialize(
+                                    decoder = DecoderMode.HW,
+                                    speed = 1.0f,
+                                    pitchCorrection = true,
+                                    subSize = 48,
+                                    subPos = 95,
+                                    subColorHex = "#FFFFFFFF",
+                                    subBold = false
+                                )
+                            }
+                            if (prewarmed.isWarmAndReady()) {
+                                val parked = synchronized(warmPoolLock) {
+                                    if (warmEngine == null && activeEngineCount == 0) {
+                                        warmEngine = prewarmed
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                                if (!parked) prewarmed.releaseEngine()
+                            } else {
+                                prewarmed.releaseEngine()
+                            }
+                        }
+                        false
+                    }
+                }
+            }.apply {
+                name = "kinox-mpv-prewarm"
+                isDaemon = true
+                start()
+            }
+        }
+
+        fun acquireWarmEngine(
+            context: Context,
+            decoder: DecoderMode,
+            speed: Float,
+            pitchCorrection: Boolean,
+            subSize: Int,
+            subPos: Int,
+            subColorHex: String,
+            subBold: Boolean,
+            autoLoadSubtitles: Boolean,
+            preferredSubLang: String,
+            subtitleEncoding: String,
+            showSubtitles: Boolean,
+            softwareFallback: Boolean,
+            fastLavcDecode: Boolean
+        ): KinoXMpvView {
+            val appCtx = context.applicationContext
+            val reused = synchronized(warmPoolLock) {
+                val candidate = warmEngine
+                if (candidate != null && candidate.isWarmAndReady()) {
+                    warmEngine = null
+                    activeEngineCount++
+                    candidate
+                } else {
+                    if (candidate != null) {
+                        warmEngine = null
+                        candidate.releaseEngine()
+                    }
+                    activeEngineCount++
+                    null
+                }
+            }
+            if (reused != null) {
+                reused.applyRuntimeSettings(
+                    decoder = decoder,
+                    speed = speed,
+                    pitchCorrection = pitchCorrection,
+                    subSize = subSize,
+                    subPos = subPos,
+                    subColorHex = subColorHex,
+                    subBold = subBold,
+                    preferredSubLang = preferredSubLang,
+                    subtitleEncoding = subtitleEncoding,
+                    showSubtitles = showSubtitles,
+                    softwareFallback = softwareFallback,
+                    fastLavcDecode = fastLavcDecode
+                )
+                return reused
+            }
+            return KinoXMpvView(appCtx).apply {
+                setupAndInitialize(
+                    decoder = decoder,
+                    speed = speed,
+                    pitchCorrection = pitchCorrection,
+                    subSize = subSize,
+                    subPos = subPos,
+                    subColorHex = subColorHex,
+                    subBold = subBold,
+                    autoLoadSubtitles = autoLoadSubtitles,
+                    preferredSubLang = preferredSubLang,
+                    subtitleEncoding = subtitleEncoding,
+                    showSubtitles = showSubtitles,
+                    softwareFallback = softwareFallback,
+                    fastLavcDecode = fastLavcDecode
+                )
+            }
+        }
+
+        fun parkOrReleaseEngine(view: KinoXMpvView) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                (view.parent as? ViewGroup)?.removeView(view)
+            }
+            val alreadyHasWarm = synchronized(warmPoolLock) {
+                activeEngineCount = (activeEngineCount - 1).coerceAtLeast(0)
+                warmEngine != null
+            }
+            if (!alreadyHasWarm && view.prepareForPark()) {
+                val parked = synchronized(warmPoolLock) {
+                    if (warmEngine == null) {
+                        warmEngine = view
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (!parked) view.releaseEngine()
+            } else {
+                view.releaseEngine()
+            }
+        }
+
+        fun releaseWarmEngine() {
+            val existing = synchronized(warmPoolLock) {
+                prewarmScheduled = false
+                warmEngine.also { warmEngine = null }
+            }
+            existing?.releaseEngine()
         }
     }
 }

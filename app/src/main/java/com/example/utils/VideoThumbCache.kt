@@ -87,14 +87,25 @@ object VideoThumbCache {
         if (VaultContentProvider.isVaultUri(uri, context.packageName)) return null
         val file = getCachedFile(context, uri)
         if (!file.exists() || file.length() <= 256L) return null
-        return runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+        val decoded = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
             ?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+            ?: return null
+        if (isMostlyDarkFrame(decoded)) {
+            runCatching { decoded.recycle() }
+            runCatching { file.delete() }
+            return null
+        }
+        return decoded
     }
 
     fun saveCached(context: Context, uri: Uri, bitmap: Bitmap, notifyUi: Boolean = false): Boolean {
-        clearFailed(uri)
         if (VaultContentProvider.isVaultUri(uri, context.packageName)) return false
         val safeBmp = toSoftwareCopyIfNeeded(bitmap) ?: return false
+        if (isMostlyDarkFrame(safeBmp)) {
+            if (safeBmp !== bitmap) runCatching { safeBmp.recycle() }
+            return false
+        }
+        clearFailed(uri)
         val target = getCachedFile(context, uri)
         val tmp = File(target.parentFile, "${target.name}.tmp")
         val saved = runCatching {
@@ -121,27 +132,82 @@ object VideoThumbCache {
         return saved
     }
 
+    /**
+     * Evaluates the inner content region (ignoring top/bottom cinemascope letterbox bars)
+     * so solid black frames, broken hardware decoder surfaces, and black intro credits are rejected.
+     */
     fun isMostlyDarkFrame(bmp: Bitmap): Boolean {
         if (bmp.isRecycled || bmp.width < 8 || bmp.height < 8) return true
         return runCatching {
             var totalLuma = 0L
+            var maxLuma = 0L
+            var brightSamples = 0
             var samples = 0
-            val cols = 5
-            val rows = 5
-            for (r in 1..rows) {
-                val y = (bmp.height * r) / (rows + 1)
-                for (c in 1..cols) {
-                    val x = (bmp.width * c) / (cols + 1)
+            val cols = 6
+            val rows = 6
+            for (r in 0 until rows) {
+                val yFrac = 0.18f + (0.64f * r / (rows - 1))
+                val y = (bmp.height * yFrac).toInt().coerceIn(0, bmp.height - 1)
+                for (c in 0 until cols) {
+                    val xFrac = 0.15f + (0.70f * c / (cols - 1))
+                    val x = (bmp.width * xFrac).toInt().coerceIn(0, bmp.width - 1)
                     val pixel = bmp.getPixel(x, y)
                     val red = (pixel shr 16) and 0xFF
                     val green = (pixel shr 8) and 0xFF
                     val blue = pixel and 0xFF
-                    totalLuma += (red * 299L + green * 587L + blue * 114L) / 1000L
+                    val luma = (red * 299L + green * 587L + blue * 114L) / 1000L
+                    totalLuma += luma
+                    if (luma > maxLuma) maxLuma = luma
+                    if (luma >= 26L) brightSamples++
                     samples++
                 }
             }
-            samples > 0 && (totalLuma / samples) < 12L
+            if (samples == 0) return@runCatching true
+            val avgLuma = totalLuma / samples
+            (avgLuma < 12L && maxLuma < 32L) || (avgLuma < 8L && brightSamples <= 2)
         }.getOrDefault(false)
+    }
+
+    /**
+     * Picks seek timestamps deep enough to skip black intros/studio logos:
+     * ~6 to 9 minutes into long movies/episodes, scaling proportionally for shorter videos.
+     */
+    fun pickCandidateTimesMs(durationMs: Long): List<Long> {
+        if (durationMs <= 0L) {
+            return listOf(360_000L, 0L)
+        }
+        val maxValidMs = (durationMs - 1_000L).coerceAtLeast(0L)
+        val rawCandidates = when {
+            durationMs >= 25L * 60_000L -> listOf(
+                360_000L,               // 6 minutes (skips 2-min black intros/credits)
+                540_000L,               // 9 minutes
+                (durationMs * 25L) / 100L
+            )
+            durationMs >= 12L * 60_000L -> listOf(
+                minOf(300_000L, (durationMs * 30L) / 100L), // up to 5 minutes
+                (durationMs * 45L) / 100L,
+                (durationMs * 18L) / 100L
+            )
+            durationMs >= 3L * 60_000L -> listOf(
+                maxOf(90_000L, (durationMs * 25L) / 100L),
+                (durationMs * 48L) / 100L,
+                (durationMs * 12L) / 100L
+            )
+            durationMs >= 15_000L -> listOf(
+                (durationMs * 25L) / 100L,
+                (durationMs * 50L) / 100L,
+                2_000L
+            )
+            durationMs > 2_000L -> listOf(
+                durationMs / 3L,
+                (durationMs * 2L) / 3L,
+                0L
+            )
+            else -> listOf(0L)
+        }
+        return rawCandidates
+            .map { it.coerceIn(0L, maxValidMs) }
+            .distinct()
     }
 
     /**
@@ -166,7 +232,7 @@ object VideoThumbCache {
         val targetW = maxWidth.coerceIn(240, 480)
         val targetH = maxHeight.coerceIn(135, 320)
 
-        var bestFrame: Bitmap? = null
+        var brightFrame: Bitmap? = null
         return@withPermit try {
             MediaThumbnailRetriever().use { retriever ->
                 val scheme = uri.scheme.orEmpty().lowercase()
@@ -182,35 +248,36 @@ object VideoThumbCache {
                 }
 
                 val durationMs = runCatching { retriever.durationMillis }.getOrDefault(0L)
-                val primaryTimeUs = when {
-                    durationMs > 3_000L -> (durationMs / 10L).coerceIn(1_500L, 12_000L) * 1_000L
-                    durationMs > 500L -> (durationMs / 3L) * 1_000L
-                    else -> 0L
-                }
+                val candidatesMs = pickCandidateTimesMs(durationMs)
 
-                bestFrame = extractAndScale(retriever, targetW, targetH) {
-                    getFrameAtTime(primaryTimeUs)
-                }
+                for (timeMs in candidatesMs) {
+                    val bmp = extractAndScale(retriever, targetW, targetH) {
+                        getFrameAtTime(timeMs * 1_000L)
+                    } ?: continue
 
-                if (bestFrame == null || isMostlyDarkFrame(bestFrame)) {
-                    val secondaryBmp = if (primaryTimeUs > 0L) {
-                        extractAndScale(retriever, targetW, targetH) { getFrameAtTime(0L) }
+                    if (!isMostlyDarkFrame(bmp)) {
+                        brightFrame = bmp
+                        break
                     } else {
-                        null
-                    } ?: extractAndScale(retriever, targetW, targetH) { getFrameAtIndex(0) }
+                        runCatching { bmp.recycle() }
+                    }
+                }
 
-                    if (secondaryBmp != null) {
-                        if (bestFrame == null || !isMostlyDarkFrame(secondaryBmp)) {
-                            bestFrame?.let { runCatching { it.recycle() } }
-                            bestFrame = secondaryBmp
+                if (brightFrame == null && durationMs <= 0L) {
+                    val idxBmp = extractAndScale(retriever, targetW, targetH) {
+                        getFrameAtIndex(0)
+                    }
+                    if (idxBmp != null) {
+                        if (!isMostlyDarkFrame(idxBmp)) {
+                            brightFrame = idxBmp
                         } else {
-                            runCatching { secondaryBmp.recycle() }
+                            runCatching { idxBmp.recycle() }
                         }
                     }
                 }
             }
 
-            val result = bestFrame
+            val result = brightFrame
             if (result != null && !isVault) {
                 saveCached(appCtx, uri, result, notifyUi = false)
             } else if (result == null) {
@@ -219,7 +286,7 @@ object VideoThumbCache {
             result
         } catch (t: Throwable) {
             Log.w(TAG, "FFmpeg thumbnail extraction failed for $uri", t)
-            bestFrame?.let { runCatching { it.recycle() } }
+            brightFrame?.let { runCatching { it.recycle() } }
             markFailed(uri)
             null
         }
@@ -256,7 +323,6 @@ object VideoThumbCache {
         if (nativeLibsLoaded) return
         synchronized(this) {
             if (nativeLibsLoaded) return
-            // Preload FFmpeg libraries in dependency order before libmediainfo.so loads
             val libs = arrayOf("avutil", "swresample", "avcodec", "avformat", "swscale")
             for (lib in libs) {
                 runCatching { System.loadLibrary(lib) }

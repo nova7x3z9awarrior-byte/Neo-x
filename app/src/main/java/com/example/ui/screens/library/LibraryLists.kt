@@ -124,18 +124,7 @@ internal fun FoldersContent(
 
     if (folders.isEmpty()) {
         if (isScanning) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(color = accentColor, strokeWidth = 3.dp)
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        "Scanning video folders...",
-                        fontFamily = InterFamily,
-                        fontSize = 13.5.sp,
-                        color = palette.inkSecondary
-                    )
-                }
-            }
+            MediaScanningWaveState(accentColor = accentColor)
         } else {
             PlainEmptyPrompt(
                 title = "No Video Folders Found",
@@ -461,6 +450,7 @@ internal fun VideoFlatList(
     emptyTitle: String,
     emptySubtitle: String,
     emptyActionLabel: String,
+    isScanning: Boolean = false,
     onEmptyAction: () -> Unit,
     onPlayVideo: (VideoEntity) -> Unit,
     onToggleSelectVideo: (VideoEntity) -> Unit,
@@ -469,13 +459,17 @@ internal fun VideoFlatList(
 ) {
     val palette = NexaTheme.colors
     if (videos.isEmpty()) {
-        PlainEmptyPrompt(
-            title = emptyTitle,
-            subtitle = emptySubtitle,
-            buttonLabel = emptyActionLabel,
-            accentColor = accentColor,
-            onActionClick = onEmptyAction
-        )
+        if (isScanning) {
+            MediaScanningWaveState(accentColor = accentColor)
+        } else {
+            PlainEmptyPrompt(
+                title = emptyTitle,
+                subtitle = emptySubtitle,
+                buttonLabel = emptyActionLabel,
+                accentColor = accentColor,
+                onActionClick = onEmptyAction
+            )
+        }
         return
     }
 

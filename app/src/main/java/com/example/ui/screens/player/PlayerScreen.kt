@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -21,12 +22,17 @@ import android.os.Process
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
+import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -107,6 +113,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.data.local.BookmarkEntity
 import com.example.data.local.PlaylistWithCount
 import com.example.data.preferences.PlayerSettings
@@ -225,28 +232,30 @@ fun PlayerScreen(
     val maxSystemVolume = remember { audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15 }
 
     val mpvView = remember {
-        KinoXMpvView(context).apply {
-            setupAndInitialize(
-                decoder = settings.defaultDecoder,
-                speed = settings.defaultSpeed,
-                pitchCorrection = settings.audioPitchCorrection,
-                subSize = settings.subtitleFontSize,
-                subPos = settings.subtitlePosition,
-                subColorHex = settings.subtitleColorHex,
-                subBold = settings.subtitleBold,
-                autoLoadSubtitles = settings.autoLoadSubtitles,
-                preferredSubLang = settings.preferredSubLang,
-                subtitleEncoding = settings.subtitleEncoding,
-                showSubtitles = settings.showSubtitlesEnabled,
-                softwareFallback = settings.softwareFallback,
-                fastLavcDecode = settings.fastLavcDecode
-            )
+        KinoXMpvView.acquireWarmEngine(
+            context = context,
+            decoder = settings.defaultDecoder,
+            speed = settings.defaultSpeed,
+            pitchCorrection = settings.audioPitchCorrection,
+            subSize = settings.subtitleFontSize,
+            subPos = settings.subtitlePosition,
+            subColorHex = settings.subtitleColorHex,
+            subBold = settings.subtitleBold,
+            autoLoadSubtitles = settings.autoLoadSubtitles,
+            preferredSubLang = settings.preferredSubLang,
+            subtitleEncoding = settings.subtitleEncoding,
+            showSubtitles = settings.showSubtitlesEnabled,
+            softwareFallback = settings.softwareFallback,
+            fastLavcDecode = settings.fastLavcDecode
+        ).apply {
             setAspectMode(if (settings.rememberAspectRatio) settings.defaultAspectMode else AspectMode.FIT)
         }
     }
     val playbackState by mpvView.playbackState.collectAsStateWithLifecycle()
 
     var osdVisible by remember { mutableStateOf(false) }
+    var showBufferingSpinner by remember(currentVideo.uri) { mutableStateOf(false) }
+    var subtitlePillMessage by remember(currentVideo.uri) { mutableStateOf<String?>(null) }
     var keepOsdOnNextVideoChange by remember { mutableStateOf(false) }
     var isLocked by remember { mutableStateOf(false) }
     var isKidsLock by remember { mutableStateOf(false) }
@@ -380,12 +389,29 @@ fun PlayerScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            val added = mpvView.addExternalSubtitle(uri)
-            if (added) {
-                manualTrackOverrideForUri = true
-                manualSubEnabledOverride = true
+            val docName = runCatching { DocumentFile.fromSingleUri(context, uri)?.name }.getOrNull().orEmpty()
+            val isStyledSub = docName.endsWith(".ass", ignoreCase = true) ||
+                docName.endsWith(".ssa", ignoreCase = true) ||
+                uri.toString().endsWith(".ass", ignoreCase = true) ||
+                uri.toString().endsWith(".ssa", ignoreCase = true)
+            coroutineScope.launch {
+                subtitlePillMessage = context.getString(
+                    if (isStyledSub) R.string.subtitle_caching_fonts_pill else R.string.subtitle_loading_pill
+                )
+                val startedMs = SystemClock.elapsedRealtime()
+                val added = withContext(Dispatchers.IO) {
+                    mpvView.addExternalSubtitle(uri)
+                }
+                if (added) {
+                    manualTrackOverrideForUri = true
+                    manualSubEnabledOverride = true
+                    val remaining = 900L - (SystemClock.elapsedRealtime() - startedMs)
+                    if (remaining > 0L) delay(remaining)
+                } else {
+                    hudState.showBadge("Unable to load subtitle file")
+                }
+                subtitlePillMessage = null
             }
-            hudState.showBadge(if (added) "Subtitle loaded" else "Unable to load subtitle file")
         }
     }
 
@@ -665,7 +691,7 @@ fun PlayerScreen(
             }
             saveCurrentProgress(force = true)
             PlaybackServiceBridge.stop(context)
-            mpvView.releaseEngine()
+            KinoXMpvView.parkOrReleaseEngine(mpvView)
         }
     }
 
@@ -1018,7 +1044,7 @@ fun PlayerScreen(
             }
             ResumeMode.ASK, ResumeMode.NEVER -> 0.0
         }
-        // Apply known orientation before loading media so switching Landscape <-> Portrait rotates directly once
+        // Apply target orientation in parallel so decoding starts immediately with zero stall
         if (!isMinimized && !hasManualOrientationOverride && activity != null) {
             val targetLandscape: Boolean? = when (settings.orientationMode) {
                 VideoOrientationMode.LANDSCAPE -> true
@@ -1030,34 +1056,48 @@ fun PlayerScreen(
                 }
                 else -> null
             }
-            if (targetLandscape != null && lastAppliedLandscape != targetLandscape) {
-                isOrientationSwitching = true
-                mpvView.setPaused(true)
-                lastAppliedLandscape = targetLandscape
-                isLandscapeForced = targetLandscape
-                runCatching {
-                    activity.requestedOrientation = if (targetLandscape) {
-                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                    } else {
-                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            if (targetLandscape != null) {
+                val currentlyLandscape =
+                    context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                if (currentlyLandscape != targetLandscape) {
+                    isOrientationSwitching = true
+                }
+                if (lastAppliedLandscape != targetLandscape) {
+                    lastAppliedLandscape = targetLandscape
+                    isLandscapeForced = targetLandscape
+                    runCatching {
+                        activity.requestedOrientation = if (targetLandscape) {
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        } else {
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                        }
                     }
                 }
-                delay(130L)
             }
         }
         videoScale = 1f
         videoOffset = Offset.Zero
-        mpvView.loadMedia(
-            currentVideo.uri,
-            startPositionSec = startAtSec,
-            startDetachedAudio = isMinimized || audioOnly
-        )
         if (keepOsdOnNextVideoChange) {
             keepOsdOnNextVideoChange = false
             osdVisible = true
             bumpInteraction()
         } else {
             osdVisible = false
+        }
+        mpvView.loadMediaAsync(
+            currentVideo.uri,
+            startPositionSec = startAtSec,
+            startDetachedAudio = isMinimized || audioOnly
+        )
+    }
+
+    // Hide spinner on fast local startup / rotations; only fade it in if buffering exceeds 450ms
+    LaunchedEffect(playbackState.isBuffering, isInPipMode, playbackState.errorMessage) {
+        if (playbackState.isBuffering && !isInPipMode && playbackState.errorMessage.isNullOrBlank()) {
+            delay(450L)
+            showBufferingSpinner = true
+        } else {
+            showBufferingSpinner = false
         }
     }
 
@@ -1272,86 +1312,113 @@ fun PlayerScreen(
             "french" -> listOf(".fr.", ".fre.", ".fra.", "french")
             else -> emptyList()
         }
-        val bestSubUri = withContext(Dispatchers.IO) {
-            val found = mutableListOf<Pair<String, Uri>>()
-            when {
-                videoUri.scheme.equals("file", ignoreCase = true) -> {
-                    val videoFile = videoUri.path?.let(::File)
-                    val parent = videoFile?.parentFile
-                    if (videoFile != null && parent != null && parent.isDirectory) {
-                        val baseName = videoFile.nameWithoutExtension
-                        parent.listFiles()
-                            ?.filter { file ->
-                                file.isFile &&
-                                    file.extension.lowercase() in subExtensions &&
-                                    (file.nameWithoutExtension.equals(baseName, ignoreCase = true) ||
-                                        file.nameWithoutExtension.startsWith("$baseName.", ignoreCase = true))
-                            }
-                            ?.forEach { found.add(it.name to Uri.fromFile(it)) }
-                    }
-                }
-                currentVideo.folderUri?.startsWith("mediastore://") == true ||
-                    videoUri.authority.equals(MediaStore.AUTHORITY, ignoreCase = true) -> {
-                    val diskPath = runCatching {
-                        context.contentResolver.query(
-                            videoUri,
-                            arrayOf(MediaStore.Video.Media.DATA),
-                            null,
-                            null,
-                            null
-                        )?.use { c ->
-                            if (c.moveToFirst()) c.getString(0) else null
-                        }
-                    }.getOrNull()
-                    val videoFile = diskPath?.takeIf { it.isNotBlank() }?.let(::File)
-                    val parent = videoFile?.parentFile
-                    if (videoFile != null && parent != null && parent.isDirectory && parent.canRead()) {
-                        val baseName = videoFile.nameWithoutExtension
-                        parent.listFiles()
-                            ?.filter { file ->
-                                file.isFile &&
-                                    file.extension.lowercase() in subExtensions &&
-                                    (file.nameWithoutExtension.equals(baseName, ignoreCase = true) ||
-                                        file.nameWithoutExtension.startsWith("$baseName.", ignoreCase = true))
-                            }
-                            ?.forEach { found.add(it.name to Uri.fromFile(it)) }
-                    }
-                }
-                currentVideo.folderUri?.startsWith("content://") == true -> {
-                    val folderDoc = runCatching {
-                        DocumentFile.fromTreeUri(context, Uri.parse(currentVideo.folderUri))
-                    }.getOrNull()
-                    if (folderDoc != null && folderDoc.isDirectory) {
-                        val docName = runCatching {
-                            DocumentFile.fromSingleUri(context, videoUri)?.name
-                        }.getOrNull()
-                        val baseName = (docName ?: currentVideo.title).substringBeforeLast('.')
-                        folderDoc.listFiles()
-                            .filter { doc ->
-                                val name = doc.name.orEmpty()
-                                val ext = name.substringAfterLast('.', "").lowercase()
-                                val stem = name.substringBeforeLast('.')
-                                doc.isFile &&
-                                    ext in subExtensions &&
-                                    (stem.equals(baseName, ignoreCase = true) ||
-                                        stem.startsWith("$baseName.", ignoreCase = true))
-                            }
-                            .forEach { found.add(it.name.orEmpty() to it.uri) }
-                    }
-                }
-            }
-            if (found.isEmpty()) null
-            else {
-                found.sortedWith(
-                    compareByDescending<Pair<String, Uri>> { (name, _) ->
-                        val lower = name.lowercase()
-                        langHints.any { hint -> lower.contains(hint) }
-                    }.thenBy { (name, _) -> name.length }
-                ).first().second
+        val slowScanJob = launch {
+            delay(140L)
+            if (subtitlePillMessage == null) {
+                subtitlePillMessage = context.getString(R.string.subtitle_loading_pill)
             }
         }
-        if (bestSubUri != null) {
-            mpvView.addExternalSubtitle(bestSubUri)
+        val bestSubResult = try {
+            withContext(Dispatchers.IO) {
+                val found = mutableListOf<Pair<String, Uri>>()
+                when {
+                    videoUri.scheme.equals("file", ignoreCase = true) -> {
+                        val videoFile = videoUri.path?.let(::File)
+                        val parent = videoFile?.parentFile
+                        if (videoFile != null && parent != null && parent.isDirectory) {
+                            val baseName = videoFile.nameWithoutExtension
+                            parent.listFiles()
+                                ?.filter { file ->
+                                    file.isFile &&
+                                        file.extension.lowercase() in subExtensions &&
+                                        (file.nameWithoutExtension.equals(baseName, ignoreCase = true) ||
+                                            file.nameWithoutExtension.startsWith("$baseName.", ignoreCase = true))
+                                }
+                                ?.forEach { found.add(it.name to Uri.fromFile(it)) }
+                        }
+                    }
+                    currentVideo.folderUri?.startsWith("mediastore://") == true ||
+                        videoUri.authority.equals(MediaStore.AUTHORITY, ignoreCase = true) -> {
+                        val diskPath = runCatching {
+                            context.contentResolver.query(
+                                videoUri,
+                                arrayOf(MediaStore.Video.Media.DATA),
+                                null,
+                                null,
+                                null
+                            )?.use { c ->
+                                if (c.moveToFirst()) c.getString(0) else null
+                            }
+                        }.getOrNull()
+                        val videoFile = diskPath?.takeIf { it.isNotBlank() }?.let(::File)
+                        val parent = videoFile?.parentFile
+                        if (videoFile != null && parent != null && parent.isDirectory && parent.canRead()) {
+                            val baseName = videoFile.nameWithoutExtension
+                            parent.listFiles()
+                                ?.filter { file ->
+                                    file.isFile &&
+                                        file.extension.lowercase() in subExtensions &&
+                                        (file.nameWithoutExtension.equals(baseName, ignoreCase = true) ||
+                                            file.nameWithoutExtension.startsWith("$baseName.", ignoreCase = true))
+                                }
+                                ?.forEach { found.add(it.name to Uri.fromFile(it)) }
+                        }
+                    }
+                    currentVideo.folderUri?.startsWith("content://") == true -> {
+                        val folderDoc = runCatching {
+                            DocumentFile.fromTreeUri(context, Uri.parse(currentVideo.folderUri))
+                        }.getOrNull()
+                        if (folderDoc != null && folderDoc.isDirectory) {
+                            val docName = runCatching {
+                                DocumentFile.fromSingleUri(context, videoUri)?.name
+                            }.getOrNull()
+                            val baseName = (docName ?: currentVideo.title).substringBeforeLast('.')
+                            folderDoc.listFiles()
+                                .filter { doc ->
+                                    val name = doc.name.orEmpty()
+                                    val ext = name.substringAfterLast('.', "").lowercase()
+                                    val stem = name.substringBeforeLast('.')
+                                    doc.isFile &&
+                                        ext in subExtensions &&
+                                        (stem.equals(baseName, ignoreCase = true) ||
+                                            stem.startsWith("$baseName.", ignoreCase = true))
+                                }
+                                .forEach { found.add(it.name.orEmpty() to it.uri) }
+                        }
+                    }
+                }
+                if (found.isEmpty()) null
+                else {
+                    found.sortedWith(
+                        compareByDescending<Pair<String, Uri>> { (name, _) ->
+                            val lower = name.lowercase()
+                            langHints.any { hint -> lower.contains(hint) }
+                        }.thenBy { (name, _) -> name.length }
+                    ).first()
+                }
+            }
+        } finally {
+            slowScanJob.cancel()
+        }
+        if (bestSubResult != null) {
+            val (subName, bestSubUri) = bestSubResult
+            val isStyledSub = subName.endsWith(".ass", ignoreCase = true) ||
+                subName.endsWith(".ssa", ignoreCase = true)
+            subtitlePillMessage = context.getString(
+                if (isStyledSub) R.string.subtitle_caching_fonts_pill else R.string.subtitle_loading_pill
+            )
+            val startedMs = SystemClock.elapsedRealtime()
+            val added = withContext(Dispatchers.IO) {
+                mpvView.addExternalSubtitle(bestSubUri)
+            }
+            if (added) {
+                val remaining = 900L - (SystemClock.elapsedRealtime() - startedMs)
+                if (remaining > 0L) delay(remaining)
+            }
+            subtitlePillMessage = null
+        } else if (subtitlePillMessage != null) {
+            delay(300L)
+            subtitlePillMessage = null
         }
     }
 
@@ -1450,7 +1517,10 @@ fun PlayerScreen(
     ) {
         val isLandscapeScreen = maxWidth >= maxHeight
         AndroidView(
-            factory = { mpvView },
+            factory = {
+                (mpvView.parent as? ViewGroup)?.removeView(mpvView)
+                mpvView
+            },
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
@@ -1565,13 +1635,21 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        if (playbackState.isBuffering && !isInPipMode) {
+        AnimatedVisibility(
+            visible = showBufferingSpinner && !isInPipMode && playbackState.errorMessage.isNullOrBlank(),
+            enter = fadeIn(animationSpec = tween(durationMillis = 180)),
+            exit = fadeOut(animationSpec = tween(durationMillis = 120)),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
             CircularProgressIndicator(
                 color = accentColor,
                 strokeWidth = 3.dp,
-                modifier = Modifier.align(Alignment.Center).size(44.dp)
+                modifier = Modifier
+                    .size(44.dp)
+                    .testTag("player_buffering_spinner")
             )
-        } else if (!playbackState.errorMessage.isNullOrBlank() && !isInPipMode) {
+        }
+        if (!playbackState.errorMessage.isNullOrBlank() && !isInPipMode) {
             val errorTitle = when (playbackState.errorKind) {
                 PlaybackErrorKind.FILE_NOT_FOUND -> "Video Not Found"
                 PlaybackErrorKind.CORRUPT_OR_UNSUPPORTED -> "Cannot Play Video"
@@ -1947,6 +2025,30 @@ fun PlayerScreen(
                     translationY = with(density) { effectiveStartOverTranslationYDp.dp.toPx() }
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 1f)
                 }
+        )
+
+        val subtitlePillBottomPadding by animateDpAsState(
+            targetValue = effectiveBottomLiftDp + if (showStartOverNow) 48.dp else 0.dp,
+            animationSpec = tween(durationMillis = 180),
+            label = "subtitle_pill_bottom_pad"
+        )
+        val showSubtitlePill = !isLocked &&
+            !isInPipMode &&
+            activeSheet == ActivePlayerSheet.NONE &&
+            playbackState.errorMessage.isNullOrBlank()
+        SubtitleStatusFloatingPill(
+            message = if (showSubtitlePill) subtitlePillMessage else null,
+            accentColor = accentColor,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .windowInsetsPadding(
+                    WindowInsets.displayCutout.union(WindowInsets.navigationBarsIgnoringVisibility)
+                        .only(
+                            if (isOsdShowing) WindowInsetsSides.Start
+                            else WindowInsetsSides.Start + WindowInsetsSides.Bottom
+                        )
+                )
+                .padding(start = 14.dp, bottom = subtitlePillBottomPadding)
         )
 
         PlayerSheetHost(

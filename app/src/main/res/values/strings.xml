@@ -17,4 +17,8 @@
     <string name="player_locked">Screen Locked</string>
     <string name="player_unlocked">Screen Unlocked</string>
     <string name="tap_again_to_exit">Tap again to exit</string>
+    <string name="subtitle_loading_pill">Loading subtitles…</string>
+    <string name="subtitle_caching_fonts_pill">Caching subtitle fonts…</string>
+    <string name="scanning_videos_title">Scanning videos…</string>
+    <string name="scanning_media_subtitle">Scanning media…</string>
 </resources>

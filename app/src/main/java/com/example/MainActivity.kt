@@ -172,7 +172,7 @@ class MainActivity : FragmentActivity() {
             navigationBarStyle = SystemBarStyle.auto(Color.Transparent.toArgb(), Color.Transparent.toArgb())
         )
         handleIncomingIntent(intent)
-        com.example.player.KinoXMpvView.prewarmAssets(applicationContext)
+        com.example.player.KinoXMpvView.prewarmEngine(applicationContext)
 
         setContent {
             val context = LocalContext.current
@@ -742,6 +742,13 @@ class MainActivity : FragmentActivity() {
                 viewModel.openExternalUri(dataUri)
             }
         }
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) {
+            com.example.player.KinoXMpvView.releaseWarmEngine()
+        }
+        super.onDestroy()
     }
 
     companion object {

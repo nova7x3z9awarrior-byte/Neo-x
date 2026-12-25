@@ -1,5 +1,13 @@
 package com.example.ui.screens.library
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -41,17 +49,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.player.HomeQuickFilter
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaFolderPermissionIcon
@@ -296,6 +311,190 @@ internal fun PlainEmptyPrompt(
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.sp,
                 color = onAccentColor(accentColor)
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ScanningWaveProgressBar(
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val palette = NexaTheme.colors
+    val transition = rememberInfiniteTransition(label = "top_scan_wave")
+    val waveFraction by transition.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.35f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "top_scan_wave_fraction"
+    )
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(2.5.dp)
+            .testTag("library_scanning_wave_bar")
+    ) {
+        drawRect(color = palette.lineSubtle.copy(alpha = 0.5f))
+        val waveWidth = size.width * 0.44f
+        val center = size.width * waveFraction
+        val startX = center - waveWidth / 2f
+        val endX = center + waveWidth / 2f
+        drawRect(
+            brush = Brush.horizontalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    accentColor.copy(alpha = 0.45f),
+                    accentColor,
+                    accentColor.copy(alpha = 0.45f),
+                    Color.Transparent
+                ),
+                startX = startX,
+                endX = endX
+            )
+        )
+    }
+}
+
+@Composable
+internal fun MediaScanningWaveState(
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val palette = NexaTheme.colors
+    val transition = rememberInfiniteTransition(label = "center_media_scan_wave")
+    val waveProgress by transition.animateFloat(
+        initialValue = -0.4f,
+        targetValue = 1.4f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1350, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "center_wave_progress"
+    )
+    val cardHighlightColor = if (palette.isDark) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        Color.White.copy(alpha = 0.45f)
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 32.dp)
+            .testTag("media_scanning_wave_state"),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(62.dp)
+                .clip(RoundedCornerShape(17.dp))
+                .background(palette.surfaceElevated)
+                .border(1.dp, palette.borderPopover, RoundedCornerShape(17.dp))
+                .drawWithContent {
+                    drawContent()
+                    val band = size.width * 0.85f
+                    val x = size.width * waveProgress
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                accentColor.copy(alpha = 0.12f),
+                                cardHighlightColor,
+                                accentColor.copy(alpha = 0.12f),
+                                Color.Transparent
+                            ),
+                            start = Offset(x - band, 0f),
+                            end = Offset(x + band, size.height * 0.45f)
+                        )
+                    )
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            NexaSearchIcon(
+                tint = palette.inkSilver,
+                modifier = Modifier.size(26.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        val titleShimmerStart = 320f * (waveProgress - 0.35f)
+        val titleShimmerEnd = 320f * (waveProgress + 0.35f)
+        Text(
+            text = stringResource(R.string.scanning_videos_title),
+            style = TextStyle(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        palette.inkPrimary.copy(alpha = 0.72f),
+                        palette.inkPrimary,
+                        palette.inkPrimary.copy(alpha = 0.72f)
+                    ),
+                    startX = titleShimmerStart,
+                    endX = titleShimmerEnd.coerceAtLeast(titleShimmerStart + 1f)
+                ),
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp
+            ),
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(modifier = Modifier.height(5.dp))
+
+        Text(
+            text = stringResource(R.string.scanning_media_subtitle),
+            style = TextStyle(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        palette.inkSecondary.copy(alpha = 0.65f),
+                        accentColor.copy(alpha = 0.92f),
+                        palette.inkSecondary.copy(alpha = 0.65f)
+                    ),
+                    startX = titleShimmerStart,
+                    endX = titleShimmerEnd.coerceAtLeast(titleShimmerStart + 1f)
+                ),
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp
+            ),
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Canvas(
+            modifier = Modifier
+                .width(152.dp)
+                .height(4.dp)
+                .clip(RoundedCornerShape(50))
+        ) {
+            val radius = CornerRadius(size.height / 2f, size.height / 2f)
+            drawRoundRect(
+                color = palette.surfaceElevated,
+                cornerRadius = radius,
+                size = Size(size.width, size.height)
+            )
+            val segWidth = size.width * 0.48f
+            val center = size.width * waveProgress
+            drawRoundRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        accentColor.copy(alpha = 0.45f),
+                        accentColor,
+                        accentColor.copy(alpha = 0.45f),
+                        Color.Transparent
+                    ),
+                    startX = center - segWidth / 2f,
+                    endX = center + segWidth / 2f
+                ),
+                cornerRadius = radius,
+                size = Size(size.width, size.height)
             )
         }
     }
