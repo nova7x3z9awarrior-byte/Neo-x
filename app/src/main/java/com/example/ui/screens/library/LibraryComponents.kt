@@ -426,7 +426,7 @@ internal fun MediaScanningWaveState(
         val titleShimmerStart = 320f * (waveProgress - 0.35f)
         val titleShimmerEnd = 320f * (waveProgress + 0.35f)
         Text(
-            text = stringResource(R.string.scanning_videos_title),
+            text = stringResource(R.string.scanning_media_subtitle),
             style = TextStyle(
                 brush = Brush.horizontalGradient(
                     colors = listOf(
@@ -440,27 +440,6 @@ internal fun MediaScanningWaveState(
                 fontFamily = InterFamily,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 16.sp
-            ),
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(modifier = Modifier.height(5.dp))
-
-        Text(
-            text = stringResource(R.string.scanning_media_subtitle),
-            style = TextStyle(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(
-                        palette.inkSecondary.copy(alpha = 0.65f),
-                        accentColor.copy(alpha = 0.92f),
-                        palette.inkSecondary.copy(alpha = 0.65f)
-                    ),
-                    startX = titleShimmerStart,
-                    endX = titleShimmerEnd.coerceAtLeast(titleShimmerStart + 1f)
-                ),
-                fontFamily = InterFamily,
-                fontWeight = FontWeight.Medium,
-                fontSize = 13.sp
             ),
             textAlign = TextAlign.Center
         )
