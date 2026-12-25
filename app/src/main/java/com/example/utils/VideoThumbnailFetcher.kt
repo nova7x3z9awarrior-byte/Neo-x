@@ -35,14 +35,36 @@ class VideoThumbnailFetcher(
             val widthPx = (options.size.width as? Dimension.Pixels)?.px?.coerceIn(240, 640) ?: 360
             val heightPx = (options.size.height as? Dimension.Pixels)?.px?.coerceIn(135, 360) ?: 240
 
-            val raw = loadViaMediaStore(widthPx, heightPx)
-                ?: loadViaRetriever(widthPx, heightPx, useFileDescriptor = false)
-                ?: (if (uri.scheme.equals("content", ignoreCase = true)) {
-                    loadViaRetriever(widthPx, heightPx, useFileDescriptor = true)
-                } else null)
+            // 1. Check persistent fallback cache first (instant load for previously decoded 10-bit/HDR/MKV files)
+            VideoThumbCache.readCached(context, uri)?.let { cached ->
+                return@withContext DrawableResult(
+                    drawable = cached.toDrawable(context.resources),
+                    isSampled = true,
+                    dataSource = DataSource.DISK
+                )
+            }
+
+            // 2. Try fast OS-cached MediaStore thumbnail
+            val fromMediaStore = loadViaMediaStore(widthPx, heightPx)
+            val fromRetriever = if (fromMediaStore == null) {
+                loadViaRetriever(widthPx, heightPx, useFileDescriptor = false)
+                    ?: (if (uri.scheme.equals("content", ignoreCase = true)) {
+                        loadViaRetriever(widthPx, heightPx, useFileDescriptor = true)
+                    } else null)
+            } else null
+
+            // 3. Fallback to headless libmpv/FFmpeg software decoder for 10-bit HEVC, HDR, Dolby Vision & heavy MKVs
+            val raw = fromMediaStore
+                ?: fromRetriever
+                ?: VideoThumbCache.extractViaMpv(context, uri, widthPx, heightPx)
                 ?: return@withContext null
 
             val bitmap = ensureSoftwareBitmap(raw) ?: return@withContext null
+
+            // Persist non-MediaStore frames so heavy videos never re-decode on future launches
+            if (fromMediaStore == null && fromRetriever != null) {
+                VideoThumbCache.saveCached(context, uri, bitmap, notifyUi = false)
+            }
 
             DrawableResult(
                 drawable = bitmap.toDrawable(context.resources),

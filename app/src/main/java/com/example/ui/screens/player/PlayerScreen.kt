@@ -1061,6 +1061,40 @@ fun PlayerScreen(
         }
     }
 
+    // Save a crisp playback frame into the persistent fallback thumbnail cache if missing
+    LaunchedEffect(
+        currentVideo.uri,
+        playbackState.isFileLoaded,
+        playbackState.activeMediaUri,
+        playbackState.isPaused,
+        isVaultItem,
+        isMinimized,
+        audioOnly,
+        isInPipMode
+    ) {
+        if (isVaultItem || isMinimized || audioOnly || isInPipMode) return@LaunchedEffect
+        if (!playbackState.isFileLoaded || playbackState.activeMediaUri != currentVideo.uri) return@LaunchedEffect
+        if (playbackState.isPaused) return@LaunchedEffect
+        val parsed = runCatching { Uri.parse(currentVideo.uri) }.getOrNull() ?: return@LaunchedEffect
+        val scheme = parsed.scheme.orEmpty().lowercase()
+        if (scheme != "content" && scheme != "file") return@LaunchedEffect
+        val alreadyCached = withContext(Dispatchers.IO) {
+            com.example.utils.VideoThumbCache.hasCached(context, parsed)
+        }
+        if (alreadyCached) return@LaunchedEffect
+        delay(1800L)
+        withContext(Dispatchers.IO) {
+            val bmp = mpvView.captureFrame(360) ?: return@withContext
+            try {
+                if (!com.example.utils.VideoThumbCache.isMostlyDarkFrame(bmp)) {
+                    com.example.utils.VideoThumbCache.saveCached(context, parsed, bmp, notifyUi = true)
+                }
+            } finally {
+                runCatching { bmp.recycle() }
+            }
+        }
+    }
+
     LaunchedEffect(
         isOrientationSwitching,
         playbackState.isFileLoaded,

@@ -606,6 +606,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { imageLoader.diskCache?.clear() }
             val app = getApplication<Application>()
             runCatching { File(app.cacheDir, "video_thumbs").deleteRecursively() }
+            runCatching { com.example.utils.VideoThumbCache.clear(app) }
             runCatching { File(app.cacheDir, "mpv_cache").deleteRecursively() }
         }
     }

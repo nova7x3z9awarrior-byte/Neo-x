@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -64,6 +65,8 @@ import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.utils.VideoThumbCache
 import com.example.data.local.FolderEntity
 import com.example.data.local.PlaylistWithCount
 import com.example.data.local.VideoEntity
@@ -604,17 +607,21 @@ private fun VideoFlatRow(
             if (folderName.isNotEmpty()) add(folderName)
         }.joinToString(" • ")
     }
-    val thumbRequest = remember(video.uri) {
+    val updatedThumbMap by VideoThumbCache.updatedUris.collectAsStateWithLifecycle()
+    val thumbVersion = updatedThumbMap[video.uri] ?: 0
+    val thumbRequest = remember(video.uri, thumbVersion) {
+        val cacheKey = if (thumbVersion > 0) "${video.uri}#v$thumbVersion" else video.uri
         ImageRequest.Builder(context)
             .data(parsedUri)
-            .memoryCacheKey(video.uri)
-            .diskCacheKey(video.uri)
+            .memoryCacheKey(cacheKey)
+            .diskCacheKey(cacheKey)
             .size(320, 180)
             .precision(Precision.INEXACT)
             .allowHardware(false)
             .crossfade(false)
             .build()
     }
+    var thumbLoaded by remember(video.uri, thumbVersion) { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
@@ -637,11 +644,23 @@ private fun VideoFlatRow(
                 .background(palette.thumbBg)
                 .border(1.dp, palette.borderPopover, VideoThumbShape)
         ) {
+            if (!thumbLoaded) {
+                Icon(
+                    imageVector = Icons.Rounded.Movie,
+                    contentDescription = null,
+                    tint = palette.inkSecondary.copy(alpha = 0.35f),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(24.dp)
+                )
+            }
             AsyncImage(
                 model = thumbRequest,
                 imageLoader = imageLoader,
                 contentDescription = video.title,
                 contentScale = ContentScale.Crop,
+                onSuccess = { thumbLoaded = true },
+                onError = { thumbLoaded = false },
                 modifier = Modifier.fillMaxSize()
             )
             if (isNew) {
