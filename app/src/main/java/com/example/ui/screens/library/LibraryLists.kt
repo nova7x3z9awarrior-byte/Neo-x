@@ -450,7 +450,6 @@ internal fun VideoFlatList(
     emptyTitle: String,
     emptySubtitle: String,
     emptyActionLabel: String,
-    isScanning: Boolean = false,
     onEmptyAction: () -> Unit,
     onPlayVideo: (VideoEntity) -> Unit,
     onToggleSelectVideo: (VideoEntity) -> Unit,
@@ -459,17 +458,13 @@ internal fun VideoFlatList(
 ) {
     val palette = NexaTheme.colors
     if (videos.isEmpty()) {
-        if (isScanning) {
-            MediaScanningWaveState(accentColor = accentColor)
-        } else {
-            PlainEmptyPrompt(
-                title = emptyTitle,
-                subtitle = emptySubtitle,
-                buttonLabel = emptyActionLabel,
-                accentColor = accentColor,
-                onActionClick = onEmptyAction
-            )
-        }
+        PlainEmptyPrompt(
+            title = emptyTitle,
+            subtitle = emptySubtitle,
+            buttonLabel = emptyActionLabel,
+            accentColor = accentColor,
+            onActionClick = onEmptyAction
+        )
         return
     }
 

@@ -41,7 +41,6 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -451,61 +450,6 @@ internal fun StartOverFloatingPill(
                 contentDescription = "Dismiss",
                 tint = InkPrimary,
                 modifier = Modifier.size(16.dp)
-            )
-        }
-    }
-}
-
-/**
- * Floating pill shown when external subtitles or ASS/SSA fonts load/cache in the background
- * after video playback begins. Matches StartOverFloatingPill visual language.
- */
-@Composable
-internal fun SubtitleStatusFloatingPill(
-    message: String?,
-    accentColor: Color,
-    modifier: Modifier = Modifier
-) {
-    var lastMessage by remember { mutableStateOf("") }
-    if (!message.isNullOrBlank()) {
-        lastMessage = message
-    }
-    AnimatedVisibility(
-        visible = !message.isNullOrBlank(),
-        enter = fadeIn(animationSpec = tween(durationMillis = 180)) +
-            scaleIn(
-                initialScale = 0.92f,
-                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
-            ),
-        exit = fadeOut(animationSpec = tween(durationMillis = 160)) +
-            scaleOut(
-                targetScale = 0.94f,
-                animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)
-            ),
-        modifier = modifier
-    ) {
-        Row(
-            modifier = Modifier
-                .height(40.dp)
-                .clip(RoundedCornerShape(50))
-                .background(SurfaceCarbon.copy(alpha = 0.95f))
-                .border(1.dp, SurfaceBorder, RoundedCornerShape(50))
-                .padding(horizontal = 14.dp)
-                .testTag("subtitle_status_floating_pill"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            CircularProgressIndicator(
-                color = accentColor,
-                strokeWidth = 2.dp,
-                modifier = Modifier.size(15.dp)
-            )
-            Text(
-                text = lastMessage,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                color = InkPrimary,
-                maxLines = 1,
-                softWrap = false
             )
         }
     }

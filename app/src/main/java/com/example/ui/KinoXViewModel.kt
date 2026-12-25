@@ -53,7 +53,6 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Immutable
 data class ActivePlaybackQueue(
@@ -481,36 +480,10 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
                 scanDeviceFolders()
             } else if (!wasGranted || !hasCompletedInitialScan) {
                 hasCompletedInitialScan = true
-                runInitialScan()
+                silentScanIfNeeded(minIntervalMs = 0L)
             }
         } else {
             unregisterMediaObserver()
-        }
-    }
-
-    private fun runInitialScan() {
-        if (!_hasMediaPermission.value || _isScanning.value || isSilentScanning) return
-        viewModelScope.launch {
-            val hasCachedLibrary = withContext(Dispatchers.IO) {
-                database.kinoXDao().getFoldersOnce().isNotEmpty() ||
-                    database.kinoXDao().getAllVideosOnce().isNotEmpty()
-            }
-            if (!hasCachedLibrary) {
-                _isScanning.value = true
-                lastSilentScanMs = SystemClock.elapsedRealtime()
-                val startedAt = SystemClock.elapsedRealtime()
-                try {
-                    runCatching { repository.scanDeviceMediaStore() }
-                    val elapsed = SystemClock.elapsedRealtime() - startedAt
-                    if (elapsed < 850L) {
-                        delay(850L - elapsed)
-                    }
-                } finally {
-                    _isScanning.value = false
-                }
-            } else {
-                silentScanIfNeeded(minIntervalMs = 0L)
-            }
         }
     }
 
