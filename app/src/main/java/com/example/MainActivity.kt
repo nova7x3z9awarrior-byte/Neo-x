@@ -340,10 +340,10 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            LaunchedEffect(needsAppGate, biometricAvailable) {
+            LaunchedEffect(needsAppGate, biometricAvailable, appLockLockoutRemainingMs) {
                 if (needsAppGate) {
                     viewModel.refreshAppLockLockout()
-                    if (biometricAvailable) {
+                    if (biometricAvailable && appLockLockoutRemainingMs <= 0L) {
                         BiometricHelper.promptBiometric(
                             activity = this@MainActivity,
                             title = "Unlock KinoX",
@@ -388,8 +388,12 @@ class MainActivity : FragmentActivity() {
                     val useDarkBars = isPlayerFullscreen || isDark
                     val barBg = if (isPlayerFullscreen) ObsidianBg else palette.bgPlain
                     window.setBackgroundDrawable(ColorDrawable(barBg.toArgb()))
-                    window.statusBarColor = android.graphics.Color.TRANSPARENT
-                    window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                        @Suppress("DEPRECATION")
+                        window.statusBarColor = android.graphics.Color.TRANSPARENT
+                        @Suppress("DEPRECATION")
+                        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                    }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         window.isNavigationBarContrastEnforced = false
                         window.isStatusBarContrastEnforced = false
@@ -1339,6 +1343,7 @@ private fun MainShell(
                     accentColor = accentColor,
                     viewModel = viewModel,
                     onClearThumbCaches = { viewModel.clearThumbnailCaches(sharedVideoImageLoader) },
+                    onSuppressNextAutoLock = onSuppressNextAutoLock,
                     onBack = { navController.popBackStack() }
                 )
             }

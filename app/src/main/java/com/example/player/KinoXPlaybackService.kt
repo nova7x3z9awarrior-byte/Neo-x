@@ -98,8 +98,10 @@ class KinoXPlaybackService : Service() {
             stopPlaybackService()
             return START_NOT_STICKY
         }
-        lastRenderedState = current
-        updateSessionAndNotification(current)
+        if (lastRenderedState != current) {
+            lastRenderedState = current
+            updateSessionAndNotification(current)
+        }
         return START_NOT_STICKY
     }
 

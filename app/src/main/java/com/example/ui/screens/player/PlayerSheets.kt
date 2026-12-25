@@ -742,7 +742,7 @@ internal fun OverlayStepperRow(
         )
         Box(
             modifier = Modifier
-                .size(40.dp)
+                .size(48.dp)
                 .clickable(onClick = onMinus),
             contentAlignment = Alignment.Center
         ) {
@@ -784,7 +784,7 @@ internal fun OverlayStepperRow(
         }
         Box(
             modifier = Modifier
-                .size(40.dp)
+                .size(48.dp)
                 .clickable(onClick = onPlus),
             contentAlignment = Alignment.Center
         ) {
@@ -860,7 +860,7 @@ internal fun SheetChip(
 ) {
     Box(
         modifier = modifier
-            .height(height)
+            .heightIn(min = maxOf(height, 48.dp))
             .clip(RoundedCornerShape(cornerRadius))
             .background(if (selected) accentColor else SurfaceElevated)
             .border(1.dp, if (selected) accentColor else SurfaceBorder, RoundedCornerShape(cornerRadius))

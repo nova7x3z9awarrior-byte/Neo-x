@@ -380,6 +380,10 @@ fun PlayerScreen(
     ) { uri ->
         if (uri != null) {
             val added = mpvView.addExternalSubtitle(uri)
+            if (added) {
+                manualTrackOverrideForUri = true
+                manualSubEnabledOverride = true
+            }
             hudState.showBadge(if (added) "Subtitle loaded" else "Unable to load subtitle file")
         }
     }
@@ -600,7 +604,23 @@ fun PlayerScreen(
     BackHandler(enabled = !isMinimized) {
         when {
             showPipPermissionDialog -> showPipPermissionDialog = false
-            activeSheet != ActivePlayerSheet.NONE -> activeSheet = ActivePlayerSheet.NONE
+            activeSheet != ActivePlayerSheet.NONE -> {
+                if (activeSheet == ActivePlayerSheet.PICTURE_ROTATE) {
+                    picBrightness = settings.picBrightness
+                    picContrast = settings.picContrast
+                    picSaturation = settings.picSaturation
+                    picGamma = settings.picGamma
+                    picSharpness = settings.picSharpness
+                    mpvView.setPictureFilters(
+                        settings.picBrightness,
+                        settings.picContrast,
+                        settings.picSaturation,
+                        settings.picGamma,
+                        settings.picSharpness
+                    )
+                }
+                activeSheet = ActivePlayerSheet.NONE
+            }
             isLocked -> {
                 showUnlockButton = true
                 bumpInteraction()
@@ -849,29 +869,26 @@ fun PlayerScreen(
         isVaultItem
     ) {
         if (shouldRunPlaybackService) {
-            fun syncNotificationNow() {
+            fun buildNotificationState(): MediaNotificationState {
                 val posMs = (mpvView.positionSec.value * 1000.0).toLong().coerceAtLeast(0L)
                 val durMs = (playbackState.durationSec * 1000.0).toLong()
                     .takeIf { it > 0L } ?: currentVideo.durationMs.coerceAtLeast(0L)
-                PlaybackServiceBridge.syncState(
-                    context = context,
-                    newState = MediaNotificationState(
-                        active = true,
-                        title = currentVideo.title,
-                        isPlaying = !playbackState.isPaused && !playbackState.isCompleted,
-                        hasPrevious = queue.hasPrevious,
-                        hasNext = queue.hasNext,
-                        isVaultVideo = isVaultItem,
-                        positionMs = posMs,
-                        durationMs = durMs,
-                        speed = playbackState.speed
-                    )
+                return MediaNotificationState(
+                    active = true,
+                    title = currentVideo.title,
+                    isPlaying = !playbackState.isPaused && !playbackState.isCompleted,
+                    hasPrevious = queue.hasPrevious,
+                    hasNext = queue.hasNext,
+                    isVaultVideo = isVaultItem,
+                    positionMs = posMs,
+                    durationMs = durMs,
+                    speed = playbackState.speed
                 )
             }
-            syncNotificationNow()
+            PlaybackServiceBridge.syncState(context = context, newState = buildNotificationState())
             while (!playbackState.isPaused && !playbackState.isCompleted) {
                 delay(1500L)
-                syncNotificationNow()
+                PlaybackServiceBridge.updateProgress(buildNotificationState())
             }
         } else if (KinoXPlaybackService.isRunning || PlaybackServiceBridge.state.value.active) {
             PlaybackServiceBridge.stop(context)
@@ -953,8 +970,12 @@ fun PlayerScreen(
         ) {
             applyWindowBrightness(currentBrightness)
         }
-        window.statusBarColor = android.graphics.Color.TRANSPARENT
-        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            @Suppress("DEPRECATION")
+            window.statusBarColor = android.graphics.Color.TRANSPARENT
+            @Suppress("DEPRECATION")
+            window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
             window.isStatusBarContrastEnforced = false
@@ -1195,6 +1216,10 @@ fun PlayerScreen(
             !playbackState.isFileLoaded ||
             autoLoadedSubForUri
         ) {
+            return@LaunchedEffect
+        }
+        if (manualTrackOverrideForUri || onGetSavedSubtitleTrackId(currentVideo.uri) == -1) {
+            autoLoadedSubForUri = true
             return@LaunchedEffect
         }
         autoLoadedSubForUri = true
@@ -1474,8 +1499,10 @@ fun PlayerScreen(
         // and smart HUD lift clearance that returns cleanly to resting position when HUD hides.
         val hasAnySubTrack = playbackState.tracks.any { it.type == "sub" }
         val hasSelectedSubTrack = playbackState.tracks.any { it.type == "sub" && it.isSelected }
-        val allowSubtitlesDisplay = settings.showSubtitlesEnabled &&
-            !settings.preferredSubLang.equals("Off", ignoreCase = true)
+        val allowSubtitlesDisplay = manualSubEnabledOverride ?: (
+            settings.showSubtitlesEnabled &&
+                !settings.preferredSubLang.equals("Off", ignoreCase = true)
+        )
         SubtitleOverlay(
             subtitleTextFlow = mpvView.subtitleText,
             settings = settings,
@@ -1741,6 +1768,7 @@ fun PlayerScreen(
                 val nextLandscape = if (hasManualOrientationOverride) !isLandscapeForced else !isLandscapeScreen
                 hasManualOrientationOverride = true
                 isLandscapeForced = nextLandscape
+                lastAppliedLandscape = nextLandscape
                 activity?.requestedOrientation = if (nextLandscape) {
                     ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 } else {
@@ -1908,6 +1936,20 @@ fun PlayerScreen(
             bookmarks = bookmarks,
             playlists = playlists,
             onDismiss = {
+                if (activeSheet == ActivePlayerSheet.PICTURE_ROTATE) {
+                    picBrightness = settings.picBrightness
+                    picContrast = settings.picContrast
+                    picSaturation = settings.picSaturation
+                    picGamma = settings.picGamma
+                    picSharpness = settings.picSharpness
+                    mpvView.setPictureFilters(
+                        settings.picBrightness,
+                        settings.picContrast,
+                        settings.picSaturation,
+                        settings.picGamma,
+                        settings.picSharpness
+                    )
+                }
                 activeSheet = ActivePlayerSheet.NONE
                 bumpInteraction()
             },
@@ -1985,6 +2027,7 @@ fun PlayerScreen(
             },
             onSelectSubtitleTrack = { id ->
                 manualTrackOverrideForUri = true
+                manualSubEnabledOverride = id != -1
                 mpvView.selectSubtitleTrack(id)
                 if (!isVaultItem) onSaveSubtitleTrackId(currentVideo.uri, id)
             },

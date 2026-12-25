@@ -34,6 +34,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
@@ -75,6 +76,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -180,6 +183,14 @@ fun PrivateVaultScreen(
     var showRecoveryKeyDialog by remember { mutableStateOf(false) }
     var confirmBulkDelete by remember { mutableStateOf(false) }
     var autoPromptedBio by remember { mutableStateOf(false) }
+    var isExiting by remember { mutableStateOf(false) }
+
+    val exitVault: () -> Unit = {
+        if (!isExiting) {
+            isExiting = true
+            onBack()
+        }
+    }
 
     if (!showLibraryPickerSheet) {
         when {
@@ -190,14 +201,21 @@ fun PrivateVaultScreen(
                 searchExpanded = false
                 onSearchQueryChange("")
             }
-            else -> BackHandler { onBack() }
+            else -> BackHandler { exitVault() }
         }
     }
 
-    // Auto-prompt biometric when opening locked Vault with biometric enabled
-    LaunchedEffect(hasVaultPin, isVaultLocked, vaultBiometricEnabled, biometricAvailable) {
+    // Auto-prompt biometric when opening locked Vault with biometric enabled (never while exiting or locked out)
+    LaunchedEffect(hasVaultPin, isVaultLocked, vaultBiometricEnabled, biometricAvailable, lockoutRemainingMs, isExiting) {
         onRefreshLockout()
-        if (hasVaultPin && isVaultLocked && vaultBiometricEnabled && biometricAvailable && !autoPromptedBio) {
+        if (!isExiting &&
+            hasVaultPin &&
+            isVaultLocked &&
+            vaultBiometricEnabled &&
+            biometricAvailable &&
+            lockoutRemainingMs <= 0L &&
+            !autoPromptedBio
+        ) {
             autoPromptedBio = true
             fragActivity?.let { act ->
                 BiometricHelper.promptBiometric(
@@ -209,9 +227,6 @@ fun PrivateVaultScreen(
                     onCancelOrError = { err -> if (err != null) onPickerError(err) }
                 )
             }
-        }
-        if (!isVaultLocked) {
-            autoPromptedBio = false
         }
     }
 
@@ -249,7 +264,7 @@ fun PrivateVaultScreen(
             ) {
                 IconButton(
                     onClick = {
-                        if (selActive) selectedIds = emptySet() else onBack()
+                        if (selActive) selectedIds = emptySet() else exitVault()
                     },
                     modifier = Modifier.testTag(if (selActive) "vault_clear_selection" else "vault_back_button")
                 ) {
@@ -1265,6 +1280,8 @@ private fun RecoveryKeyDialog(
                     },
                     label = { Text("New recovery key", fontFamily = InterFamily) },
                     singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = accentColor,
                         unfocusedBorderColor = palette.borderPopover,
@@ -1331,6 +1348,8 @@ private fun ChangePinDialog(
                     label = { Text("Current 4-digit PIN", fontFamily = InterFamily) },
                     singleLine = true,
                     isError = !displayError.isNullOrBlank(),
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = accentColor,
                         unfocusedBorderColor = palette.borderPopover,
@@ -1349,6 +1368,8 @@ private fun ChangePinDialog(
                     },
                     label = { Text("New 4-digit PIN", fontFamily = InterFamily) },
                     singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = accentColor,
                         unfocusedBorderColor = palette.borderPopover,
@@ -1432,6 +1453,8 @@ private fun DecoyPinDialog(
                     label = { Text("Current Vault PIN", fontFamily = InterFamily) },
                     singleLine = true,
                     isError = !displayError.isNullOrBlank(),
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = accentColor,
                         unfocusedBorderColor = palette.borderPopover,
@@ -1450,6 +1473,8 @@ private fun DecoyPinDialog(
                     },
                     label = { Text(if (hasDecoyPin) "New Decoy PIN (optional to remove)" else "4-digit Decoy PIN", fontFamily = InterFamily) },
                     singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = accentColor,
                         unfocusedBorderColor = palette.borderPopover,

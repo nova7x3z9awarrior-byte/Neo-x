@@ -51,7 +51,7 @@ class MediaRepository(
     fun observeVideosForPlaylist(playlistId: Long): Flow<List<VideoEntity>> =
         dao.observeVideosForPlaylist(playlistId)
 
-    suspend fun scanDeviceMediaStore(): Int = withContext(Dispatchers.IO) {
+    suspend fun scanDeviceMediaStore(pruneStale: Boolean = true): Int = withContext(Dispatchers.IO) {
         scanMutex.withLock {
             val existingVideosByUri = dao.getAllVideosOnce().associateBy { it.uri }
             val existingFoldersByUri = dao.getFoldersOnce().associateBy { it.treeUri }
@@ -73,9 +73,11 @@ class MediaRepository(
             val nextMediaFolders = result.folders.sortedBy { it.treeUri }
             if (prevMediaVideos != nextMediaVideos || prevMediaFolders != nextMediaFolders) {
                 dao.replaceMediaStoreSnapshot(result.videos, result.folders)
-                val allVideosNow = dao.getAllVideosOnce().mapTo(HashSet()) { it.uri }
-                val allFoldersNow = dao.getFoldersOnce().mapTo(HashSet()) { it.treeUri }
-                runCatching { preferences.pruneStaleEntries(allVideosNow, allFoldersNow) }
+                if (pruneStale) {
+                    val allVideosNow = dao.getAllVideosOnce().mapTo(HashSet()) { it.uri }
+                    val allFoldersNow = dao.getFoldersOnce().mapTo(HashSet()) { it.treeUri }
+                    runCatching { preferences.pruneStaleEntries(allVideosNow, allFoldersNow) }
+                }
             }
             result.videos.size
         }
@@ -159,7 +161,7 @@ class MediaRepository(
         runCatching {
             context.contentResolver.releasePersistableUriPermission(
                 Uri.parse(treeUri),
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
         }
     }
@@ -238,6 +240,7 @@ class MediaRepository(
             preferences.addHiddenVideoUri(uri)
         }
         dao.removeVideoFromAllPlaylists(uri)
+        dao.deleteBookmarksForVideo(uri)
         dao.deleteVideo(uri)
         folderUri?.let { refreshFolderCount(it) }
     }
@@ -485,6 +488,7 @@ class MediaRepository(
         videoUris.forEach { uri ->
             dao.getVideoByUri(uri)?.folderUri?.let { affectedFolders.add(it) }
             dao.removeVideoFromAllPlaylists(uri)
+            dao.deleteBookmarksForVideo(uri)
             dao.deleteVideo(uri)
         }
         folderTreeUris.forEach { treeUri ->
@@ -520,7 +524,7 @@ class MediaRepository(
                         runCatching {
                             context.contentResolver.releasePersistableUriPermission(
                                 parsedTree,
-                                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                             )
                         }
                     }
@@ -587,11 +591,20 @@ class MediaRepository(
 
             val oldUriStr = video.uri
             val oldUri = runCatching { Uri.parse(oldUriStr) }.getOrNull()
+            val knownExts = setOf(
+                "mp4", "mkv", "mov", "webm", "avi", "m4v", "3gp", "flv", "ts", "m2ts",
+                "wmv", "mpg", "mpeg", "ogv", "vob", "rmvb"
+            )
             val currentDot = video.title.lastIndexOf('.')
-            val ext = if (currentDot in 1 until video.title.length - 1) {
-                video.title.substring(currentDot)
+            val rawOldExt = if (currentDot in 1 until video.title.length - 1) {
+                video.title.substring(currentDot + 1).lowercase(java.util.Locale.US)
             } else ""
-            val targetFileName = if (ext.isNotEmpty() && !sanitized.endsWith(ext, ignoreCase = true)) {
+            val ext = if (rawOldExt in knownExts) ".$rawOldExt" else ""
+            val sanitizedDot = sanitized.lastIndexOf('.')
+            val sanitizedExt = if (sanitizedDot in 1 until sanitized.length - 1) {
+                sanitized.substring(sanitizedDot + 1).lowercase(java.util.Locale.US)
+            } else ""
+            val targetFileName = if (ext.isNotEmpty() && sanitizedExt !in knownExts) {
                 "$sanitized$ext"
             } else {
                 sanitized
@@ -712,7 +725,8 @@ class MediaRepository(
                 val dstFile = java.io.File(srcFile.parentFile ?: srcFile, targetFileName)
                 if (srcFile.exists() && !dstFile.exists() && runCatching { srcFile.renameTo(dstFile) }.getOrDefault(false)) {
                     scanPathsAndWait(listOf(srcFile.absolutePath, dstFile.absolutePath))
-                    commitRenamedVideoRecord(video, oldUriStr, oldUriStr, targetFileName)
+                    val refreshedUriStr = queryMediaStoreUriForPath(dstFile.absolutePath) ?: oldUriStr
+                    commitRenamedVideoRecord(video, oldUriStr, refreshedUriStr, targetFileName)
                     return@withContext RenameVideoOutcome.RenamedOnDisk
                 }
             }
@@ -771,7 +785,7 @@ class MediaRepository(
                         ?.takeIf { it.isNotEmpty() }
                         ?: listOf(dstDir.absolutePath)
                     scanPathsAndWait((oldPaths + newPaths).distinct())
-                    scanDeviceMediaStore()
+                    scanDeviceMediaStore(pruneStale = false)
 
                     // Preserve progress, favorites, playlists, bookmarks & track prefs if MediaStore reassigned URIs/bucketId
                     val uriMigrations = LinkedHashMap<String, String>()
@@ -808,6 +822,9 @@ class MediaRepository(
                     if (uriMigrations.isNotEmpty()) {
                         preferences.migrateUriKeysMap(uriMigrations)
                     }
+                    val allVideosFinal = dao.getAllVideosOnce().mapTo(HashSet()) { it.uri }
+                    val allFoldersFinal = dao.getFoldersOnce().mapTo(HashSet()) { it.treeUri }
+                    runCatching { preferences.pruneStaleEntries(allVideosFinal, allFoldersFinal) }
                     val targetFolderUri = detectedNewBucketFolderUri
                     if (!targetFolderUri.isNullOrBlank()) {
                         updatedFolder = dao.getFoldersOnce().firstOrNull { it.treeUri == targetFolderUri }
@@ -838,6 +855,22 @@ class MediaRepository(
             null,
             null
         )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    }.getOrNull()
+
+    @Suppress("DEPRECATION")
+    private fun queryMediaStoreUriForPath(absPath: String): String? = runCatching {
+        context.contentResolver.query(
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.Video.Media._ID),
+            "${MediaStore.Video.Media.DATA} = ?",
+            arrayOf(absPath),
+            null
+        )?.use { c ->
+            if (c.moveToFirst()) {
+                val id = c.getLong(0)
+                android.content.ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id).toString()
+            } else null
+        }
     }.getOrNull()
 
     private suspend fun scanPathsAndWait(paths: List<String>, timeoutMs: Long = 4_000L) {
@@ -1062,6 +1095,23 @@ class MediaRepository(
                 )
                 dao.upsertVideo(video)
                 refreshFolderCount(restoredFolderUri, fallbackName = "KinoX Vault")
+            } else if (result.restoredUri.startsWith("content://")) {
+                val restoredUri = Uri.parse(result.restoredUri)
+                val entity = runCatching {
+                    scanner.extractVideoMetadata(restoredUri, folderUri = null, titleOverride = item.title)
+                }.getOrNull() ?: VideoEntity(
+                    uri = result.restoredUri,
+                    folderUri = null,
+                    title = item.title,
+                    mimeType = result.mimeType,
+                    durationMs = item.durationMs,
+                    sizeBytes = item.sizeBytes,
+                    width = item.width,
+                    height = item.height,
+                    addedAt = System.currentTimeMillis()
+                )
+                dao.upsertVideo(entity)
+                scanDeviceMediaStore()
             }
             result
         }

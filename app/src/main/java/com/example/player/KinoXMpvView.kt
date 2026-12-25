@@ -53,7 +53,6 @@ class KinoXMpvView @JvmOverloads constructor(
     private var initialSubPos: Int = 95
     private var initialSubColor: String = "#FFFFFFFF"
     private var initialSubBold: Boolean = false
-    private var initialAutoLoadSubtitles: Boolean = true
     private var initialShowSubtitles: Boolean = true
     private var initialPreferredSubLang: String = "English"
     private var initialSubtitleEncoding: String = "UTF-8"
@@ -103,7 +102,6 @@ class KinoXMpvView @JvmOverloads constructor(
         initialSubPos = subPos
         initialSubColor = subColorHex
         initialSubBold = subBold
-        initialAutoLoadSubtitles = autoLoadSubtitles
         initialShowSubtitles = showSubtitles
         initialPreferredSubLang = preferredSubLang
         initialSubtitleEncoding = subtitleEncoding
@@ -1016,7 +1014,13 @@ class KinoXMpvView @JvmOverloads constructor(
     fun setHorizontalFlip(enabled: Boolean) {
         if (!isEngineInitialized || isDestroyed) return
         withMpv {
-            mpv.setPropertyString("vf", if (enabled) "hflip" else "")
+            val current = runCatching { mpv.getPropertyString("vf") }.getOrNull().orEmpty()
+            val filters = current.split(',')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.equals("hflip", ignoreCase = true) }
+                .toMutableList()
+            if (enabled) filters.add("hflip")
+            mpv.setPropertyString("vf", filters.joinToString(","))
         }
     }
 
@@ -1129,12 +1133,15 @@ class KinoXMpvView @JvmOverloads constructor(
     fun setABRepeatA() {
         if (!isEngineInitialized || isDestroyed) return
         val pos = _positionSec.value
-        withMpv { mpv.setPropertyDouble("ab-loop-a", pos) }
-        _playbackState.update { state ->
-            val keepB = state.abRepeatB?.takeIf { it > pos + 0.5 }
-            if (keepB == null && state.abRepeatB != null) {
-                withMpv { mpv.setPropertyString("ab-loop-b", "no") }
+        val prevB = _playbackState.value.abRepeatB
+        val keepB = prevB?.takeIf { it > pos + 0.5 }
+        withMpv {
+            mpv.setPropertyDouble("ab-loop-a", pos)
+            if (keepB == null && prevB != null) {
+                mpv.setPropertyString("ab-loop-b", "no")
             }
+        }
+        _playbackState.update { state ->
             state.copy(abRepeatA = pos, abRepeatB = keepB)
         }
     }
@@ -1383,10 +1390,28 @@ class KinoXMpvView @JvmOverloads constructor(
             }
             MPV.mpvEvent.MPV_EVENT_END_FILE -> {
                 _subtitleText.value = ""
-                val failedBeforeLoad = awaitLoadResultForCurrentFile &&
+                // MPV end-file reason: 0=EOF, 2=STOP, 3=QUIT, 4=ERROR, 5=REDIRECT
+                val endReason = runCatching {
+                    data["reason"]?.asInt()?.toInt()
+                        ?: data["reason"]?.asString()?.lowercase()?.let {
+                            when (it) {
+                                "eof" -> 0
+                                "stop" -> 2
+                                "quit" -> 3
+                                "error" -> 4
+                                "redirect" -> 5
+                                else -> null
+                            }
+                        }
+                }.getOrNull()
+                val isStopOrRedirect = endReason == 2 || endReason == 3 || endReason == 5
+                val failedBeforeLoad = !isStopOrRedirect &&
+                    awaitLoadResultForCurrentFile &&
                     !_playbackState.value.isFileLoaded &&
                     _playbackState.value.errorMessage == null
-                awaitLoadResultForCurrentFile = false
+                if (!isStopOrRedirect) {
+                    awaitLoadResultForCurrentFile = false
+                }
                 if (failedBeforeLoad) {
                     val isNetworkStream = lastLoadScheme in setOf("http", "https", "rtsp", "rtmp")
                     _playbackState.update {

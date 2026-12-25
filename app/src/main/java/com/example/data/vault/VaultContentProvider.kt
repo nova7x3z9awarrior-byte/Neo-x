@@ -27,7 +27,11 @@ class VaultContentProvider : ContentProvider() {
         return opener(itemId) ?: throw FileNotFoundException("Vault item unavailable or locked")
     }
 
-    override fun getType(uri: Uri): String = "video/mp4"
+    override fun getType(uri: Uri): String {
+        val itemId = uri.lastPathSegment?.takeIf { it.isNotBlank() && it.matches(SAFE_ID_REGEX) }
+            ?: return "video/mp4"
+        return activeMimeResolver?.invoke(itemId)?.takeIf { it.startsWith("video/") } ?: "video/mp4"
+    }
 
     override fun query(
         uri: Uri,
@@ -54,12 +58,20 @@ class VaultContentProvider : ContentProvider() {
         @Volatile
         private var activeOpener: ((String) -> ParcelFileDescriptor?)? = null
 
+        @Volatile
+        private var activeMimeResolver: ((String) -> String?)? = null
+
         fun registerOpener(opener: (String) -> ParcelFileDescriptor?) {
             activeOpener = opener
         }
 
+        fun registerMimeResolver(resolver: (String) -> String?) {
+            activeMimeResolver = resolver
+        }
+
         fun clearOpener() {
             activeOpener = null
+            activeMimeResolver = null
         }
 
         fun buildUri(packageName: String, itemId: String): Uri =

@@ -42,13 +42,21 @@ object PlaybackServiceBridge {
         _state.value = newState
         val serviceIntent = Intent(appContext, KinoXPlaybackService::class.java)
         if (newState.active) {
-            runCatching {
-                ContextCompat.startForegroundService(appContext, serviceIntent)
+            if (!KinoXPlaybackService.isRunning) {
+                runCatching {
+                    ContextCompat.startForegroundService(appContext, serviceIntent)
+                }
             }
         } else if (KinoXPlaybackService.isRunning) {
             runCatching {
                 appContext.stopService(serviceIntent)
             }
+        }
+    }
+
+    fun updateProgress(newState: MediaNotificationState) {
+        if (newState.active && KinoXPlaybackService.isRunning) {
+            _state.value = newState
         }
     }
 

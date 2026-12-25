@@ -192,6 +192,9 @@ interface KinoXDao {
     @Query("DELETE FROM bookmarks WHERE id = :id")
     suspend fun deleteBookmark(id: Long)
 
+    @Query("DELETE FROM bookmarks WHERE videoUri = :videoUri")
+    suspend fun deleteBookmarksForVideo(videoUri: String)
+
     @Query("UPDATE bookmarks SET videoUri = :newUri WHERE videoUri = :oldUri")
     suspend fun migrateBookmarkVideoUri(oldUri: String, newUri: String)
 

@@ -1166,6 +1166,39 @@ fun LibraryScreen(
                 }
             }
 
+            if (hasPartialMediaAccess && hasMediaPermission && onRequestMediaPermission != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.accentSoft)
+                        .border(1.dp, accentColor.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                        .clickable { onRequestMediaPermission() }
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .testTag("partial_media_access_banner"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Limited video access · Tap to select more",
+                        fontFamily = InterFamily,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.inkPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Manage",
+                        fontFamily = InterFamily,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor
+                    )
+                }
+            }
+
             // --- MAIN CONTENT LIST ---
             Box(
                 modifier = Modifier

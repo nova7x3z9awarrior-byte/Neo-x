@@ -32,12 +32,17 @@ class VideoThumbnailFetcher(
 
     override suspend fun fetch(): FetchResult? = THUMB_SEMAPHORE.withPermit {
         withContext(Dispatchers.IO) {
-            val widthPx = (options.size.width as? Dimension.Pixels)?.px?.coerceIn(160, 640) ?: 320
-            val heightPx = (options.size.height as? Dimension.Pixels)?.px?.coerceIn(90, 360) ?: 180
+            val widthPx = (options.size.width as? Dimension.Pixels)?.px?.coerceIn(240, 640) ?: 360
+            val heightPx = (options.size.height as? Dimension.Pixels)?.px?.coerceIn(135, 360) ?: 240
 
-            val bitmap = loadViaMediaStore(widthPx, heightPx)
-                ?: loadViaRetriever(widthPx, heightPx)
+            val raw = loadViaMediaStore(widthPx, heightPx)
+                ?: loadViaRetriever(widthPx, heightPx, useFileDescriptor = false)
+                ?: (if (uri.scheme.equals("content", ignoreCase = true)) {
+                    loadViaRetriever(widthPx, heightPx, useFileDescriptor = true)
+                } else null)
                 ?: return@withContext null
+
+            val bitmap = ensureSoftwareBitmap(raw) ?: return@withContext null
 
             DrawableResult(
                 drawable = bitmap.toDrawable(context.resources),
@@ -47,22 +52,58 @@ class VideoThumbnailFetcher(
         }
     }
 
+    private fun ensureSoftwareBitmap(bmp: Bitmap): Bitmap? {
+        if (bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) return null
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bmp.config == Bitmap.Config.HARDWARE) {
+            runCatching {
+                val copy = bmp.copy(Bitmap.Config.ARGB_8888, false)
+                if (copy != null && copy !== bmp) bmp.recycle()
+                copy
+            }.getOrNull()
+        } else {
+            bmp
+        }
+    }
+
     private fun loadViaMediaStore(widthPx: Int, heightPx: Int): Bitmap? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         if (!uri.scheme.equals("content", ignoreCase = true)) return null
         if (!uri.authority.equals(MediaStore.AUTHORITY, ignoreCase = true)) return null
-        return runCatching {
-            context.contentResolver.loadThumbnail(uri, Size(widthPx, heightPx), null)
-        }.getOrNull()
+        val targetSizes = listOf(
+            Size(maxOf(widthPx, 360), maxOf(heightPx, 240)),
+            Size(512, 384)
+        )
+        for (size in targetSizes) {
+            val bmp = runCatching {
+                context.contentResolver.loadThumbnail(uri, size, null)
+            }.getOrNull()
+            if (bmp != null && !bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
+                return bmp
+            }
+        }
+        return null
     }
 
-    private fun loadViaRetriever(widthPx: Int, heightPx: Int): Bitmap? {
+    private fun loadViaRetriever(
+        widthPx: Int,
+        heightPx: Int,
+        useFileDescriptor: Boolean
+    ): Bitmap? {
         val retriever = MediaMetadataRetriever()
+        var pfd: android.os.ParcelFileDescriptor? = null
         return try {
             val scheme = uri.scheme.orEmpty().lowercase()
             when {
-                scheme == "file" && !uri.path.isNullOrBlank() -> retriever.setDataSource(uri.path)
-                scheme == "content" -> retriever.setDataSource(context, uri)
+                scheme == "file" && !uri.path.isNullOrBlank() -> {
+                    retriever.setDataSource(uri.path)
+                }
+                scheme == "content" && useFileDescriptor -> {
+                    pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return null
+                    retriever.setDataSource(pfd.fileDescriptor)
+                }
+                scheme == "content" -> {
+                    retriever.setDataSource(context, uri)
+                }
                 else -> return null
             }
 
@@ -73,14 +114,20 @@ class VideoThumbnailFetcher(
                 durationMs > 500L -> (durationMs / 3L) * 1_000L
                 else -> 0L
             }
+            val candidateTimesUs = linkedSetOf(preferredTimeUs, 1_000_000L, 0L, -1L)
 
-            extractFrame(retriever, preferredTimeUs, widthPx, heightPx)
-                ?: extractFrame(retriever, 0L, widthPx, heightPx)
-                ?: extractFrame(retriever, -1L, widthPx, heightPx)
+            for (timeUs in candidateTimesUs) {
+                val frame = extractFrame(retriever, timeUs, widthPx, heightPx)
+                if (frame != null) return frame
+            }
+            runCatching { retriever.frameAtTime }.getOrNull()?.let { raw ->
+                scaleBitmapDown(raw, widthPx, heightPx)
+            }
         } catch (_: Throwable) {
             null
         } finally {
             runCatching { retriever.release() }
+            runCatching { pfd?.close() }
         }
     }
 
@@ -90,31 +137,65 @@ class VideoThumbnailFetcher(
         widthPx: Int,
         heightPx: Int
     ): Bitmap? {
-        return runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                retriever.getScaledFrameAtTime(
-                    timeUs,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    widthPx,
-                    heightPx
-                )
-            } else {
-                val raw = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                    ?: return@runCatching null
-                val maxW = widthPx.coerceAtLeast(1)
-                val maxH = heightPx.coerceAtLeast(1)
-                if (raw.width > maxW || raw.height > maxH) {
-                    val scale = minOf(maxW.toFloat() / raw.width, maxH.toFloat() / raw.height)
-                    val dstW = (raw.width * scale).toInt().coerceAtLeast(1)
-                    val dstH = (raw.height * scale).toInt().coerceAtLeast(1)
-                    val scaled = Bitmap.createScaledBitmap(raw, dstW, dstH, true)
-                    if (scaled !== raw) raw.recycle()
-                    scaled
-                } else {
-                    raw
+        val syncOptions = intArrayOf(
+            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+            MediaMetadataRetriever.OPTION_PREVIOUS_SYNC,
+            MediaMetadataRetriever.OPTION_NEXT_SYNC
+        )
+        // First try scaled extraction (API 27+) across sync modes
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            for (option in syncOptions) {
+                val scaled = try {
+                    retriever.getScaledFrameAtTime(timeUs, option, widthPx, heightPx)
+                } catch (_: Throwable) {
+                    null
+                }
+                if (scaled != null && !scaled.isRecycled && scaled.width > 0 && scaled.height > 0) {
+                    return scaled
                 }
             }
-        }.getOrNull()
+        }
+        // Fallback: unscaled decode + safe software downscale (fixes OEM failures on 1080p/4K/HEVC)
+        val fallbackOptions = intArrayOf(
+            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+            MediaMetadataRetriever.OPTION_PREVIOUS_SYNC,
+            MediaMetadataRetriever.OPTION_CLOSEST
+        )
+        for (option in fallbackOptions) {
+            val raw = try {
+                retriever.getFrameAtTime(timeUs, option)
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+                null
+            } catch (_: Throwable) {
+                null
+            }
+            if (raw != null && !raw.isRecycled && raw.width > 0 && raw.height > 0) {
+                return scaleBitmapDown(raw, widthPx, heightPx)
+            }
+        }
+        return null
+    }
+
+    private fun scaleBitmapDown(raw: Bitmap, widthPx: Int, heightPx: Int): Bitmap? {
+        val maxW = widthPx.coerceAtLeast(1)
+        val maxH = heightPx.coerceAtLeast(1)
+        return if (raw.width > maxW || raw.height > maxH) {
+            try {
+                val scale = minOf(maxW.toFloat() / raw.width, maxH.toFloat() / raw.height)
+                val dstW = (raw.width * scale).toInt().coerceAtLeast(1)
+                val dstH = (raw.height * scale).toInt().coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(raw, dstW, dstH, true)
+                if (scaled !== raw) raw.recycle()
+                scaled
+            } catch (_: OutOfMemoryError) {
+                raw
+            } catch (_: Throwable) {
+                raw
+            }
+        } else {
+            raw
+        }
     }
 
     class Factory(private val context: Context) : Fetcher.Factory<Uri> {
@@ -144,7 +225,8 @@ class VideoThumbnailFetcher(
         private val THUMB_SEMAPHORE = Semaphore(3)
         private val VIDEO_EXTENSIONS = setOf(
             "mp4", "mkv", "avi", "mov", "webm", "flv", "wmv", "m4v",
-            "ts", "m2ts", "3gp", "mpg", "mpeg", "ogv", "vob", "rmvb"
+            "ts", "m2ts", "mts", "3gp", "3g2", "mpg", "mpeg", "ogv",
+            "vob", "rmvb", "asf", "divx", "f4v"
         )
     }
 }

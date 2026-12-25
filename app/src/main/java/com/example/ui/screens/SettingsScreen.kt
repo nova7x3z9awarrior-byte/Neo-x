@@ -160,6 +160,7 @@ fun SettingsScreen(
     accentColor: Color,
     viewModel: KinoXViewModel,
     onClearThumbCaches: () -> Unit = {},
+    onSuppressNextAutoLock: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -1236,6 +1237,7 @@ fun SettingsScreen(
                             actionLabel = "Add",
                             accentColor = accentColor,
                             onClick = {
+                                onSuppressNextAutoLock()
                                 runCatching { safFolderLauncher.launch(null) }
                                     .onFailure {
                                         isStatusError = true
@@ -1320,6 +1322,7 @@ fun SettingsScreen(
             safUris = settings.safFolderUris,
             accentColor = accentColor,
             onAddFolder = {
+                onSuppressNextAutoLock()
                 runCatching { safFolderLauncher.launch(null) }
                     .onFailure {
                         isStatusError = true

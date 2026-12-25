@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -336,7 +337,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val lastPlayedVideo: StateFlow<VideoEntity?> = rawVideos
-        .combine(_searchQuery) { list, _ ->
+        .map { list ->
             list.maxByOrNull { it.lastPlayedAt }?.takeIf { it.lastPlayedAt > 0L }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
@@ -685,9 +686,11 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
             when (runCatching {
                 repository.finalizePendingVideoRename(prompt.video, prompt.requestedBaseName, prompt.targetFileName)
             }.getOrDefault(MediaRepository.RenameVideoOutcome.Failed)) {
-                is MediaRepository.RenameVideoOutcome.RenamedOnDisk,
-                is MediaRepository.RenameVideoOutcome.DisplayOnlyRenamed -> {
+                is MediaRepository.RenameVideoOutcome.RenamedOnDisk -> {
                     _uiMessage.tryEmit("File renamed on device")
+                }
+                is MediaRepository.RenameVideoOutcome.DisplayOnlyRenamed -> {
+                    _uiMessage.tryEmit("Display name updated")
                 }
                 else -> {
                     _uiMessage.tryEmit("Rename failed")
@@ -1351,7 +1354,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
             uri = streamUri.toString(),
             folderUri = null,
             title = item.title,
-            mimeType = "video/mp4",
+            mimeType = vaultManager.resolveMimeTypeForTitle(item.title),
             durationMs = item.durationMs,
             sizeBytes = item.sizeBytes,
             width = item.width,

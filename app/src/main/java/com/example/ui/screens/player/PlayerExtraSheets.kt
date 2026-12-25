@@ -984,7 +984,7 @@ private fun FilterSliderRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(34.dp),
+            .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
@@ -1026,6 +1026,7 @@ private fun CompactSwitchPill(
 ) {
     Row(
         modifier = modifier
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(SurfaceElevated)
             .border(1.dp, SurfaceBorder, RoundedCornerShape(10.dp))
@@ -1064,7 +1065,7 @@ private fun SheetCheckboxRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = minHeight)
+            .heightIn(min = maxOf(minHeight, 48.dp))
             .clickable { onCheckedChange(!checked) }
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1077,7 +1078,7 @@ private fun SheetCheckboxRow(
                 uncheckedColor = InkSecondary,
                 checkmarkColor = InkOnAccent
             ),
-            modifier = Modifier.size(32.dp)
+            modifier = Modifier.size(48.dp)
         )
         Spacer(modifier = Modifier.width(6.dp))
         Text(
@@ -1105,7 +1106,7 @@ private fun SheetActionButton(
 ) {
     Box(
         modifier = modifier
-            .height(height)
+            .heightIn(min = maxOf(height, 48.dp))
             .clip(RoundedCornerShape(cornerRadius))
             .background(if (filled) accentColor else SurfaceElevated)
             .border(

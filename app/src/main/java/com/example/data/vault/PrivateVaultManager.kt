@@ -94,7 +94,7 @@ private data class Nxc2Header(
  * - Hardware-backed 256-bit AES-GCM master key in AndroidKeyStore (NexaPlayVaultAESGCMv2)
  * - Keeps full read compatibility with legacy KNXV1 files so existing Vault videos remain playable
  * - PBKDF2-HMAC-SHA256 (65,536 iterations), 16-byte random salt, constant-time compare
- * - Dual monotonic + wall-clock lockout (10 attempts -> 60s lockout)
+ * - Dual monotonic + wall-clock lockout (5 attempts -> 1h escalating lockout)
  * - Mandatory Recovery Key (separately salted & hashed)
  * - Zero-disk-decryption seekable streaming via StorageManager.openProxyFileDescriptor (API 26+)
  */
@@ -140,6 +140,10 @@ class PrivateVaultManager(
         VaultContentProvider.registerOpener { itemId ->
             val item = activeItemsMap[itemId] ?: return@registerOpener null
             openSeekableVaultFdBlocking(item)
+        }
+        VaultContentProvider.registerMimeResolver { itemId ->
+            val item = activeItemsMap[itemId] ?: return@registerMimeResolver null
+            resolveMimeTypeForTitle(item.title)
         }
     }
 
@@ -442,10 +446,14 @@ class PrivateVaultManager(
             return@withContext VaultAuthResult.InvalidPin(MAX_PIN_ATTEMPTS)
         }
         val storedIterations = preferences.getVaultPinIterations().coerceIn(10_000, 300_000)
-        val salt = Base64.decode(storedSaltB64, Base64.NO_WRAP)
-        val expectedHash = Base64.decode(storedHashB64, Base64.NO_WRAP)
-        val actualHash = hashSecret(pin, salt, storedIterations)
-        val validReal = MessageDigest.isEqual(expectedHash, actualHash)
+        val validReal = runCatching {
+            val salt = Base64.decode(storedSaltB64, Base64.NO_WRAP)
+            val expectedHash = Base64.decode(storedHashB64, Base64.NO_WRAP)
+            val actualHash = hashSecret(pin, salt, storedIterations)
+            MessageDigest.isEqual(expectedHash, actualHash)
+        }.getOrElse {
+            return@withContext VaultAuthResult.KeystoreError
+        }
         if (!validReal) {
             if (allowDecoy && matchesDecoyPinInternal(pin)) {
                 preferences.saveVaultLockoutState(attempts = 0, lockoutUntilWallMs = 0L, lockoutUntilElapsedMs = 0L)
@@ -553,10 +561,14 @@ class PrivateVaultManager(
             return@withContext VaultAuthResult.InvalidPin(MAX_PIN_ATTEMPTS)
         }
         val storedIterations = preferences.getVaultPinIterations().coerceIn(10_000, 300_000)
-        val salt = Base64.decode(storedSaltB64, Base64.NO_WRAP)
-        val expectedHash = Base64.decode(storedHashB64, Base64.NO_WRAP)
-        val actualHash = hashSecret(pin, salt, storedIterations)
-        val valid = MessageDigest.isEqual(expectedHash, actualHash)
+        val valid = runCatching {
+            val salt = Base64.decode(storedSaltB64, Base64.NO_WRAP)
+            val expectedHash = Base64.decode(storedHashB64, Base64.NO_WRAP)
+            val actualHash = hashSecret(pin, salt, storedIterations)
+            MessageDigest.isEqual(expectedHash, actualHash)
+        }.getOrElse {
+            return@withContext VaultAuthResult.KeystoreError
+        }
         if (!valid) {
             val nextAttempts = state.failedAttempts + 1
             return@withContext if (nextAttempts >= MAX_PIN_ATTEMPTS) {
@@ -1308,25 +1320,45 @@ class PrivateVaultManager(
     }
 
     private fun extractBestFrame(retriever: MediaMetadataRetriever): Bitmap? {
-        val timestampsUs = longArrayOf(1_500_000L, 500_000L, 0L)
+        val timestampsUs = longArrayOf(1_500_000L, 500_000L, 0L, -1L)
+        val syncOptions = intArrayOf(
+            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+            MediaMetadataRetriever.OPTION_PREVIOUS_SYNC,
+            MediaMetadataRetriever.OPTION_NEXT_SYNC
+        )
         for (tsUs in timestampsUs) {
-            val frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                runCatching {
-                    retriever.getScaledFrameAtTime(
-                        tsUs,
-                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                        320,
-                        180
-                    )
-                }.getOrNull() ?: runCatching {
-                    retriever.getFrameAtTime(tsUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                }.getOrNull()
-            } else {
-                runCatching {
-                    retriever.getFrameAtTime(tsUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                }.getOrNull()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                for (opt in syncOptions) {
+                    val scaled = runCatching {
+                        retriever.getScaledFrameAtTime(tsUs, opt, 360, 240)
+                    }.getOrNull()
+                    if (scaled != null && !scaled.isRecycled && scaled.width > 0 && scaled.height > 0) {
+                        return scaled
+                    }
+                }
             }
-            if (frame != null) return frame
+            for (opt in syncOptions) {
+                val raw = try {
+                    retriever.getFrameAtTime(tsUs, opt)
+                } catch (_: OutOfMemoryError) {
+                    System.gc()
+                    null
+                } catch (_: Throwable) {
+                    null
+                }
+                if (raw != null && !raw.isRecycled && raw.width > 0 && raw.height > 0) {
+                    return if (raw.width > 480 || raw.height > 320) {
+                        runCatching {
+                            val scale = minOf(480f / raw.width, 320f / raw.height)
+                            val dstW = (raw.width * scale).toInt().coerceAtLeast(1)
+                            val dstH = (raw.height * scale).toInt().coerceAtLeast(1)
+                            val scaled = Bitmap.createScaledBitmap(raw, dstW, dstH, true)
+                            if (scaled !== raw) raw.recycle()
+                            scaled
+                        }.getOrDefault(raw)
+                    } else raw
+                }
+            }
         }
         return runCatching { retriever.frameAtTime }.getOrNull()
     }
@@ -1357,13 +1389,18 @@ class PrivateVaultManager(
                 }
                 reader.close()
             }
-            // Zero-disk-plaintext streaming fallback via pipe for API 24-25
-            return openPipeDecryptedStream { out -> decryptAnyToStream(encFile, out) }
+            // Seekable temp-file fallback for API 24-25 (wiped automatically on vault lock)
+            val tempFile = decryptNxc2ToTempFile(encFile, item.id) ?: return null
+            return runCatching {
+                ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY)
+            }.getOrNull()
         }
 
-        // Legacy KNXV1: stream-decrypt in memory via pipe (zero plaintext written to cache)
-        val legKey = legacyDataKey ?: return null
-        return openPipeDecryptedStream { out -> decryptLegacyStreamToOutput(legKey, encFile, out) }
+        // Legacy KNXV1: decrypt to cache temp file so libmpv can seek reliably (wiped on lockVault)
+        val tempFile = decryptNxc2ToTempFile(encFile, item.id) ?: return null
+        return runCatching {
+            ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY)
+        }.getOrNull()
     }
 
     private fun openPipeDecryptedStream(writer: (java.io.OutputStream) -> Boolean): ParcelFileDescriptor? {
@@ -1395,14 +1432,11 @@ class PrivateVaultManager(
         val encFile = File(item.encryptedFilePath)
         if (!encFile.exists() || !isInsideVaultDir(encFile)) return@withContext VaultRestoreResult(false)
 
-        val knownExts = setOf(
-            "mp4", "mkv", "mov", "webm", "avi", "m4v", "3gp", "flv", "ts", "m2ts",
-            "wmv", "mpg", "mpeg", "ogv", "vob", "rmvb"
-        )
+        val knownExts = KNOWN_VIDEO_EXTENSIONS
         val rawExt = item.title.substringAfterLast('.', "").lowercase(Locale.US)
-        val ext = rawExt.takeIf { it in knownExts || (it.length in 2..5 && it.all(Char::isLetterOrDigit)) } ?: "mp4"
-        val baseName = item.title
-            .substringBeforeLast(".")
+        val hasKnownExt = item.title.contains('.') && rawExt in knownExts
+        val ext = if (hasKnownExt) rawExt else "mp4"
+        val baseName = (if (hasKnownExt) item.title.substringBeforeLast(".") else item.title)
             .replace(Regex("[^a-zA-Z0-9._ -]"), "_")
             .trim()
             .ifBlank { "vault_video_${item.id.take(6)}" }
@@ -1472,6 +1506,12 @@ class PrivateVaultManager(
             restoredUri = Uri.fromFile(targetFile).toString(),
             mimeType = mimeType
         )
+    }
+
+    fun resolveMimeTypeForTitle(title: String): String {
+        val rawExt = title.substringAfterLast('.', "").lowercase(Locale.US)
+        val ext = if (title.contains('.') && rawExt in KNOWN_VIDEO_EXTENSIONS) rawExt else "mp4"
+        return resolveRestoreMimeType(ext)
     }
 
     private fun resolveRestoreMimeType(ext: String): String {
@@ -1766,6 +1806,10 @@ class PrivateVaultManager(
         private const val LEGACY_CHUNK_SIZE = 256 * 1024
         private val NXC2_MAGIC = byteArrayOf('N'.code.toByte(), 'X'.code.toByte(), 'C'.code.toByte(), '2'.code.toByte())
         private const val NXC2_VERSION = 2
+        private val KNOWN_VIDEO_EXTENSIONS = setOf(
+            "mp4", "mkv", "mov", "webm", "avi", "m4v", "3gp", "flv", "ts", "m2ts",
+            "wmv", "mpg", "mpeg", "ogv", "vob", "rmvb"
+        )
         private val LEGACY_MAGIC_HEADER = byteArrayOf('K'.code.toByte(), 'N'.code.toByte(), 'X'.code.toByte(), 'V'.code.toByte(), '1'.code.toByte())
     }
 }
