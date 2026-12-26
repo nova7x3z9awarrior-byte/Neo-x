@@ -1168,6 +1168,7 @@ private fun MainShell(
     val vaultError by viewModel.vaultError.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
+    val isInitialScanPending by viewModel.isInitialScanPending.collectAsStateWithLifecycle()
     val hasMediaPermission by viewModel.hasMediaPermission.collectAsStateWithLifecycle()
 
     val showBottomBar = (currentRoute == KinoXRoutes.HOME && selectedFolder == null && selectedPlaylist == null) ||
@@ -1277,6 +1278,7 @@ private fun MainShell(
                     selectedPlaylistVideos = selectedPlaylistVideos,
                     searchQuery = searchQuery,
                     isScanning = isScanning,
+                    isInitialScanPending = isInitialScanPending,
                     hasMediaPermission = hasMediaPermission,
                     hasPartialMediaAccess = hasPartialMediaAccess,
                     settings = settings,

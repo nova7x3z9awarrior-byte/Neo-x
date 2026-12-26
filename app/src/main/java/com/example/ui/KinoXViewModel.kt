@@ -122,6 +122,9 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     private val _isScanning = MutableStateFlow(false)
     val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
 
+    private val _isInitialScanPending = MutableStateFlow(true)
+    val isInitialScanPending: StateFlow<Boolean> = _isInitialScanPending.asStateFlow()
+
     private val _hasMediaPermission = MutableStateFlow(false)
     val hasMediaPermission: StateFlow<Boolean> = _hasMediaPermission.asStateFlow()
 
@@ -468,6 +471,35 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     private fun isVaultStreamUri(uri: String): Boolean =
         com.example.data.vault.VaultContentProvider.isVaultUri(uri, getApplication<Application>().packageName)
 
+    private fun runInitialScan() {
+        if (!_hasMediaPermission.value || _isScanning.value || isSilentScanning) return
+        viewModelScope.launch {
+            val hasCachedEntries = runCatching { repository.hasLibraryEntries() }.getOrDefault(false)
+            if (hasCachedEntries) {
+                _isInitialScanPending.value = false
+                silentScanIfNeeded(minIntervalMs = 0L)
+                return@launch
+            }
+            _isScanning.value = true
+            _isInitialScanPending.value = false
+            lastSilentScanMs = SystemClock.elapsedRealtime()
+            val startedMs = SystemClock.elapsedRealtime()
+            try {
+                runCatching {
+                    repository.scanDeviceMediaStore()
+                }
+                val elapsed = SystemClock.elapsedRealtime() - startedMs
+                val minVisibleMs = 850L
+                if (elapsed < minVisibleMs) {
+                    delay(minVisibleMs - elapsed)
+                }
+            } finally {
+                _isScanning.value = false
+                _isInitialScanPending.value = false
+            }
+        }
+    }
+
     fun setMediaPermissionGranted(granted: Boolean, partialOnly: Boolean = false, forceScan: Boolean = false) {
         val wasGranted = _hasMediaPermission.value
         _hasMediaPermission.value = granted
@@ -477,10 +509,11 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
             if (forceScan) {
                 hasCompletedInitialScan = true
                 lastSilentScanMs = SystemClock.elapsedRealtime()
+                _isInitialScanPending.value = false
                 scanDeviceFolders()
             } else if (!wasGranted || !hasCompletedInitialScan) {
                 hasCompletedInitialScan = true
-                silentScanIfNeeded(minIntervalMs = 0L)
+                runInitialScan()
             }
         } else {
             unregisterMediaObserver()
@@ -491,11 +524,15 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         if (!_hasMediaPermission.value || _isScanning.value) return
         viewModelScope.launch {
             _isScanning.value = true
+            _isInitialScanPending.value = false
             lastSilentScanMs = SystemClock.elapsedRealtime()
-            runCatching {
-                repository.scanDeviceMediaStore()
+            try {
+                runCatching {
+                    repository.scanDeviceMediaStore()
+                }
+            } finally {
+                _isScanning.value = false
             }
-            _isScanning.value = false
         }
     }
 

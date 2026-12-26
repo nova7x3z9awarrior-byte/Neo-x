@@ -137,6 +137,7 @@ fun LibraryScreen(
     selectedPlaylistVideos: List<VideoEntity>,
     searchQuery: String,
     isScanning: Boolean,
+    isInitialScanPending: Boolean = false,
     hasMediaPermission: Boolean,
     hasPartialMediaAccess: Boolean = false,
     settings: PlayerSettings,
@@ -1145,6 +1146,10 @@ fun LibraryScreen(
                 }
             }
 
+            if (hasMediaPermission && (isScanning || isInitialScanPending)) {
+                ScanningWaveProgressBar(accentColor = accentColor)
+            }
+
             if (isHomeRoot && activeQuickFilter != null) {
                 Row(
                     modifier = Modifier
@@ -1222,9 +1227,18 @@ fun LibraryScreen(
                         onUseMediaPermission = onRequestMediaPermission
                     )
                 } else {
+                    val isScanActive = isScanning || isInitialScanPending
+                    val isShowingEmptyScanState = isScanActive && when {
+                        selectedFolder != null || selectedPlaylist != null -> false
+                        activeQuickFilter == HomeQuickFilter.RECENTLY_ADDED -> recentlyAddedVideos.isEmpty()
+                        activeQuickFilter != null -> false
+                        showAllVideos -> allVideos.isEmpty()
+                        else -> folders.isEmpty()
+                    }
+                    val showPullRefreshSpinner = isScanning && !isShowingEmptyScanState
                     val pullRefreshState = rememberPullToRefreshState()
                     PullToRefreshBox(
-                        isRefreshing = isScanning,
+                        isRefreshing = showPullRefreshSpinner,
                         onRefresh = {
                             if (selectedFolder != null) {
                                 onRescanFolder(selectedFolder)
@@ -1237,7 +1251,7 @@ fun LibraryScreen(
                         indicator = {
                             PullToRefreshDefaults.Indicator(
                                 state = pullRefreshState,
-                                isRefreshing = isScanning,
+                                isRefreshing = showPullRefreshSpinner,
                                 containerColor = palette.surfaceElevated,
                                 color = accentColor,
                                 modifier = Modifier.align(Alignment.TopCenter)
@@ -1367,7 +1381,9 @@ fun LibraryScreen(
                             actionTarget = ActionSheetTarget.VideoTarget(v, v.folderUri?.let { folderNamesByUri[it] }.orEmpty())
                         }
                     )
-                    activeQuickFilter == HomeQuickFilter.RECENTLY_ADDED -> VideoFlatList(
+                    activeQuickFilter == HomeQuickFilter.RECENTLY_ADDED -> if (recentlyAddedVideos.isEmpty() && isScanActive) {
+                        MediaScanningWaveState(accentColor = accentColor)
+                    } else VideoFlatList(
                         videos = recentlyAddedVideos,
                         folderNamesByUri = folderNamesByUri,
                         detailedBadges = settings.detailedVideoBadges,
@@ -1462,7 +1478,9 @@ fun LibraryScreen(
                         onOpenPlaylist = onOpenPlaylist,
                         onDeletePlaylist = onDeletePlaylist
                     )
-                    showAllVideos -> VideoFlatList(
+                    showAllVideos -> if (allVideos.isEmpty() && isScanActive) {
+                        MediaScanningWaveState(accentColor = accentColor)
+                    } else VideoFlatList(
                         videos = allVideos,
                         folderNamesByUri = folderNamesByUri,
                         detailedBadges = settings.detailedVideoBadges,
@@ -1498,7 +1516,7 @@ fun LibraryScreen(
                         sortOrder = settings.sortOrder,
                         sortResetNonce = sortResetNonce,
                         hasMediaPermission = hasMediaPermission,
-                        isScanning = isScanning,
+                        isScanning = isScanActive,
                         selectedFolderUris = selectedFolderUris,
                         isSelectionMode = isFolderSelectionMode,
                         accentColor = accentColor,

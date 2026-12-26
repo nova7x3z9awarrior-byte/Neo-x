@@ -51,6 +51,10 @@ class MediaRepository(
     fun observeVideosForPlaylist(playlistId: Long): Flow<List<VideoEntity>> =
         dao.observeVideosForPlaylist(playlistId)
 
+    suspend fun hasLibraryEntries(): Boolean = withContext(Dispatchers.IO) {
+        dao.getFoldersOnce().isNotEmpty() || dao.getAllVideosOnce().isNotEmpty()
+    }
+
     suspend fun scanDeviceMediaStore(pruneStale: Boolean = true): Int = withContext(Dispatchers.IO) {
         scanMutex.withLock {
             val existingVideosByUri = dao.getAllVideosOnce().associateBy { it.uri }
