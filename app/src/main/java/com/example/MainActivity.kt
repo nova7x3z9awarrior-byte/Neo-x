@@ -75,6 +75,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -135,6 +136,9 @@ import com.example.player.VideoOrientationMode
 import com.example.ui.KinoXViewModel
 import com.example.ui.PendingDeletePrompt
 import com.example.ui.components.AllFilesAccessDialog
+import com.example.ui.components.LocalNexaBottomSheetHost
+import com.example.ui.components.NexaBottomSheetHostOverlay
+import com.example.ui.components.rememberNexaBottomSheetHostState
 import com.example.ui.screens.MeScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.library.LibraryScreen
@@ -423,6 +427,8 @@ class MainActivity : FragmentActivity() {
                     controller.isAppearanceLightNavigationBars = !useDarkBars
                 }
 
+                val bottomSheetHostState = rememberNexaBottomSheetHostState()
+                CompositionLocalProvider(LocalNexaBottomSheetHost provides bottomSheetHostState) {
                 Box(modifier = Modifier.fillMaxSize().background(palette.bgPlain)) {
                     val hasBackgroundMiniBar = playbackQueue != null && playbackQueue?.isBackgroundMinimized == true
                     val isPlayerFullscreenNow = playbackQueue != null && playbackQueue?.isBackgroundMinimized == false
@@ -434,7 +440,7 @@ class MainActivity : FragmentActivity() {
                         onSettingsTriggerConsumed = { pendingOpenSettings = false },
                         onSuppressNextAutoLock = { suppressNextAutoLock = true },
                         onBottomBarVisibilityChange = { isBottomBarVisible = it },
-                        allowDoubleBackExit = !needsAppGate && !isPlayerFullscreenNow,
+                        allowDoubleBackExit = !needsAppGate && !isPlayerFullscreenNow && bottomSheetHostState.entries.isEmpty(),
                         hasBackgroundMiniBar = hasBackgroundMiniBar
                     )
 
@@ -579,6 +585,11 @@ class MainActivity : FragmentActivity() {
                         }
                     }
 
+                    NexaBottomSheetHostOverlay(
+                        state = bottomSheetHostState,
+                        visible = !isPlayerFullscreenNow && !needsAppGate
+                    )
+
                     if (needsAppGate) {
                         AppLockGateOverlay(
                             accentColor = accentColor,
@@ -648,6 +659,7 @@ class MainActivity : FragmentActivity() {
                             }
                         )
                     }
+                }
                 }
             }
         }
