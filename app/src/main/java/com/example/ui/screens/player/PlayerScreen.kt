@@ -141,6 +141,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -193,6 +194,7 @@ fun PlayerScreen(
     onPipPermissionChoice: (Boolean) -> Unit = {},
     onPlaybackStatusChange: (isPlaying: Boolean, isAudioOnly: Boolean, width: Int, height: Int, errorMessage: String?) -> Unit = { _, _, _, _, _ -> },
     onSuppressNextAutoLock: () -> Unit = {},
+    onRegisterVolumeKeyHandler: (((isUp: Boolean) -> Unit)?) -> Unit = {},
     onOpenSettings: () -> Unit,
     onExitPlayer: () -> Unit,
     onMinimizeToBackground: () -> Unit = onExitPlayer
@@ -239,7 +241,13 @@ fun PlayerScreen(
                 subtitleEncoding = settings.subtitleEncoding,
                 showSubtitles = settings.showSubtitlesEnabled,
                 softwareFallback = settings.softwareFallback,
-                fastLavcDecode = settings.fastLavcDecode
+                fastLavcDecode = settings.fastLavcDecode,
+                initialFiltersActive = settings.picBrightness != 0 ||
+                    settings.picContrast != 0 ||
+                    settings.picSaturation != 0 ||
+                    settings.picGamma != 0 ||
+                    settings.picSharpness != 0,
+                initialLoudnessNorm = settings.loudnessNormalization
             )
             setAspectMode(if (settings.rememberAspectRatio) settings.defaultAspectMode else AspectMode.FIT)
         }
@@ -805,11 +813,83 @@ fun PlayerScreen(
         }
     }
 
+    // Sync persisted loudness normalization whenever Settings updates
+    LaunchedEffect(settings.loudnessNormalization) {
+        if (loudnessNorm != settings.loudnessNormalization) {
+            loudnessNorm = settings.loudnessNormalization
+        }
+    }
+
     // Apply persisted audio/video filters, rotation, mirror, and native subtitle styling
-    LaunchedEffect(mpvView) {
+    LaunchedEffect(mpvView, playbackState.isFileLoaded, loudnessNorm) {
         mpvView.setAudioFilters(eqEnabled, eqPreampDb, eqBandsDb, loudnessNorm)
         mpvView.setDeinterlace(deinterlaceMode)
         mpvView.setPictureFilters(picBrightness, picContrast, picSaturation, picGamma, picSharpness)
+    }
+
+    val latestSettings by rememberUpdatedState(settings)
+    val latestOnRegisterVolumeKeyHandler by rememberUpdatedState(onRegisterVolumeKeyHandler)
+    DisposableEffect(isMinimized, isInPipMode, audioManager, maxSystemVolume) {
+        if (!isMinimized && !isInPipMode && audioManager != null) {
+            val handler: (Boolean) -> Unit = { isUp ->
+                val s = latestSettings
+                val boostAllowed = s.volumeBoostEnabled && s.maxVolumeLimit > 100
+                val maxVolLimit = if (boostAllowed) s.maxVolumeLimit.coerceIn(100, 200) else 100
+                val curSys = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                val curMpv = mpvView.playbackState.value.mpvVolume
+                val inBoost = boostAllowed && curSys >= maxSystemVolume && curMpv > 100
+                if (isUp && mpvView.playbackState.value.isMuted) {
+                    mpvView.setMuted(false)
+                }
+                val nextPct: Int = if (isUp) {
+                    when {
+                        curSys < maxSystemVolume -> {
+                            val nextSys = (curSys + 1).coerceAtMost(maxSystemVolume)
+                            runCatching {
+                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, nextSys, 0)
+                            }
+                            if (curMpv != 100) mpvView.setMpvVolume(100)
+                            ((nextSys.toFloat() / maxSystemVolume) * 100f).roundToInt()
+                        }
+                        boostAllowed -> {
+                            val nextBoost = (curMpv.coerceAtLeast(100) + 10).coerceAtMost(maxVolLimit)
+                            mpvView.setMpvVolume(nextBoost)
+                            nextBoost
+                        }
+                        else -> 100
+                    }
+                } else {
+                    when {
+                        inBoost -> {
+                            val nextBoost = (curMpv - 10).coerceAtLeast(100)
+                            mpvView.setMpvVolume(nextBoost)
+                            nextBoost
+                        }
+                        else -> {
+                            val nextSys = (curSys - 1).coerceAtLeast(0)
+                            runCatching {
+                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, nextSys, 0)
+                            }
+                            if (curMpv != 100) mpvView.setMpvVolume(100)
+                            ((nextSys.toFloat() / maxSystemVolume) * 100f).roundToInt()
+                        }
+                    }
+                }
+                hudState.update(
+                    type = GestureHudType.VOLUME,
+                    floatVal = (nextPct.toFloat() / maxVolLimit.toFloat()).coerceIn(0f, 1f),
+                    intVal = nextPct,
+                    timedAutoHide = true
+                )
+            }
+            latestOnRegisterVolumeKeyHandler(handler)
+            onDispose {
+                latestOnRegisterVolumeKeyHandler(null)
+            }
+        } else {
+            latestOnRegisterVolumeKeyHandler(null)
+            onDispose {}
+        }
     }
 
     LaunchedEffect(videoRotationDeg, mirrorFlip) {
@@ -2343,6 +2423,9 @@ private fun BoxScope.GestureOverlayHost(
             type == GestureHudType.DECODER
         ) {
             delay(900L)
+            hudState.clear()
+        } else if (type == GestureHudType.VOLUME && tick > 0L) {
+            delay(1200L)
             hudState.clear()
         }
     }

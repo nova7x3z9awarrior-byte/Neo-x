@@ -1508,6 +1508,40 @@ fun LibraryScreen(
                             actionTarget = ActionSheetTarget.VideoTarget(v, v.folderUri?.let { folderNamesByUri[it] }.orEmpty())
                         }
                     )
+                    searchQuery.isNotBlank() -> HomeSearchResultsList(
+                        folders = folders,
+                        videos = allVideos,
+                        folderSizesBytes = folderSizesBytes,
+                        newVideoCountsByFolder = newVideoCountsByFolder,
+                        folderNamesByUri = folderNamesByUri,
+                        detailedBadges = settings.detailedVideoBadges,
+                        selectedFolderUris = selectedFolderUris,
+                        selectedVideoUris = selectedVideoUris,
+                        isFolderSelectionMode = isFolderSelectionMode,
+                        isVideoSelectionMode = isVideoSelectionMode,
+                        imageLoader = videoImageLoader,
+                        accentColor = accentColor,
+                        onAtTopChanged = { isListAtTop = it },
+                        onClearSearch = { onSearchQueryChange("") },
+                        onOpenFolder = { onOpenFolder(it) },
+                        onToggleSelectFolder = { f ->
+                            selectedFolderUris = if (f.treeUri in selectedFolderUris) selectedFolderUris - f.treeUri
+                            else selectedFolderUris + f.treeUri
+                        },
+                        onLongPressFolder = { f -> selectedFolderUris = selectedFolderUris + f.treeUri },
+                        onFolderMoreClick = { f ->
+                            actionTarget = ActionSheetTarget.FolderTarget(f, folderSizesBytes[f.treeUri] ?: 0L)
+                        },
+                        onPlayVideo = { onPlayVideo(it, allVideos) },
+                        onToggleSelectVideo = { v ->
+                            selectedVideoUris = if (v.uri in selectedVideoUris) selectedVideoUris - v.uri
+                            else selectedVideoUris + v.uri
+                        },
+                        onLongPressVideo = { v -> selectedVideoUris = selectedVideoUris + v.uri },
+                        onVideoMoreClick = { v ->
+                            actionTarget = ActionSheetTarget.VideoTarget(v, v.folderUri?.let { folderNamesByUri[it] }.orEmpty())
+                        }
+                    )
                     else -> FoldersContent(
                         folders = folders,
                         folderSizesBytes = folderSizesBytes,

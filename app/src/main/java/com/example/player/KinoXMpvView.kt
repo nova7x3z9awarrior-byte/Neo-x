@@ -47,6 +47,9 @@ class KinoXMpvView @JvmOverloads constructor(
     private val externalAudioPfds = mutableListOf<ParcelFileDescriptor>()
     private var pendingStartSec: Double = 0.0
     private var initialDecoder: DecoderMode = DecoderMode.HW
+    private var requestedDecoder: DecoderMode = DecoderMode.HW
+    private var hasActivePictureFilters: Boolean = false
+    private var lastLoudnessNormalization: Boolean = true
     private var initialSpeed: Float = 1.0f
     private var initialPitchCorrection: Boolean = true
     private var initialSubSize: Int = 48
@@ -92,10 +95,15 @@ class KinoXMpvView @JvmOverloads constructor(
         subtitleEncoding: String = "UTF-8",
         showSubtitles: Boolean = true,
         softwareFallback: Boolean = true,
-        fastLavcDecode: Boolean = true
+        fastLavcDecode: Boolean = true,
+        initialFiltersActive: Boolean = false,
+        initialLoudnessNorm: Boolean = true
     ) {
         if (isEngineInitialized) return
         initialDecoder = decoder
+        requestedDecoder = decoder
+        hasActivePictureFilters = initialFiltersActive
+        lastLoudnessNormalization = initialLoudnessNorm
         initialSpeed = speed
         initialPitchCorrection = pitchCorrection
         initialSubSize = subSize
@@ -176,14 +184,14 @@ class KinoXMpvView @JvmOverloads constructor(
         mpv.setOptionString("video-sync", "audio")
         mpv.setOptionString("autosync", "30")
         mpv.setOptionString("correct-pts", "yes")
-        // Fast hardware/software decoding & instant seek recovery
-        mpv.setOptionString("hwdec", initialDecoder.mpvValue)
+        // Fast hardware/software decoding & exact seek recovery
+        mpv.setOptionString("hwdec", resolveEffectiveHwdec(initialDecoder, hasActivePictureFilters))
         mpv.setOptionString("hwdec-codecs", "all")
         mpv.setOptionString("hwdec-software-fallback", if (initialSoftwareFallback) "yes" else "no")
         mpv.setOptionString("vd-lavc-threads", "0")
         mpv.setOptionString("vd-lavc-fast", if (initialFastLavcDecode) "yes" else "no")
         mpv.setOptionString("vd-lavc-framedrop", "nonref")
-        mpv.setOptionString("hr-seek", "no")
+        mpv.setOptionString("hr-seek", "yes")
         mpv.setOptionString("hr-seek-framedrop", "yes")
         // Audio low-latency output
         mpv.setOptionString("ao", "audiotrack,opensles")
@@ -724,7 +732,7 @@ class KinoXMpvView @JvmOverloads constructor(
         lastEmittedPosSec = clamped
         seekLockUntilMs = now + SEEK_LOCK_WINDOW_MS
         _positionSec.value = clamped
-        withMpv { mpv.command("seek", clamped.toString(), "absolute+keyframes") }
+        withMpv { mpv.command("seek", clamped.toString(), "absolute+exact") }
         if (_playbackState.value.isCompleted) {
             _playbackState.update { it.copy(isCompleted = false) }
         }
@@ -740,7 +748,7 @@ class KinoXMpvView @JvmOverloads constructor(
         lastEmittedPosSec = target
         seekLockUntilMs = now + SEEK_LOCK_WINDOW_MS
         _positionSec.value = target
-        withMpv { mpv.command("seek", deltaSeconds.toString(), "relative+keyframes") }
+        withMpv { mpv.command("seek", deltaSeconds.toString(), "relative+exact") }
         if (_playbackState.value.isCompleted) {
             _playbackState.update { it.copy(isCompleted = false) }
         }
@@ -760,29 +768,42 @@ class KinoXMpvView @JvmOverloads constructor(
         _playbackState.update { it.copy(audioPitchCorrection = enabled) }
     }
 
+    private fun resolveEffectiveHwdec(mode: DecoderMode, filtersActive: Boolean): String {
+        return if (filtersActive && (mode == DecoderMode.HW || mode == DecoderMode.AUTO)) {
+            DecoderMode.HW_PLUS.mpvValue
+        } else {
+            mode.mpvValue
+        }
+    }
+
+    private fun reloadVideoDecoderLocked(resumePos: Double) {
+        val reloaded = runCatching { mpv.command("video-reload") }.isSuccess
+        if (!reloaded) {
+            val activeVid = runCatching { mpv.getPropertyString("vid") }.getOrNull()
+                ?.takeIf { it.isNotBlank() && it != "no" } ?: "auto"
+            runCatching {
+                mpv.setPropertyString("vid", "no")
+                mpv.setPropertyString("vid", activeVid)
+                if (resumePos > 0.5) {
+                    mpv.command("seek", resumePos.toString(), "absolute+exact")
+                }
+            }
+        } else if (resumePos > 0.5) {
+            pendingResumeSeekSec = resumePos
+        }
+    }
+
     fun setDecoderMode(mode: DecoderMode) {
         if (!isEngineInitialized || isDestroyed || _playbackState.value.decoderMode == mode) return
+        requestedDecoder = mode
+        val effectiveHwdec = resolveEffectiveHwdec(mode, hasActivePictureFilters)
         val wasLoaded = _playbackState.value.isFileLoaded
         val resumePos = _positionSec.value.coerceAtLeast(0.0)
         synchronized(mpvLock) {
             if (!isEngineInitialized || isDestroyed) return
-            runCatching { mpv.setPropertyString("hwdec", mode.mpvValue) }
+            runCatching { mpv.setPropertyString("hwdec", effectiveHwdec) }
             if (wasLoaded) {
-                // Force libmpv to actually tear down & re-open the video decoder (mediacodec vs copy vs sw)
-                val reloaded = runCatching { mpv.command("video-reload") }.isSuccess
-                if (!reloaded) {
-                    val activeVid = runCatching { mpv.getPropertyString("vid") }.getOrNull()
-                        ?.takeIf { it.isNotBlank() && it != "no" } ?: "auto"
-                    runCatching {
-                        mpv.setPropertyString("vid", "no")
-                        mpv.setPropertyString("vid", activeVid)
-                        if (resumePos > 0.5) {
-                            mpv.command("seek", resumePos.toString(), "absolute+keyframes")
-                        }
-                    }
-                } else if (resumePos > 0.5) {
-                    pendingResumeSeekSec = resumePos
-                }
+                reloadVideoDecoderLocked(resumePos)
             }
         }
         _playbackState.update { it.copy(decoderMode = mode) }
@@ -1053,12 +1074,41 @@ class KinoXMpvView @JvmOverloads constructor(
         gamma: Int,
         sharpness: Int
     ) {
-        withMpv {
-            mpv.setPropertyInt("brightness", brightness.coerceIn(-100, 100))
-            mpv.setPropertyInt("contrast", contrast.coerceIn(-100, 100))
-            mpv.setPropertyInt("saturation", saturation.coerceIn(-100, 100))
-            mpv.setPropertyInt("gamma", gamma.coerceIn(-100, 100))
-            mpv.setPropertyDouble("sharpen", (sharpness.coerceIn(0, 100) / 25.0))
+        val clampedBrightness = brightness.coerceIn(-100, 100)
+        val clampedContrast = contrast.coerceIn(-100, 100)
+        val clampedSaturation = saturation.coerceIn(-100, 100)
+        val clampedGamma = gamma.coerceIn(-100, 100)
+        val clampedSharpness = sharpness.coerceIn(0, 100)
+        val anyActive = clampedBrightness != 0 ||
+            clampedContrast != 0 ||
+            clampedSaturation != 0 ||
+            clampedGamma != 0 ||
+            clampedSharpness != 0
+        val prevHwdec = resolveEffectiveHwdec(requestedDecoder, hasActivePictureFilters)
+        hasActivePictureFilters = anyActive
+        val nextHwdec = resolveEffectiveHwdec(requestedDecoder, hasActivePictureFilters)
+        val shouldSwitchHwdec = prevHwdec != nextHwdec
+        val wasLoaded = _playbackState.value.isFileLoaded
+        val resumePos = _positionSec.value.coerceAtLeast(0.0)
+
+        synchronized(mpvLock) {
+            if (!isEngineInitialized || isDestroyed) return
+            if (shouldSwitchHwdec) {
+                runCatching { mpv.setPropertyString("hwdec", nextHwdec) }
+            }
+            runCatching {
+                mpv.setPropertyInt("brightness", clampedBrightness)
+                mpv.setPropertyInt("contrast", clampedContrast)
+                mpv.setPropertyInt("saturation", clampedSaturation)
+                mpv.setPropertyInt("gamma", clampedGamma)
+                mpv.setPropertyDouble("sharpen", (clampedSharpness / 25.0))
+            }
+            if (shouldSwitchHwdec && wasLoaded) {
+                reloadVideoDecoderLocked(resumePos)
+            }
+        }
+        if (shouldSwitchHwdec && wasLoaded) {
+            postDelayed({ refreshStats(force = true) }, 450L)
         }
     }
 
@@ -1068,7 +1118,7 @@ class KinoXMpvView @JvmOverloads constructor(
     }
 
     fun setEqualizer(enabled: Boolean, preampDb: Float, bandsDb: List<Float>) {
-        setAudioFilters(enabled, preampDb, bandsDb, loudnessNormalization = false)
+        setAudioFilters(enabled, preampDb, bandsDb, loudnessNormalization = lastLoudnessNormalization)
     }
 
     fun setAudioFilters(
@@ -1077,6 +1127,7 @@ class KinoXMpvView @JvmOverloads constructor(
         bandsDb: List<Float>,
         loudnessNormalization: Boolean
     ) {
+        lastLoudnessNormalization = loudnessNormalization
         withMpv {
             val freqs = listOf(31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
             val filters = buildList {
@@ -1480,7 +1531,7 @@ class KinoXMpvView @JvmOverloads constructor(
         private const val STATS_THROTTLE_MS = 800L
         private const val POS_UPDATE_DELTA_SEC = 0.20
         private const val SEEK_PREVIEW_THROTTLE_MS = 85L
-        private const val SEEK_LOCK_WINDOW_MS = 220L
+        private const val SEEK_LOCK_WINDOW_MS = 350L
 
         fun prewarmAssets(context: Context) {
             if (assetsCopied) return

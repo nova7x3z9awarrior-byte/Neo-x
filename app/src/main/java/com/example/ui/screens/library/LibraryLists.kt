@@ -557,7 +557,7 @@ internal fun VideoFlatList(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun VideoFlatRow(
+internal fun VideoFlatRow(
     video: VideoEntity,
     folderName: String,
     detailedBadges: Boolean,
@@ -787,5 +787,150 @@ private fun VideoFlatRow(
                 )
             }
         }
+    }
+}
+
+@Composable
+internal fun HomeSearchResultsList(
+    folders: List<FolderEntity>,
+    videos: List<VideoEntity>,
+    folderSizesBytes: Map<String, Long>,
+    newVideoCountsByFolder: Map<String, Int>,
+    folderNamesByUri: Map<String, String>,
+    detailedBadges: Boolean,
+    selectedFolderUris: Set<String>,
+    selectedVideoUris: Set<String>,
+    isFolderSelectionMode: Boolean,
+    isVideoSelectionMode: Boolean,
+    imageLoader: ImageLoader,
+    accentColor: Color,
+    onAtTopChanged: (Boolean) -> Unit = {},
+    onClearSearch: () -> Unit,
+    onOpenFolder: (FolderEntity) -> Unit,
+    onToggleSelectFolder: (FolderEntity) -> Unit,
+    onLongPressFolder: (FolderEntity) -> Unit,
+    onFolderMoreClick: (FolderEntity) -> Unit,
+    onPlayVideo: (VideoEntity) -> Unit,
+    onToggleSelectVideo: (VideoEntity) -> Unit,
+    onLongPressVideo: (VideoEntity) -> Unit,
+    onVideoMoreClick: (VideoEntity) -> Unit
+) {
+    val palette = NexaTheme.colors
+    if (folders.isEmpty() && videos.isEmpty()) {
+        PlainEmptyPrompt(
+            title = "No Matches Found",
+            subtitle = "No folders or videos matched your search.",
+            buttonLabel = "Clear Search",
+            accentColor = accentColor,
+            onActionClick = onClearSearch
+        )
+        return
+    }
+
+    val lastPlayedUri = remember(videos) {
+        videos.filter { it.lastPlayedAt > 0L }.maxByOrNull { it.lastPlayedAt }?.uri
+    }
+    val newVideoCutoffMs = remember {
+        System.currentTimeMillis() - (7L * 24L * 60L * 60L * 1000L)
+    }
+    val listState = rememberLazyListState()
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collect { (idx, off) ->
+                onAtTopChanged(idx == 0 && off <= 4)
+            }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(bottom = 96.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("home_search_results_list")
+        ) {
+            if (folders.isNotEmpty()) {
+                item(key = "search_header_folders", contentType = "search_header") {
+                    Text(
+                        text = "Folders (${folders.size})",
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        letterSpacing = 0.3.sp,
+                        color = palette.inkSecondary,
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp)
+                    )
+                }
+                itemsIndexed(
+                    items = folders,
+                    key = { _, it -> "sf_${it.treeUri}" },
+                    contentType = { _, _ -> "folder_list" }
+                ) { index, folder ->
+                    FolderFlatRow(
+                        folder = folder,
+                        folderSizeBytes = folderSizesBytes[folder.treeUri] ?: 0L,
+                        newVideoCount = newVideoCountsByFolder[folder.treeUri] ?: 0,
+                        colorIndex = index,
+                        isSelectionMode = isFolderSelectionMode,
+                        isSelected = folder.treeUri in selectedFolderUris,
+                        onClick = {
+                            if (isFolderSelectionMode) onToggleSelectFolder(folder)
+                            else onOpenFolder(folder)
+                        },
+                        onLongClick = { onLongPressFolder(folder) },
+                        onMoreClick = { onFolderMoreClick(folder) }
+                    )
+                }
+            }
+            if (videos.isNotEmpty()) {
+                item(key = "search_header_videos", contentType = "search_header") {
+                    Text(
+                        text = "Videos (${videos.size})",
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        letterSpacing = 0.3.sp,
+                        color = palette.inkSecondary,
+                        modifier = Modifier.padding(
+                            start = 20.dp,
+                            end = 20.dp,
+                            top = if (folders.isNotEmpty()) 14.dp else 8.dp,
+                            bottom = 2.dp
+                        )
+                    )
+                }
+                items(
+                    items = videos,
+                    key = { "sv_${it.uri}" },
+                    contentType = { "video_row" }
+                ) { video ->
+                    val folderName = video.folderUri?.let { folderNamesByUri[it] }.orEmpty()
+                    val isNew = video.lastPlayedAt == 0L && video.lastPositionMs == 0L && video.addedAt >= newVideoCutoffMs
+                    VideoFlatRow(
+                        video = video,
+                        folderName = folderName,
+                        detailedBadges = detailedBadges,
+                        isNew = isNew,
+                        isActiveResume = video.uri == lastPlayedUri,
+                        isSelectionMode = isVideoSelectionMode,
+                        isSelected = video.uri in selectedVideoUris,
+                        imageLoader = imageLoader,
+                        accentColor = accentColor,
+                        onClick = {
+                            if (isVideoSelectionMode) onToggleSelectVideo(video)
+                            else onPlayVideo(video)
+                        },
+                        onLongClick = { onLongPressVideo(video) },
+                        onMoreClick = { onVideoMoreClick(video) }
+                    )
+                }
+            }
+        }
+        LazyColumnFastScroller(
+            listState = listState,
+            totalItems = folders.size + videos.size,
+            accentColor = accentColor,
+            modifier = Modifier.align(Alignment.CenterEnd)
+        )
     }
 }

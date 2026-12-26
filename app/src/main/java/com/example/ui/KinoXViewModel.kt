@@ -270,11 +270,21 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
 
     val allVideos: StateFlow<List<VideoEntity>> = combine(
         rawVideos,
+        repository.foldersFlow,
         _searchQuery,
         settings
-    ) { list, query, prefs ->
-        val filtered = if (query.isBlank()) list
-        else list.filter { it.title.contains(query, ignoreCase = true) }
+    ) { list, folderList, query, prefs ->
+        val renamed = prefs.renamedTitles
+        val folderNames = folderList.associate { f ->
+            val override = renamed[f.treeUri]
+            f.treeUri to (if (!override.isNullOrBlank()) override else f.name)
+        }
+        val trimmedQuery = query.trim()
+        val filtered = if (trimmedQuery.isEmpty()) list
+        else list.filter { video ->
+            video.title.contains(trimmedQuery, ignoreCase = true) ||
+                (video.folderUri?.let { folderNames[it] }?.contains(trimmedQuery, ignoreCase = true) == true)
+        }
         sortVideos(filtered, prefs.sortOrder)
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())

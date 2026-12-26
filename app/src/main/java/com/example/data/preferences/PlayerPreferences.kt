@@ -115,7 +115,7 @@ data class PlayerSettings(
     val eqEnabled: Boolean = false,
     val eqPreampDb: Float = 0f,
     val eqBandsDb: List<Float> = List(10) { 0f },
-    val loudnessNormalization: Boolean = false,
+    val loudnessNormalization: Boolean = true,
     val nightMode: Boolean = false,
     val deinterlaceMode: String = "no",
     val softwareFallback: Boolean = true,
@@ -341,7 +341,7 @@ class PlayerPreferencesRepository(private val context: Context) {
             eqEnabled = prefs[Keys.EQ_ENABLED] ?: false,
             eqPreampDb = (prefs[Keys.EQ_PREAMP_DB] ?: 0f).coerceIn(-20f, 20f),
             eqBandsDb = parseFloatList(prefs[Keys.EQ_BANDS_JSON], 10),
-            loudnessNormalization = prefs[Keys.LOUDNESS_NORMALIZATION] ?: false,
+            loudnessNormalization = prefs[Keys.LOUDNESS_NORMALIZATION] ?: true,
             nightMode = prefs[Keys.NIGHT_MODE] ?: false,
             deinterlaceMode = prefs[Keys.DEINTERLACE_MODE]?.let {
                 if (it.equals("off", ignoreCase = true)) "no" else it
@@ -691,7 +691,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         it[Keys.EQ_ENABLED] = false
         it[Keys.EQ_PREAMP_DB] = 0f
         it[Keys.EQ_BANDS_JSON] = encodeFloatList(List(10) { 0f })
-        it[Keys.LOUDNESS_NORMALIZATION] = false
+        it[Keys.LOUDNESS_NORMALIZATION] = true
         it[Keys.NIGHT_MODE] = false
         it[Keys.DEINTERLACE_MODE] = "no"
         it[Keys.SOFTWARE_FALLBACK] = true

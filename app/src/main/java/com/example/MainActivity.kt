@@ -17,6 +17,7 @@ import android.os.Environment
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.KeyEvent
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -168,6 +169,7 @@ class MainActivity : FragmentActivity() {
     private val viewModel: KinoXViewModel by viewModels()
     private var appUnlocked by mutableStateOf(false)
     private var pipDismissCheckPending = false
+    private var volumeKeyHandler: ((isUp: Boolean) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -508,6 +510,7 @@ class MainActivity : FragmentActivity() {
                             onPipPermissionChoice = viewModel::markPipPermissionPromptHandled,
                             onPlaybackStatusChange = viewModel::updateLivePlayerStatus,
                             onSuppressNextAutoLock = { suppressNextAutoLock = true },
+                            onRegisterVolumeKeyHandler = { handler -> volumeKeyHandler = handler },
                             onOpenSettings = {
                                 viewModel.closePlayer()
                                 pendingOpenSettings = true
@@ -733,6 +736,17 @@ class MainActivity : FragmentActivity() {
         if (viewModel.settings.value.appLockEnabled) {
             appUnlocked = false
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val handler = volumeKeyHandler
+        if (handler != null && (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                handler(event.keyCode == KeyEvent.KEYCODE_VOLUME_UP)
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun handleIncomingIntent(intent: Intent?) {

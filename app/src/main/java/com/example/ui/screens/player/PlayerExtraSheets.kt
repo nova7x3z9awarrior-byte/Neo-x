@@ -263,7 +263,7 @@ internal fun PictureRotateSheetContent(
 ) {
     CompactSheetTitle(title = "Picture & Rotate")
     Text(
-        text = "Filters apply directly to video output (best in HW+ or SW mode).",
+        text = "Filters apply automatically in all decoder modes.",
         style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
         color = InkSecondary,
         modifier = Modifier.padding(top = 2.dp, bottom = 8.dp)

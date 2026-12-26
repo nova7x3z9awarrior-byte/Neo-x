@@ -754,12 +754,14 @@ fun SettingsScreen(
                 }
             }
 
+
             // 4. AUDIO
             val showMaxVol = matches("audio", "maximum volume limit", "boost", "100%", "200%")
+            val showLoudness = matches("audio", "loudness normalization", "loudness", "normalize", "dialogue", "equalizer", "volume")
             val showUnplug = matches("audio", "pause when headphones unplug", "unplug", "headphones")
             val showFocus = matches("audio", "pause other audio apps", "focus")
             val showSleep = matches("audio", "sleep timer default", "timer", "expires")
-            if (showMaxVol || showUnplug || showFocus || showSleep) {
+            if (showMaxVol || showLoudness || showUnplug || showFocus || showSleep) {
                 anySectionMatched = true
                 item { SettingsSectionHeader("Audio") }
                 if (showMaxVol) {
@@ -773,6 +775,20 @@ fun SettingsScreen(
                             accentColor = accentColor,
                             onClick = { activePicker = SettingsPickerKey.MAX_VOLUME_LIMIT },
                             testTag = "setting_max_volume_limit"
+                        )
+                    }
+                }
+                if (showLoudness) {
+                    item {
+                        if (showMaxVol) SettingsItemDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.MusicNote,
+                            title = "Loudness normalization",
+                            subtitle = "Balance quiet dialogue and loud peaks (synced with Equalizer)",
+                            checked = settings.loudnessNormalization,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updateLoudnessNormalization,
+                            testTag = "setting_loudness_normalization_toggle"
                         )
                     }
                 }

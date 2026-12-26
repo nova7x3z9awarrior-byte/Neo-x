@@ -113,6 +113,7 @@ internal class GestureHudState {
         this.seekTargetSec = seekTarget
         this.seekDeltaSec = seekDelta
         if (timedAutoHide) eventTick = SystemClock.elapsedRealtime()
+        else eventTick = 0L
     }
 
     fun accumulateDoubleTap(isForward: Boolean, stepSeconds: Int) {
