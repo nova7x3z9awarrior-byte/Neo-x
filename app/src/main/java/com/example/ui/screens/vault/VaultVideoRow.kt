@@ -98,9 +98,10 @@ internal fun VaultVideoRow(
                 .background(palette.thumbBg),
             contentAlignment = Alignment.Center
         ) {
-            if (thumbBitmap != null) {
+            val currentThumb = thumbBitmap
+            if (currentThumb != null) {
                 Image(
-                    bitmap = thumbBitmap!!.asImageBitmap(),
+                    bitmap = currentThumb.asImageBitmap(),
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()

@@ -1290,8 +1290,9 @@ private fun RecoveryKeyDialog(
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (!err.isNullOrBlank()) {
-                    Text(err!!, fontFamily = InterFamily, fontSize = 12.sp, color = palette.danger)
+                val currentErr = err
+                if (!currentErr.isNullOrBlank()) {
+                    Text(currentErr, fontFamily = InterFamily, fontSize = 12.sp, color = palette.danger)
                 }
             }
         },

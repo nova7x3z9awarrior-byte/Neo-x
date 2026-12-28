@@ -143,7 +143,7 @@ class VideoThumbnailFetcher(
                 "content" -> {
                     try {
                         retriever.setDataSource(context, uri)
-                    } catch (_: Throwable) {
+                    } catch (_: Exception) {
                         pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return null
                         retriever.setDataSource(pfd.fileDescriptor)
                     }
@@ -166,7 +166,7 @@ class VideoThumbnailFetcher(
                 }
             }
             null
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             null
         } finally {
             runCatching { retriever.release() }
@@ -213,7 +213,7 @@ class VideoThumbnailFetcher(
                 val scaled = Bitmap.createScaledBitmap(raw, dstW, dstH, true)
                 if (scaled !== raw) raw.recycle()
                 scaled
-            } catch (_: Throwable) {
+            } catch (_: Exception) {
                 raw
             }
         } else {

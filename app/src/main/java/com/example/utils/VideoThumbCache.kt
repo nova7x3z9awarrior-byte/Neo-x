@@ -314,7 +314,7 @@ object VideoThumbCache {
             val scaled = Bitmap.createScaledBitmap(raw, dstW, dstH, true)
             if (scaled !== raw) runCatching { raw.recycle() }
             scaled
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             raw
         }
     }

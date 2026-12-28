@@ -26,6 +26,7 @@ import android.webkit.MimeTypeMap
 import androidx.documentfile.provider.DocumentFile
 import com.example.data.local.VaultVideoEntity
 import com.example.data.preferences.PlayerPreferencesRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
@@ -138,10 +139,12 @@ class PrivateVaultManager(
     init {
         wipeTempPlaybackCache()
         VaultContentProvider.registerOpener { itemId ->
+            if (!unlocked) return@registerOpener null
             val item = activeItemsMap[itemId] ?: return@registerOpener null
             openSeekableVaultFdBlocking(item)
         }
         VaultContentProvider.registerMimeResolver { itemId ->
+            if (!unlocked) return@registerMimeResolver null
             val item = activeItemsMap[itemId] ?: return@registerMimeResolver null
             resolveMimeTypeForTitle(item.title)
         }
@@ -161,6 +164,7 @@ class PrivateVaultManager(
         unlocked = false
         decoyMode = false
         legacyDataKey = null
+        activeItemsMap.clear()
         thumbCache.evictAll()
         wipeTempPlaybackCache()
     }
@@ -219,7 +223,8 @@ class PrivateVaultManager(
         val hash = hashSecret(cleanSecret, salt, PBKDF2_ITERATIONS)
         preferences.saveVaultRecoveryHash(
             hashBase64 = Base64.encodeToString(hash, Base64.NO_WRAP),
-            saltBase64 = Base64.encodeToString(salt, Base64.NO_WRAP)
+            saltBase64 = Base64.encodeToString(salt, Base64.NO_WRAP),
+            iterations = PBKDF2_ITERATIONS
         )
     }
 
@@ -238,13 +243,14 @@ class PrivateVaultManager(
         if (hashB64.isBlank() || saltB64.isBlank()) {
             return@withContext VaultAuthResult.KeystoreError
         }
+        val storedIterations = preferences.getVaultRecoveryIterations().coerceIn(10_000, 300_000)
         val matched = if (clean.length < MIN_RECOVERY_LENGTH) {
             false
         } else {
             runCatching {
                 val salt = Base64.decode(saltB64, Base64.NO_WRAP)
                 val expected = Base64.decode(hashB64, Base64.NO_WRAP)
-                val actual = hashSecret(clean, salt, PBKDF2_ITERATIONS)
+                val actual = hashSecret(clean, salt, storedIterations)
                 MessageDigest.isEqual(expected, actual)
             }.getOrDefault(false)
         }
@@ -273,6 +279,9 @@ class PrivateVaultManager(
                 )
                 VaultAuthResult.InvalidPin(MAX_PIN_ATTEMPTS - nextRecoveryAttempts)
             }
+        }
+        if (storedIterations != PBKDF2_ITERATIONS) {
+            saveRecoverySecretInternal(clean)
         }
         VaultAuthResult.Success
     }
@@ -794,7 +803,9 @@ class PrivateVaultManager(
                             secEx.userAction.actionIntent.intentSender
                         )
                     }
-                } catch (_: Throwable) {
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
                     // Fall through to unavailable
                 }
 
@@ -915,7 +926,9 @@ class PrivateVaultManager(
                                 )
                             }
                             failed.add(raw)
-                        } catch (_: Throwable) {
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Exception) {
                             failed.add(raw)
                         }
                     }
@@ -1059,7 +1072,9 @@ class PrivateVaultManager(
                                 ) {
                                     recoverableException = secEx
                                 }
-                            } catch (_: Throwable) {
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: Exception) {
                             }
 
                             if (!diskPath.isNullOrBlank()) {
@@ -1131,7 +1146,9 @@ class PrivateVaultManager(
                                     )
                                 }
                                 failed.add(raw)
-                            } catch (_: Throwable) {
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: Exception) {
                                 failed.add(raw)
                             }
                         }
@@ -1233,7 +1250,7 @@ class PrivateVaultManager(
             try {
                 retriever.setDataSource(pfd.fileDescriptor)
                 extractBestFrame(retriever)
-            } catch (_: Throwable) {
+            } catch (_: Exception) {
                 null
             } finally {
                 runCatching { retriever.release() }
@@ -1311,7 +1328,7 @@ class PrivateVaultManager(
                     bmp = extractBestFrame(retriever)
                 }
             }
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
         } finally {
             runCatching { retriever.release() }
             runCatching { pfd?.close() }
@@ -1343,7 +1360,7 @@ class PrivateVaultManager(
                 } catch (_: OutOfMemoryError) {
                     System.gc()
                     null
-                } catch (_: Throwable) {
+                } catch (_: Exception) {
                     null
                 }
                 if (raw != null && !raw.isRecycled && raw.width > 0 && raw.height > 0) {
@@ -1567,7 +1584,7 @@ class PrivateVaultManager(
                 out.flush()
                 buf.fill(0)
                 true
-            } catch (_: Throwable) {
+            } catch (_: Exception) {
                 false
             } finally {
                 reader.close()
@@ -1792,7 +1809,7 @@ class PrivateVaultManager(
         const val MIN_RECOVERY_LENGTH = 4
         const val MAX_PIN_ATTEMPTS = 5
         const val LOCKOUT_DURATION_MS = 3_600_000L // 1 hour base, escalates by +1h per lockout level
-        private const val PBKDF2_ITERATIONS = 65_536
+        private const val PBKDF2_ITERATIONS = 100_000
         private const val MAX_THUMB_CACHE_BYTES = 4 * 1024 * 1024 // 4 MB
         private const val MAX_ENCRYPTED_THUMB_BYTES = 2 * 1024 * 1024L // 2 MB cap
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"

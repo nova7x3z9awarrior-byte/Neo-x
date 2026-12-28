@@ -62,6 +62,10 @@ class KinoXMpvView @JvmOverloads constructor(
     private var initialSoftwareFallback: Boolean = true
     private var initialFastLavcDecode: Boolean = true
     @Volatile
+    private var exactSeekEnabled: Boolean = false
+    @Volatile
+    private var nativeSubtitleRendering: Boolean = false
+    @Volatile
     private var isEngineInitialized: Boolean = false
     @Volatile
     private var isDestroyed: Boolean = false
@@ -80,6 +84,7 @@ class KinoXMpvView @JvmOverloads constructor(
     private var lastEmittedPosSec: Double = -1.0
     private var lastPreviewSeekMs: Long = 0L
     private var seekLockUntilMs: Long = 0L
+    private var lastSeekTargetSec: Double? = null
     private var pendingResumeSeekSec: Double = 0.0
 
     fun setupAndInitialize(
@@ -97,7 +102,8 @@ class KinoXMpvView @JvmOverloads constructor(
         softwareFallback: Boolean = true,
         fastLavcDecode: Boolean = true,
         initialFiltersActive: Boolean = false,
-        initialLoudnessNorm: Boolean = true
+        initialLoudnessNorm: Boolean = true,
+        initialExactSeek: Boolean = false
     ) {
         if (isEngineInitialized) return
         initialDecoder = decoder
@@ -115,6 +121,7 @@ class KinoXMpvView @JvmOverloads constructor(
         initialSubtitleEncoding = subtitleEncoding
         initialSoftwareFallback = softwareFallback
         initialFastLavcDecode = fastLavcDecode
+        exactSeekEnabled = initialExactSeek
         subtitlesEnabled = showSubtitles && !preferredSubLang.equals("Off", ignoreCase = true)
 
         if (!assetsCopied) {
@@ -191,7 +198,7 @@ class KinoXMpvView @JvmOverloads constructor(
         mpv.setOptionString("vd-lavc-threads", "0")
         mpv.setOptionString("vd-lavc-fast", if (initialFastLavcDecode) "yes" else "no")
         mpv.setOptionString("vd-lavc-framedrop", "nonref")
-        mpv.setOptionString("hr-seek", "yes")
+        mpv.setOptionString("hr-seek", if (exactSeekEnabled) "yes" else "no")
         mpv.setOptionString("hr-seek-framedrop", "yes")
         // Audio low-latency output
         mpv.setOptionString("ao", "audiotrack,opensles")
@@ -435,6 +442,7 @@ class KinoXMpvView @JvmOverloads constructor(
         lastStatsRefreshMs = 0L
         lastPreviewSeekMs = 0L
         seekLockUntilMs = 0L
+        lastSeekTargetSec = null
         _positionSec.value = startPositionSec
 
         val hadAbLoop = _playbackState.value.abRepeatA != null || _playbackState.value.abRepeatB != null
@@ -718,9 +726,16 @@ class KinoXMpvView @JvmOverloads constructor(
         lastPreviewSeekMs = now
         val clamped = seconds.coerceAtLeast(0.0)
         lastEmittedPosSec = clamped
+        lastSeekTargetSec = clamped
         seekLockUntilMs = now + SEEK_LOCK_WINDOW_MS
         _positionSec.value = clamped
         withMpv { mpv.command("seek", clamped.toString(), "absolute+keyframes") }
+    }
+
+    fun setExactSeek(enabled: Boolean) {
+        exactSeekEnabled = enabled
+        if (!isEngineInitialized || isDestroyed) return
+        withMpv { mpv.setPropertyString("hr-seek", if (enabled) "yes" else "no") }
     }
 
     fun seekTo(seconds: Double) {
@@ -728,11 +743,15 @@ class KinoXMpvView @JvmOverloads constructor(
         pendingResumeSeekSec = 0.0
         val now = SystemClock.elapsedRealtime()
         val clamped = seconds.coerceAtLeast(0.0)
+        val exact = exactSeekEnabled
         lastPreviewSeekMs = 0L
         lastEmittedPosSec = clamped
-        seekLockUntilMs = now + SEEK_LOCK_WINDOW_MS
+        lastSeekTargetSec = clamped
+        seekLockUntilMs = now + if (exact) EXACT_SEEK_LOCK_WINDOW_MS else SEEK_LOCK_WINDOW_MS
         _positionSec.value = clamped
-        withMpv { mpv.command("seek", clamped.toString(), "absolute+exact") }
+        withMpv {
+            mpv.command("seek", clamped.toString(), if (exact) "absolute+exact" else "absolute+keyframes")
+        }
         if (_playbackState.value.isCompleted) {
             _playbackState.update { it.copy(isCompleted = false) }
         }
@@ -745,10 +764,14 @@ class KinoXMpvView @JvmOverloads constructor(
         val target = (_positionSec.value + deltaSeconds).let {
             if (duration > 0.0) it.coerceIn(0.0, duration) else it.coerceAtLeast(0.0)
         }
+        val exact = exactSeekEnabled
         lastEmittedPosSec = target
-        seekLockUntilMs = now + SEEK_LOCK_WINDOW_MS
+        lastSeekTargetSec = target
+        seekLockUntilMs = now + if (exact) EXACT_SEEK_LOCK_WINDOW_MS else SEEK_LOCK_WINDOW_MS
         _positionSec.value = target
-        withMpv { mpv.command("seek", deltaSeconds.toString(), "relative+exact") }
+        withMpv {
+            mpv.command("seek", deltaSeconds.toString(), if (exact) "relative+exact" else "relative+keyframes")
+        }
         if (_playbackState.value.isCompleted) {
             _playbackState.update { it.copy(isCompleted = false) }
         }
@@ -785,7 +808,8 @@ class KinoXMpvView @JvmOverloads constructor(
                 mpv.setPropertyString("vid", "no")
                 mpv.setPropertyString("vid", activeVid)
                 if (resumePos > 0.5) {
-                    mpv.command("seek", resumePos.toString(), "absolute+exact")
+                    val seekMode = if (exactSeekEnabled) "absolute+exact" else "absolute+keyframes"
+                    mpv.command("seek", resumePos.toString(), seekMode)
                 }
             }
         } else if (resumePos > 0.5) {
@@ -920,25 +944,33 @@ class KinoXMpvView @JvmOverloads constructor(
     fun addExternalSubtitle(uri: Uri, select: Boolean = true): Boolean {
         if (!isEngineInitialized || isDestroyed) return false
         val pfd = openReadFd(uri) ?: return false
-        if (select) subtitlesEnabled = true
-        externalSubPfds.add(pfd)
         val ok = synchronized(mpvLock) {
             if (!isEngineInitialized || isDestroyed) return@synchronized false
             runCatching { mpv.command("sub-add", "fd://${pfd.fd}", if (select) "select" else "cached") }.isSuccess
         }
-        if (ok) refreshTracks()
+        if (ok) {
+            if (select) subtitlesEnabled = true
+            externalSubPfds.add(pfd)
+            refreshTracks()
+        } else {
+            runCatching { pfd.close() }
+        }
         return ok
     }
 
     fun addExternalAudio(uri: Uri): Boolean {
         if (!isEngineInitialized || isDestroyed) return false
         val pfd = openReadFd(uri) ?: return false
-        externalAudioPfds.add(pfd)
         val ok = synchronized(mpvLock) {
             if (!isEngineInitialized || isDestroyed) return@synchronized false
             runCatching { mpv.command("audio-add", "fd://${pfd.fd}", "select") }.isSuccess
         }
-        if (ok) refreshTracks()
+        if (ok) {
+            externalAudioPfds.add(pfd)
+            refreshTracks()
+        } else {
+            runCatching { pfd.close() }
+        }
         return ok
     }
 
@@ -984,8 +1016,18 @@ class KinoXMpvView @JvmOverloads constructor(
         withMpv {
             mpv.setPropertyInt("sub-font-size", clampedSize)
             mpv.setPropertyInt("sub-pos", clampedPos)
-            mpv.setPropertyString("sub-color", colorHex)
             mpv.setPropertyString("sub-bold", if (bold) "yes" else "no")
+            if (nativeSubtitleRendering) {
+                mpv.setPropertyString("sub-color", colorHex)
+            } else {
+                // Keep native libmpv captions invisible while Compose SubtitleOverlay draws them
+                mpv.setPropertyString("sub-color", "#00000000")
+                mpv.setPropertyString("sub-border-color", "#00000000")
+                mpv.setPropertyString("sub-shadow-color", "#00000000")
+                mpv.setPropertyString("sub-back-color", "#00000000")
+                mpv.setPropertyDouble("sub-border-size", 0.0)
+                mpv.setPropertyDouble("sub-shadow-offset", 0.0)
+            }
         }
         _playbackState.update { it.copy(subFontSize = clampedSize, subPosition = clampedPos) }
     }
@@ -1010,16 +1052,27 @@ class KinoXMpvView @JvmOverloads constructor(
         val shadowOffset = if (dropShadow) 1.5 else 0.0
         val marginY = (bottomMarginDp * 0.9f).toInt().coerceIn(0, 120)
         withMpv {
-            mpv.setPropertyString("sub-ass-override", if (assOverride) "force" else "no")
             mpv.setPropertyInt("sub-font-size", mpvFontSize)
             mpv.setPropertyInt("sub-pos", pos)
-            mpv.setPropertyString("sub-color", colorHex)
             mpv.setPropertyString("sub-bold", if (bold) "yes" else "no")
-            mpv.setPropertyString("sub-back-color", backHex)
-            mpv.setPropertyDouble("sub-border-size", borderSize)
-            mpv.setPropertyString("sub-border-color", if (borderSize > 0.05) "#FF000000" else "#00000000")
-            mpv.setPropertyDouble("sub-shadow-offset", shadowOffset)
             mpv.setPropertyInt("sub-margin-y", marginY)
+            if (nativeSubtitleRendering) {
+                mpv.setPropertyString("sub-ass-override", if (assOverride) "force" else "no")
+                mpv.setPropertyString("sub-color", colorHex)
+                mpv.setPropertyString("sub-back-color", backHex)
+                mpv.setPropertyDouble("sub-border-size", borderSize)
+                mpv.setPropertyString("sub-border-color", if (borderSize > 0.05) "#FF000000" else "#00000000")
+                mpv.setPropertyDouble("sub-shadow-offset", shadowOffset)
+            } else {
+                // Keep native libmpv captions invisible while Compose SubtitleOverlay draws them
+                mpv.setPropertyString("sub-ass-override", "strip")
+                mpv.setPropertyString("sub-color", "#00000000")
+                mpv.setPropertyString("sub-border-color", "#00000000")
+                mpv.setPropertyString("sub-shadow-color", "#00000000")
+                mpv.setPropertyString("sub-back-color", "#00000000")
+                mpv.setPropertyDouble("sub-border-size", 0.0)
+                mpv.setPropertyDouble("sub-shadow-offset", 0.0)
+            }
         }
         _playbackState.update { it.copy(subFontSize = mpvFontSize, subPosition = pos) }
     }
@@ -1341,7 +1394,17 @@ class KinoXMpvView @JvmOverloads constructor(
         when (property) {
             "time-pos" -> {
                 val now = SystemClock.elapsedRealtime()
-                if (now < seekLockUntilMs) return
+                if (now < seekLockUntilMs) {
+                    val target = lastSeekTargetSec
+                    val tolerance = if (exactSeekEnabled) 0.5 else 2.5
+                    if (target == null || abs(value - target) > tolerance) {
+                        return
+                    }
+                    seekLockUntilMs = 0L
+                    lastSeekTargetSec = null
+                } else if (lastSeekTargetSec != null) {
+                    lastSeekTargetSec = null
+                }
                 if (pendingStartSec > 0.5 && !_playbackState.value.isFileLoaded && value < (pendingStartSec - 2.0)) {
                     return
                 }
@@ -1532,6 +1595,7 @@ class KinoXMpvView @JvmOverloads constructor(
         private const val POS_UPDATE_DELTA_SEC = 0.20
         private const val SEEK_PREVIEW_THROTTLE_MS = 85L
         private const val SEEK_LOCK_WINDOW_MS = 350L
+        private const val EXACT_SEEK_LOCK_WINDOW_MS = 850L
 
         fun prewarmAssets(context: Context) {
             if (assetsCopied) return

@@ -841,9 +841,10 @@ private fun AppLockGateOverlay(
         )
         Spacer(modifier = Modifier.height(6.dp))
         val lockoutLabel = formatLockoutSeconds(lockoutSec)
+        val currentLocalPinError = localPinError
         val statusText = when {
             isLockedOut -> "Too many failed attempts. Try again in $lockoutLabel."
-            !localPinError.isNullOrBlank() -> localPinError!!
+            !currentLocalPinError.isNullOrBlank() -> currentLocalPinError
             !errorMessage.isNullOrBlank() -> errorMessage
             showPinEntry -> "Enter your 4-digit App Lock PIN"
             biometricAvailable -> "Verify biometric to unlock your library"

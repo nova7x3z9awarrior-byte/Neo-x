@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.TouchApp
@@ -373,10 +374,11 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 20.dp)
         ) {
-            if (!statusMessage.isNullOrBlank()) {
+            val currentStatus = statusMessage
+            if (!currentStatus.isNullOrBlank()) {
                 item {
                     Text(
-                        text = statusMessage!!,
+                        text = currentStatus,
                         fontFamily = InterFamily,
                         fontSize = 12.sp,
                         color = if (isStatusError) palette.danger else accentColor,
@@ -390,10 +392,11 @@ fun SettingsScreen(
             val showAutoNext = matches("playback", "auto-play next video", "next", "queue")
             val showRememberAspect = matches("playback", "remember aspect ratio", "aspect", "fit", "crop", "fill")
             val showDoubleTap = matches("playback", "double-tap to seek", "jump")
+            val showExactSeek = matches("playback", "exact seek", "fast seek", "keyframe", "frame", "scrub")
             val showResume = matches("playback", "resume playback", "start over", "ask")
             val showDefSpeed = matches("playback", "default playback speed", "speed")
             val showPitch = matches("playback", "pitch preservation", "voice")
-            if (showBgAudio || showAutoNext || showRememberAspect || showDoubleTap || showResume || showDefSpeed || showPitch) {
+            if (showBgAudio || showAutoNext || showRememberAspect || showDoubleTap || showExactSeek || showResume || showDefSpeed || showPitch) {
                 anySectionMatched = true
                 item { SettingsSectionHeader("Playback") }
                 if (showBgAudio) {
@@ -460,6 +463,20 @@ fun SettingsScreen(
                             value = "${settings.doubleTapSeekSeconds}s",
                             accentColor = accentColor,
                             onClick = { activePicker = SettingsPickerKey.DOUBLE_TAP_SEEK }
+                        )
+                    }
+                }
+                if (showExactSeek) {
+                    item {
+                        SettingsItemDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.FastForward,
+                            title = "Exact seek",
+                            subtitle = "Off uses fast keyframe seek; on seeks to the exact frame",
+                            checked = settings.exactSeek,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updateExactSeek,
+                            testTag = "setting_exact_seek_toggle"
                         )
                     }
                 }
@@ -1435,9 +1452,10 @@ fun SettingsScreen(
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (!vaultBioPinError.isNullOrBlank()) {
+                    val currentVaultBioPinError = vaultBioPinError
+                    if (!currentVaultBioPinError.isNullOrBlank()) {
                         Text(
-                            text = vaultBioPinError!!,
+                            text = currentVaultBioPinError,
                             fontFamily = InterFamily,
                             fontSize = 12.sp,
                             color = palette.danger
@@ -1578,9 +1596,10 @@ fun SettingsScreen(
                                 .testTag("settings_app_lock_pin_confirm_input")
                         )
                     }
-                    if (!appLockPinError.isNullOrBlank()) {
+                    val currentAppLockPinError = appLockPinError
+                    if (!currentAppLockPinError.isNullOrBlank()) {
                         Text(
-                            text = appLockPinError!!,
+                            text = currentAppLockPinError,
                             fontFamily = InterFamily,
                             fontSize = 12.sp,
                             color = palette.danger

@@ -517,9 +517,10 @@ private fun RecoverySetupDialog(
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (!err.isNullOrBlank()) {
+                val currentErr = err
+                if (!currentErr.isNullOrBlank()) {
                     Text(
-                        text = err!!,
+                        text = currentErr,
                         fontFamily = InterFamily,
                         fontSize = 12.sp,
                         color = palette.danger
@@ -719,8 +720,9 @@ private fun ForgotPinDialog(
                         )
                     }
                 }
-                if (!isLockedOut && !localError.isNullOrBlank()) {
-                    Text(localError!!, fontFamily = InterFamily, fontSize = 12.sp, color = palette.danger)
+                val currentLocalError = localError
+                if (!isLockedOut && !currentLocalError.isNullOrBlank()) {
+                    Text(currentLocalError, fontFamily = InterFamily, fontSize = 12.sp, color = palette.danger)
                 }
             }
         },

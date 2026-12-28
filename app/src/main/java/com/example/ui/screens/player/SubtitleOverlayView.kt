@@ -141,10 +141,12 @@ internal fun SubtitleOverlay(
     var pendingDropY by remember { mutableStateOf<Float?>(null) }
     var liveFontSizeSp by remember { mutableFloatStateOf(settings.subtitleFontSize.toFloat()) }
 
-    if (pendingDropX != null && kotlin.math.abs(settings.subtitleOffsetXFrac - pendingDropX!!) < 0.005f) {
+    val currentPendingX = pendingDropX
+    if (currentPendingX != null && kotlin.math.abs(settings.subtitleOffsetXFrac - currentPendingX) < 0.005f) {
         pendingDropX = null
     }
-    if (pendingDropY != null && kotlin.math.abs(settings.subtitleOffsetYFrac - pendingDropY!!) < 0.005f) {
+    val currentPendingY = pendingDropY
+    if (currentPendingY != null && kotlin.math.abs(settings.subtitleOffsetYFrac - currentPendingY) < 0.005f) {
         pendingDropY = null
     }
 
@@ -156,13 +158,13 @@ internal fun SubtitleOverlay(
     val displayedXFrac = when {
         isInPipMode -> 0.5f
         isDragging -> liveXFrac
-        pendingDropX != null -> pendingDropX!!
+        pendingDropX != null -> pendingDropX ?: settings.subtitleOffsetXFrac
         else -> settings.subtitleOffsetXFrac
     }
     val displayedYFrac = when {
         isInPipMode -> -1f
         isDragging -> liveYFrac
-        pendingDropY != null -> pendingDropY!!
+        pendingDropY != null -> pendingDropY ?: settings.subtitleOffsetYFrac
         else -> settings.subtitleOffsetYFrac
     }
     val displayedSizeSp = when {

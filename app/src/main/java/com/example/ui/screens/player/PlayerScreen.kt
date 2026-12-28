@@ -98,7 +98,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
+import com.example.utils.ShareUriHelper
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -247,7 +247,8 @@ fun PlayerScreen(
                     settings.picSaturation != 0 ||
                     settings.picGamma != 0 ||
                     settings.picSharpness != 0,
-                initialLoudnessNorm = settings.loudnessNormalization
+                initialLoudnessNorm = settings.loudnessNormalization,
+                initialExactSeek = settings.exactSeek
             )
             setAspectMode(if (settings.rememberAspectRatio) settings.defaultAspectMode else AspectMode.FIT)
         }
@@ -818,6 +819,11 @@ fun PlayerScreen(
         if (loudnessNorm != settings.loudnessNormalization) {
             loudnessNorm = settings.loudnessNormalization
         }
+    }
+
+    // Sync persisted Fast/Exact seek preference live into libmpv
+    LaunchedEffect(mpvView, settings.exactSeek) {
+        mpvView.setExactSeek(settings.exactSeek)
     }
 
     // Apply persisted audio/video filters, rotation, mirror, and native subtitle styling
@@ -2542,17 +2548,5 @@ private fun saveBitmapToMediaStore(context: Context, bitmap: Bitmap, title: Stri
 private fun isVaultPlaybackUri(context: Context, uriString: String): Boolean =
     VaultContentProvider.isVaultUri(uriString, context.packageName)
 
-private fun resolveSafeShareUri(context: Context, uriString: String): Uri? {
-    if (isVaultPlaybackUri(context, uriString)) return null
-    val parsed = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
-    if (parsed.scheme.equals("content", ignoreCase = true)) return parsed
-    if (parsed.scheme.equals("file", ignoreCase = true)) {
-        val path = parsed.path ?: return null
-        val file = File(path)
-        if (!file.exists()) return null
-        return runCatching {
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        }.getOrNull()
-    }
-    return null
-}
+private fun resolveSafeShareUri(context: Context, uriString: String): Uri? =
+    ShareUriHelper.resolveSafeShareUri(context, uriString)

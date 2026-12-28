@@ -106,6 +106,12 @@ interface KinoXDao {
     @Query("DELETE FROM videos WHERE folderUri = :folderUri")
     suspend fun deleteVideosInFolder(folderUri: String)
 
+    @Query("DELETE FROM playlist_videos WHERE videoUri IN (SELECT uri FROM videos WHERE folderUri = :folderUri)")
+    suspend fun removePlaylistRefsInFolder(folderUri: String)
+
+    @Query("DELETE FROM bookmarks WHERE videoUri IN (SELECT uri FROM videos WHERE folderUri = :folderUri)")
+    suspend fun deleteBookmarksInFolder(folderUri: String)
+
     @Query("DELETE FROM playlist_videos WHERE videoUri IN (SELECT uri FROM videos WHERE folderUri LIKE 'demo://%')")
     suspend fun deleteLegacyDemoPlaylistRefs()
 

@@ -886,6 +886,10 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         preferences.setLoudnessNormalization(enabled)
     }
 
+    fun updateExactSeek(enabled: Boolean) = viewModelScope.launch {
+        preferences.setExactSeek(enabled)
+    }
+
     fun updateNightMode(enabled: Boolean) = viewModelScope.launch { preferences.setNightMode(enabled) }
     fun updateDeinterlaceMode(mode: String) = viewModelScope.launch { preferences.setDeinterlaceMode(mode) }
     fun updatePictureFilters(brightness: Int, contrast: Int, saturation: Int, gamma: Int, sharpness: Int) =

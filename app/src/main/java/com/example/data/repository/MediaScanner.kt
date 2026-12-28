@@ -199,15 +199,34 @@ internal class MediaScanner(private val context: Context) {
     fun scanDocumentTree(
         dir: DocumentFile,
         rootTreeUri: String,
-        showHiddenFiles: Boolean = false
+        showHiddenFiles: Boolean = false,
+        maxDepth: Int = MAX_SAF_SCAN_DEPTH,
+        currentDepth: Int = 0,
+        visitedDirUris: MutableSet<String> = mutableSetOf(),
+        shouldContinue: () -> Boolean = { true }
     ): List<VideoEntity> {
+        if (currentDepth > maxDepth || !shouldContinue()) return emptyList()
+        val dirKey = dir.uri.toString()
+        if (!visitedDirUris.add(dirKey)) return emptyList()
+
         val result = mutableListOf<VideoEntity>()
         val children = runCatching { dir.listFiles() }.getOrNull() ?: return result
         for (doc in children) {
+            if (!shouldContinue()) break
             val docName = doc.name.orEmpty()
             if (!showHiddenFiles && docName.startsWith(".")) continue
             if (doc.isDirectory) {
-                result.addAll(scanDocumentTree(doc, rootTreeUri, showHiddenFiles))
+                result.addAll(
+                    scanDocumentTree(
+                        dir = doc,
+                        rootTreeUri = rootTreeUri,
+                        showHiddenFiles = showHiddenFiles,
+                        maxDepth = maxDepth,
+                        currentDepth = currentDepth + 1,
+                        visitedDirUris = visitedDirUris,
+                        shouldContinue = shouldContinue
+                    )
+                )
             } else if (doc.isFile && isVideoFile(doc)) {
                 result.add(
                     extractVideoMetadata(
@@ -308,6 +327,7 @@ internal class MediaScanner(private val context: Context) {
     }
 
     companion object {
+        private const val MAX_SAF_SCAN_DEPTH = 16
         private val VIDEO_EXTENSIONS = setOf(
             "mp4", "mkv", "avi", "mov", "webm", "flv", "wmv", "m4v",
             "ts", "m2ts", "3gp", "mpg", "mpeg", "ogv", "vob", "rmvb"

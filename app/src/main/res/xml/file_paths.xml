@@ -4,11 +4,20 @@
     <files-path
         name="restored_videos"
         path="restored/" />
-    <!-- Allow sharing ordinary user media files on shared external storage -->
+    <!-- Allow sharing ordinary user media files only from standard public media directories -->
     <external-path
-        name="external_media"
-        path="." />
-    <external-media-path
-        name="external_media_dirs"
-        path="." />
+        name="external_movies"
+        path="Movies/" />
+    <external-path
+        name="external_dcim"
+        path="DCIM/" />
+    <external-path
+        name="external_downloads"
+        path="Download/" />
+    <external-path
+        name="external_pictures"
+        path="Pictures/" />
+    <external-path
+        name="external_videos"
+        path="Videos/" />
 </paths>

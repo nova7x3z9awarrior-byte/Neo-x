@@ -90,8 +90,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import androidx.core.content.FileProvider
 import coil.ImageLoader
+import com.example.utils.ShareUriHelper
 import com.example.data.local.FolderEntity
 import com.example.data.local.PlaylistWithCount
 import com.example.data.local.VideoEntity
@@ -1235,11 +1235,55 @@ fun LibraryScreen(
                         showAllVideos -> allVideos.isEmpty()
                         else -> folders.isEmpty()
                     }
-                    val showPullRefreshSpinner = isScanning && !isShowingEmptyScanState
+                    val latestIsScanning by androidx.compose.runtime.rememberUpdatedState(isScanning)
+                    var pullRefreshNonce by remember { mutableIntStateOf(0) }
+                    var localPullRefreshing by remember { mutableStateOf(false) }
                     val pullRefreshState = rememberPullToRefreshState()
+                    val showPullRefreshSpinner = (isScanning || localPullRefreshing) && !isShowingEmptyScanState
+                    val latestShowPullRefreshSpinner by androidx.compose.runtime.rememberUpdatedState(showPullRefreshSpinner)
+
+                    LaunchedEffect(pullRefreshNonce) {
+                        if (pullRefreshNonce == 0) return@LaunchedEffect
+                        localPullRefreshing = true
+                        val startedMs = android.os.SystemClock.elapsedRealtime()
+                        kotlinx.coroutines.delay(120L)
+                        while (latestIsScanning) {
+                            kotlinx.coroutines.delay(80L)
+                        }
+                        val elapsedMs = android.os.SystemClock.elapsedRealtime() - startedMs
+                        if (elapsedMs < 360L) {
+                            kotlinx.coroutines.delay(360L - elapsedMs)
+                        }
+                        localPullRefreshing = false
+                        if (!latestIsScanning && pullRefreshState.distanceFraction > 0f) {
+                            runCatching { pullRefreshState.snapTo(0f) }
+                        }
+                    }
+
+                    LaunchedEffect(showPullRefreshSpinner) {
+                        if (!showPullRefreshSpinner && pullRefreshState.distanceFraction > 0f) {
+                            runCatching { pullRefreshState.snapTo(0f) }
+                        }
+                    }
+
+                    LaunchedEffect(
+                        searchQuery,
+                        searchExpanded,
+                        selectedFolder?.treeUri,
+                        selectedPlaylist?.id,
+                        activeQuickFilter,
+                        showAllVideos
+                    ) {
+                        localPullRefreshing = false
+                        if (!latestShowPullRefreshSpinner && pullRefreshState.distanceFraction > 0f) {
+                            runCatching { pullRefreshState.snapTo(0f) }
+                        }
+                    }
+
                     PullToRefreshBox(
                         isRefreshing = showPullRefreshSpinner,
                         onRefresh = {
+                            pullRefreshNonce++
                             if (selectedFolder != null) {
                                 onRescanFolder(selectedFolder)
                             } else {
@@ -1249,13 +1293,15 @@ fun LibraryScreen(
                         state = pullRefreshState,
                         modifier = Modifier.fillMaxSize(),
                         indicator = {
-                            PullToRefreshDefaults.Indicator(
-                                state = pullRefreshState,
-                                isRefreshing = showPullRefreshSpinner,
-                                containerColor = palette.surfaceElevated,
-                                color = accentColor,
-                                modifier = Modifier.align(Alignment.TopCenter)
-                            )
+                            if (showPullRefreshSpinner || pullRefreshState.distanceFraction > 0.01f) {
+                                PullToRefreshDefaults.Indicator(
+                                    state = pullRefreshState,
+                                    isRefreshing = showPullRefreshSpinner,
+                                    containerColor = palette.surfaceElevated,
+                                    color = accentColor,
+                                    modifier = Modifier.align(Alignment.TopCenter)
+                                )
+                            }
                         }
                     ) {
                         when {
@@ -1848,15 +1894,7 @@ private data class LibraryConfirmState(
 
 private fun shareSelectedVideos(context: Context, videos: List<VideoEntity>) {
     val shareUris = videos.mapNotNull { video ->
-        val parsed = runCatching { Uri.parse(video.uri) }.getOrNull() ?: return@mapNotNull null
-        when {
-            parsed.scheme.equals("content", ignoreCase = true) -> parsed
-            parsed.scheme.equals("file", ignoreCase = true) -> {
-                val file = parsed.path?.let(::File)?.takeIf { it.exists() } ?: return@mapNotNull null
-                runCatching { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file) }.getOrNull()
-            }
-            else -> null
-        }
+        ShareUriHelper.resolveSafeShareUri(context, video.uri)
     }
     if (shareUris.isEmpty()) {
         Toast.makeText(context, "No shareable video files selected", Toast.LENGTH_SHORT).show()

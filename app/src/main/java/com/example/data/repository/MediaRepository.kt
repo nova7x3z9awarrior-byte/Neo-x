@@ -23,8 +23,11 @@ import android.app.RecoverableSecurityException
 import android.content.IntentSender
 import android.media.MediaScannerConnection
 import android.provider.MediaStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -100,12 +103,20 @@ class MediaRepository(
                 val treeUri = Uri.parse(folder.treeUri)
                 val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return@withContext
                 val showHidden = preferences.getShowHiddenFiles()
-                val scanned = scanner.scanDocumentTree(rootDoc, folder.treeUri, showHidden)
+                val scanCtx = currentCoroutineContext()
+                val scanned = scanner.scanDocumentTree(
+                    dir = rootDoc,
+                    rootTreeUri = folder.treeUri,
+                    showHiddenFiles = showHidden,
+                    shouldContinue = { scanCtx.isActive }
+                )
+                if (!scanCtx.isActive) return@withContext
                 val scannedUris = scanned.mapTo(HashSet()) { it.uri }
                 dao.getAllVideosOnce()
                     .filter { it.folderUri == folder.treeUri && it.uri !in scannedUris }
                     .forEach { stale ->
                         dao.removeVideoFromAllPlaylists(stale.uri)
+                        dao.deleteBookmarksForVideo(stale.uri)
                         dao.deleteVideo(stale.uri)
                     }
                 dao.insertVideosIgnore(scanned)
@@ -138,7 +149,14 @@ class MediaRepository(
             val uriStr = treeUri.toString()
             val rootDoc = DocumentFile.fromTreeUri(context, treeUri) ?: return@withContext null
             val showHidden = preferences.getShowHiddenFiles()
-            val scanned = scanner.scanDocumentTree(rootDoc, uriStr, showHidden)
+            val scanCtx = currentCoroutineContext()
+            val scanned = scanner.scanDocumentTree(
+                dir = rootDoc,
+                rootTreeUri = uriStr,
+                showHiddenFiles = showHidden,
+                shouldContinue = { scanCtx.isActive }
+            )
+            if (!scanCtx.isActive) return@withContext null
             val existing = dao.getFoldersOnce()
             val existingFolder = existing.firstOrNull { it.treeUri == uriStr }
             val folder = FolderEntity(
@@ -160,6 +178,8 @@ class MediaRepository(
 
     suspend fun removeSafFolder(treeUri: String) = withContext(Dispatchers.IO) {
         preferences.removeSafFolderUri(treeUri)
+        dao.removePlaylistRefsInFolder(treeUri)
+        dao.deleteBookmarksInFolder(treeUri)
         dao.deleteVideosInFolder(treeUri)
         dao.deleteFolder(treeUri)
         runCatching {
@@ -171,6 +191,8 @@ class MediaRepository(
     }
 
     suspend fun removeFolder(treeUri: String) = withContext(Dispatchers.IO) {
+        dao.removePlaylistRefsInFolder(treeUri)
+        dao.deleteBookmarksInFolder(treeUri)
         dao.deleteVideosInFolder(treeUri)
         dao.deleteFolder(treeUri)
     }
@@ -535,6 +557,8 @@ class MediaRepository(
                     preferences.removeSafFolderUri(treeUri)
                 }
             }
+            dao.removePlaylistRefsInFolder(treeUri)
+            dao.deleteBookmarksInFolder(treeUri)
             dao.deleteVideosInFolder(treeUri)
             dao.deleteFolder(treeUri)
             affectedFolders.remove(treeUri)
@@ -646,7 +670,9 @@ class MediaRepository(
                                 ) {
                                     recoverableException = secEx
                                 }
-                            } catch (_: Throwable) {
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: Exception) {
                             }
 
                             if (updatedRows > 0) {
@@ -917,6 +943,7 @@ class MediaRepository(
                 is com.example.data.vault.DeleteOriginalResult.Deleted -> {
                     dao.upsertVaultVideo(encrypted)
                     dao.removeVideoFromAllPlaylists(video.uri)
+                    dao.deleteBookmarksForVideo(video.uri)
                     dao.deleteVideo(video.uri)
                     video.folderUri?.let { refreshFolderCount(it) }
                     VaultMoveOutcome.Success(encrypted, originalDeleted = true)
@@ -1032,6 +1059,7 @@ class MediaRepository(
             if (video.uri in deletedUris) {
                 deletedCount++
                 dao.removeVideoFromAllPlaylists(video.uri)
+                dao.deleteBookmarksForVideo(video.uri)
                 dao.deleteVideo(video.uri)
                 video.folderUri?.let { affectedFolders.add(it) }
             }

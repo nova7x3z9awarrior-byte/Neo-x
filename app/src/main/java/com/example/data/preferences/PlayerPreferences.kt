@@ -120,6 +120,7 @@ data class PlayerSettings(
     val deinterlaceMode: String = "no",
     val softwareFallback: Boolean = true,
     val fastLavcDecode: Boolean = true,
+    val exactSeek: Boolean = false,
     val storagePermissionRequestedOnce: Boolean = false,
     val picBrightness: Int = 0,
     val picContrast: Int = 0,
@@ -198,6 +199,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         val VAULT_DECOY_PIN_ITERATIONS = intPreferencesKey("vault_decoy_pin_iterations")
         val VAULT_RECOVERY_HASH = stringPreferencesKey("vault_recovery_hash")
         val VAULT_RECOVERY_SALT = stringPreferencesKey("vault_recovery_salt")
+        val VAULT_RECOVERY_ITERATIONS = intPreferencesKey("vault_recovery_iterations")
         val VAULT_WRAPPED_KEY = stringPreferencesKey("vault_wrapped_key")
         val VAULT_KEY_IV = stringPreferencesKey("vault_key_iv")
         val VAULT_FAILED_ATTEMPTS = intPreferencesKey("vault_failed_attempts")
@@ -231,6 +233,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         val DEINTERLACE_MODE = stringPreferencesKey("deinterlace_mode")
         val SOFTWARE_FALLBACK = booleanPreferencesKey("decoder_software_fallback")
         val FAST_LAVC_DECODE = booleanPreferencesKey("decoder_fast_lavc")
+        val EXACT_SEEK = booleanPreferencesKey("exact_seek")
         val STORAGE_PERMISSION_REQUESTED_ONCE = booleanPreferencesKey("storage_permission_requested_once")
         val PIC_BRIGHTNESS = intPreferencesKey("pic_brightness")
         val PIC_CONTRAST = intPreferencesKey("pic_contrast")
@@ -348,6 +351,7 @@ class PlayerPreferencesRepository(private val context: Context) {
             } ?: "no",
             softwareFallback = prefs[Keys.SOFTWARE_FALLBACK] ?: true,
             fastLavcDecode = prefs[Keys.FAST_LAVC_DECODE] ?: true,
+            exactSeek = prefs[Keys.EXACT_SEEK] ?: false,
             storagePermissionRequestedOnce = prefs[Keys.STORAGE_PERMISSION_REQUESTED_ONCE] ?: false,
             picBrightness = (prefs[Keys.PIC_BRIGHTNESS] ?: 0).coerceIn(-100, 100),
             picContrast = (prefs[Keys.PIC_CONTRAST] ?: 0).coerceIn(-100, 100),
@@ -476,6 +480,9 @@ class PlayerPreferencesRepository(private val context: Context) {
 
     suspend fun setLoudnessNormalization(enabled: Boolean) = update {
         it[Keys.LOUDNESS_NORMALIZATION] = enabled
+    }
+    suspend fun setExactSeek(enabled: Boolean) = update {
+        it[Keys.EXACT_SEEK] = enabled
     }
     suspend fun setNightMode(enabled: Boolean) = update { it[Keys.NIGHT_MODE] = enabled }
     suspend fun setDeinterlaceMode(mode: String) = update { it[Keys.DEINTERLACE_MODE] = mode }
@@ -696,6 +703,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         it[Keys.DEINTERLACE_MODE] = "no"
         it[Keys.SOFTWARE_FALLBACK] = true
         it[Keys.FAST_LAVC_DECODE] = true
+        it[Keys.EXACT_SEEK] = false
         it[Keys.PIC_BRIGHTNESS] = 0
         it[Keys.PIC_CONTRAST] = 0
         it[Keys.PIC_SATURATION] = 0
@@ -717,7 +725,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         return prefs[Keys.VAULT_PIN_ITERATIONS] ?: 100_000
     }
 
-    suspend fun saveVaultPinHash(hashBase64: String, saltBase64: String, iterations: Int = 65_536) = update {
+    suspend fun saveVaultPinHash(hashBase64: String, saltBase64: String, iterations: Int = 100_000) = update {
         it[Keys.VAULT_PIN_HASH] = hashBase64
         it[Keys.VAULT_PIN_SALT] = saltBase64
         it[Keys.VAULT_PIN_ITERATIONS] = iterations
@@ -733,7 +741,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         return prefs[Keys.VAULT_DECOY_PIN_ITERATIONS] ?: 65_536
     }
 
-    suspend fun saveVaultDecoyPinHash(hashBase64: String, saltBase64: String, iterations: Int = 65_536) = update {
+    suspend fun saveVaultDecoyPinHash(hashBase64: String, saltBase64: String, iterations: Int = 100_000) = update {
         it[Keys.VAULT_DECOY_PIN_HASH] = hashBase64
         it[Keys.VAULT_DECOY_PIN_SALT] = saltBase64
         it[Keys.VAULT_DECOY_PIN_ITERATIONS] = iterations
@@ -750,9 +758,15 @@ class PlayerPreferencesRepository(private val context: Context) {
         return prefs[Keys.VAULT_RECOVERY_HASH].orEmpty() to prefs[Keys.VAULT_RECOVERY_SALT].orEmpty()
     }
 
-    suspend fun saveVaultRecoveryHash(hashBase64: String, saltBase64: String) = update {
+    suspend fun getVaultRecoveryIterations(): Int {
+        val prefs = context.dataStore.data.first()
+        return prefs[Keys.VAULT_RECOVERY_ITERATIONS] ?: 65_536
+    }
+
+    suspend fun saveVaultRecoveryHash(hashBase64: String, saltBase64: String, iterations: Int = 100_000) = update {
         it[Keys.VAULT_RECOVERY_HASH] = hashBase64
         it[Keys.VAULT_RECOVERY_SALT] = saltBase64
+        it[Keys.VAULT_RECOVERY_ITERATIONS] = iterations
     }
 
     suspend fun saveVaultWrappedKey(wrappedKeyBase64: String, ivBase64: String) = update {

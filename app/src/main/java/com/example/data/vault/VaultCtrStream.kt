@@ -43,7 +43,13 @@ class CtrStreamReader(
 ) : Closeable {
     private val lock = Any()
     private val raf = RandomAccessFile(file, "r")
-    private val keySpec = SecretKeySpec(dek.copyOf(), "AES")
+    private val keySpec = dek.copyOf().let { keyCopy ->
+        try {
+            SecretKeySpec(keyCopy, "AES")
+        } finally {
+            keyCopy.fill(0)
+        }
+    }
     private val ivCopy = baseIv.copyOf()
     private val cipher = Cipher.getInstance("AES/CTR/NoPadding")
     private var closed = false
@@ -128,7 +134,7 @@ class NexaProxyFileDescriptorCallback(
         if (offset >= reader.plaintextSize) return 0
         return try {
             reader.readAt(offset, data, 0, size)
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             throw ErrnoException("onRead", OsConstants.EIO)
         }
     }
