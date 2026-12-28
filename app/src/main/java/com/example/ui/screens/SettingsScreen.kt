@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DisplaySettings
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayCircleOutline
@@ -395,7 +396,8 @@ fun SettingsScreen(
             // 0. MUSIC PLAYER (shown in both common Settings and dedicated Music Settings)
             val showMusicTabSetting = musicOnly || matches("music", "music player", "show music", "audio", "songs", "tab")
             val showMusicSpeedSetting = musicOnly || matches("music", "music player", "speed changer", "pitch", "reverb", "fx", "effects", "tempo")
-            if (showMusicTabSetting || showMusicSpeedSetting) {
+            val showMusicMixSetting = musicOnly || matches("music", "music player", "play over", "other media", "simultaneous", "mix", "focus", "continuous", "audio")
+            if (showMusicTabSetting || showMusicSpeedSetting || showMusicMixSetting) {
                 anySectionMatched = true
                 item { SettingsSectionHeader("Music Player") }
                 if (showMusicTabSetting) {
@@ -422,6 +424,20 @@ fun SettingsScreen(
                             accentColor = accentColor,
                             onCheckedChange = viewModel::updateMusicSpeedChangerEnabled,
                             testTag = "setting_music_speed_changer_toggle"
+                        )
+                    }
+                }
+                if (showMusicMixSetting) {
+                    item {
+                        if (showMusicTabSetting || showMusicSpeedSetting) SettingsItemDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Layers,
+                            title = "Play over videos & other media",
+                            subtitle = "Keep music playing in the background when you play videos or other media",
+                            checked = settings.musicPlayOverOtherMedia,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updateMusicPlayOverOtherMedia,
+                            testTag = "setting_music_play_over_media_toggle"
                         )
                     }
                 }

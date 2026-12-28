@@ -85,18 +85,18 @@ enum class QuickEffectPreset(
     ),
     SLOWED_REVERB(
         label = "Slowed + Reverb",
-        tempoPercent = 82f,
-        pitchSemitones = -2.0f,
+        tempoPercent = 89f,
+        pitchSemitones = -1.5f,
         reverbEnabled = true,
         reverbPreset = ReverbPreset.HALL,
-        reverbWetMix = 0.44f,
-        reverbDryMix = 0.84f,
-        reverbRoomSize = 0.80f
+        reverbWetMix = 0.30f,
+        reverbDryMix = 0.90f,
+        reverbRoomSize = 0.62f
     ),
     NIGHTCORE(
         label = "Nightcore",
-        tempoPercent = 124f,
-        pitchSemitones = 3.5f,
+        tempoPercent = 116f,
+        pitchSemitones = 2.0f,
         reverbEnabled = false,
         reverbPreset = ReverbPreset.PLATE,
         reverbWetMix = ReverbPreset.PLATE.wetMix,
@@ -115,13 +115,13 @@ enum class QuickEffectPreset(
     ),
     DEEP_CHILL(
         label = "Deep Chill",
-        tempoPercent = 76f,
-        pitchSemitones = -3.0f,
+        tempoPercent = 84f,
+        pitchSemitones = -2.0f,
         reverbEnabled = true,
         reverbPreset = ReverbPreset.CATHEDRAL,
-        reverbWetMix = 0.50f,
-        reverbDryMix = 0.80f,
-        reverbRoomSize = 0.90f
+        reverbWetMix = 0.36f,
+        reverbDryMix = 0.88f,
+        reverbRoomSize = 0.72f
     )
 }
 

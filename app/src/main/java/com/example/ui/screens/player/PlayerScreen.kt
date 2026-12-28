@@ -1029,8 +1029,17 @@ fun PlayerScreen(
     }
 
     // Keep AudioFocus synced with actual playback state (preserve listener during transient loss so calls auto-resume)
-    LaunchedEffect(playbackState.isPaused, playbackState.isCompleted, settings.pauseOtherAudioApps) {
-        if (!playbackState.isPaused && !playbackState.isCompleted && settings.pauseOtherAudioApps) {
+    LaunchedEffect(
+        playbackState.isPaused,
+        playbackState.isCompleted,
+        settings.pauseOtherAudioApps,
+        settings.musicPlayOverOtherMedia
+    ) {
+        if (!playbackState.isPaused &&
+            !playbackState.isCompleted &&
+            settings.pauseOtherAudioApps &&
+            !settings.musicPlayOverOtherMedia
+        ) {
             pausedByAudioFocus = false
             requestAudioFocus()
         } else if (!pausedByAudioFocus) {

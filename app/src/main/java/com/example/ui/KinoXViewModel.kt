@@ -99,11 +99,16 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     private val vaultManager = PrivateVaultManager(application, preferences)
     private val repository = MediaRepository(application, database.kinoXDao(), preferences, vaultManager)
 
-    val settings: StateFlow<PlayerSettings> = preferences.settingsFlow.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = PlayerSettings()
-    )
+    private val _isSettingsLoaded = MutableStateFlow(false)
+    val isSettingsLoaded: StateFlow<Boolean> = _isSettingsLoaded.asStateFlow()
+
+    val settings: StateFlow<PlayerSettings> = preferences.settingsFlow
+        .onEach { _isSettingsLoaded.value = true }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = PlayerSettings()
+        )
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -1662,6 +1667,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     fun updateShowRemainingTime(show: Boolean) = viewModelScope.launch { preferences.setShowRemainingTime(show) }
     fun updateShowMusicTab(show: Boolean) = viewModelScope.launch { preferences.setShowMusicTab(show) }
     fun updateMusicSpeedChangerEnabled(enabled: Boolean) = viewModelScope.launch { preferences.setMusicSpeedChangerEnabled(enabled) }
+    fun updateMusicPlayOverOtherMedia(enabled: Boolean) = viewModelScope.launch { preferences.setMusicPlayOverOtherMedia(enabled) }
     fun resetAllUiSettings() = viewModelScope.launch { preferences.resetUiPreferencesToDefaults() }
     fun updateDecoder(mode: DecoderMode) = viewModelScope.launch { preferences.setDefaultDecoder(mode) }
     fun updateSoftwareFallback(enabled: Boolean) = viewModelScope.launch { preferences.setSoftwareFallback(enabled) }

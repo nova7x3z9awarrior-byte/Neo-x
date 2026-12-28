@@ -128,7 +128,8 @@ data class PlayerSettings(
     val picGamma: Int = 0,
     val picSharpness: Int = 0,
     val showMusicTab: Boolean = false,
-    val musicSpeedChangerEnabled: Boolean = false
+    val musicSpeedChangerEnabled: Boolean = false,
+    val musicPlayOverOtherMedia: Boolean = false
 )
 
 class PlayerPreferencesRepository(private val context: Context) {
@@ -244,6 +245,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         val PIC_SHARPNESS = intPreferencesKey("pic_sharpness")
         val SHOW_MUSIC_TAB = booleanPreferencesKey("show_music_tab")
         val MUSIC_SPEED_CHANGER_ENABLED = booleanPreferencesKey("music_speed_changer_enabled")
+        val MUSIC_PLAY_OVER_OTHER_MEDIA = booleanPreferencesKey("music_play_over_other_media")
     }
 
     val settingsFlow: Flow<PlayerSettings> = context.dataStore.data.map { prefs ->
@@ -363,7 +365,8 @@ class PlayerPreferencesRepository(private val context: Context) {
             picGamma = (prefs[Keys.PIC_GAMMA] ?: 0).coerceIn(-100, 100),
             picSharpness = (prefs[Keys.PIC_SHARPNESS] ?: 0).coerceIn(0, 100),
             showMusicTab = prefs[Keys.SHOW_MUSIC_TAB] ?: false,
-            musicSpeedChangerEnabled = prefs[Keys.MUSIC_SPEED_CHANGER_ENABLED] ?: false
+            musicSpeedChangerEnabled = prefs[Keys.MUSIC_SPEED_CHANGER_ENABLED] ?: false,
+            musicPlayOverOtherMedia = prefs[Keys.MUSIC_PLAY_OVER_OTHER_MEDIA] ?: false
         )
     }
 
@@ -493,6 +496,7 @@ class PlayerPreferencesRepository(private val context: Context) {
     suspend fun setNightMode(enabled: Boolean) = update { it[Keys.NIGHT_MODE] = enabled }
     suspend fun setShowMusicTab(enabled: Boolean) = update { it[Keys.SHOW_MUSIC_TAB] = enabled }
     suspend fun setMusicSpeedChangerEnabled(enabled: Boolean) = update { it[Keys.MUSIC_SPEED_CHANGER_ENABLED] = enabled }
+    suspend fun setMusicPlayOverOtherMedia(enabled: Boolean) = update { it[Keys.MUSIC_PLAY_OVER_OTHER_MEDIA] = enabled }
     suspend fun setDeinterlaceMode(mode: String) = update { it[Keys.DEINTERLACE_MODE] = mode }
     suspend fun setPictureFilters(
         brightness: Int,

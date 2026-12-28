@@ -18,14 +18,18 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -38,11 +42,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
@@ -333,11 +345,10 @@ fun MusicHostScreen(
 
     var isPlayerExpandedState by rememberSaveable { mutableStateOf(false) }
     val playerExpansion = remember { Animatable(if (isPlayerExpandedState) 1f else 0f) }
-    val showMiniDock by remember { derivedStateOf { playerExpansion.value < 0.99f } }
     val showFullPlayer by remember { derivedStateOf { playerExpansion.value > 0.005f || isPlayerExpandedState } }
 
-    LaunchedEffect(isPlayerExpandedState) {
-        onFullPlayerExpandedChange(isPlayerExpandedState)
+    LaunchedEffect(showFullPlayer) {
+        onFullPlayerExpandedChange(showFullPlayer)
     }
 
     DisposableEffect(Unit) {
@@ -349,7 +360,7 @@ fun MusicHostScreen(
         scope.launch {
             playerExpansion.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 280, easing = smoothEaseOut)
+                animationSpec = tween(durationMillis = 320, easing = smoothEaseOut)
             )
         }
     }
@@ -359,7 +370,7 @@ fun MusicHostScreen(
         scope.launch {
             playerExpansion.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = 260, easing = smoothEaseOut)
+                animationSpec = tween(durationMillis = 270, easing = smoothEaseOut)
             )
         }
     }
@@ -499,14 +510,63 @@ fun MusicHostScreen(
                     )
                 }
 
-                // Layer 2: Full Music Player Sheet (Artwork default; Speed & FX gated by speedChangerEnabled)
+                // Layer 2: Full Music Player Sheet (Bidirectional split expand/collapse from mini player bounds)
                 if (showFullPlayer) {
+                    val navBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
+                    val bottomBarReservePx = with(density) { (61.dp + 8.dp).toPx() } + navBottomPx
+                    val miniHeightPx = with(density) { 68.dp.toPx() }
+                    val anchorBottomPx = (containerHeightPx - bottomBarReservePx).coerceIn(miniHeightPx, containerHeightPx)
+                    val anchorTopPx = (anchorBottomPx - miniHeightPx).coerceAtLeast(0f)
+                    val sideInsetPx = with(density) { 10.dp.toPx() }
+                    val capsuleRadiusPx = with(density) { 16.dp.toPx() }
+                    val anchorCenterFrac = (((anchorTopPx + anchorBottomPx) * 0.5f) / containerHeightPx).coerceIn(0.1f, 0.95f)
+                    val popoverBorderColor = com.example.ui.theme.NexaTheme.colors.borderPopover
+
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                translationY = (1f - playerExpansion.value) * containerHeightPx
-                                alpha = (playerExpansion.value * 1.4f).coerceIn(0f, 1f)
+                                val progress = playerExpansion.value.coerceIn(0f, 1f)
+                                val top = lerp(anchorTopPx, 0f, progress)
+                                val bottom = lerp(anchorBottomPx, size.height, progress)
+                                val insetX = lerp(sideInsetPx, 0f, progress)
+                                val corner = lerp(capsuleRadiusPx, 0f, progress)
+                                clip = true
+                                shape = GenericShape { layerSize, _ ->
+                                    addRoundRect(
+                                        RoundRect(
+                                            left = insetX,
+                                            top = top,
+                                            right = (layerSize.width - insetX).coerceAtLeast(insetX + 1f),
+                                            bottom = bottom.coerceAtLeast(top + 1f),
+                                            cornerRadius = CornerRadius(corner, corner)
+                                        )
+                                    )
+                                }
+                                transformOrigin = TransformOrigin(0.5f, anchorCenterFrac)
+                                scaleX = lerp(0.95f, 1f, progress)
+                                scaleY = lerp(0.92f, 1f, progress)
+                                alpha = (progress * 3.4f).coerceIn(0f, 1f)
+                            }
+                            .drawWithContent {
+                                drawContent()
+                                val progress = playerExpansion.value.coerceIn(0f, 1f)
+                                val borderAlpha = ((1f - progress) * 0.9f).coerceIn(0f, 1f)
+                                if (borderAlpha > 0.02f) {
+                                    val top = lerp(anchorTopPx, 0f, progress)
+                                    val bottom = lerp(anchorBottomPx, size.height, progress)
+                                    val insetX = lerp(sideInsetPx, 0f, progress)
+                                    val corner = lerp(capsuleRadiusPx, 0f, progress)
+                                    val rectW = (size.width - insetX * 2f).coerceAtLeast(1f)
+                                    val rectH = (bottom - top).coerceAtLeast(1f)
+                                    drawRoundRect(
+                                        color = popoverBorderColor.copy(alpha = borderAlpha),
+                                        topLeft = Offset(insetX, top),
+                                        size = Size(rectW, rectH),
+                                        cornerRadius = CornerRadius(corner, corner),
+                                        style = Stroke(width = 0.75.dp.toPx())
+                                    )
+                                }
                             }
                     ) {
                         FullPlayerScreen(
@@ -516,7 +576,8 @@ fun MusicHostScreen(
                             onCollapseClick = { closePlayerAnimated() },
                             onHeaderDragDownDelta = { dragDownPx ->
                                 scope.launch {
-                                    val next = (1f - (dragDownPx / containerHeightPx)).coerceIn(0f, 1f)
+                                    val dragRange = anchorTopPx.coerceAtLeast(containerHeightPx * 0.45f)
+                                    val next = (1f - (dragDownPx / dragRange)).coerceIn(0f, 1f)
                                     playerExpansion.snapTo(next)
                                 }
                             },

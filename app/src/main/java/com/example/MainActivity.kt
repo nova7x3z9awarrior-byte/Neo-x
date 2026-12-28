@@ -191,6 +191,7 @@ class MainActivity : FragmentActivity() {
         setContent {
             val context = LocalContext.current
             val settings by viewModel.settings.collectAsStateWithLifecycle()
+            val isSettingsLoaded by viewModel.isSettingsLoaded.collectAsStateWithLifecycle()
             val accentColor = settings.accentPreset.color
             val isDark = resolveIsDark(settings.themeMode)
             val playbackQueue by viewModel.playbackQueue.collectAsStateWithLifecycle()
@@ -218,9 +219,19 @@ class MainActivity : FragmentActivity() {
                     musicViewModel.setSpeedChangerEnabled(settings.musicSpeedChangerEnabled)
                 }
             }
+            LaunchedEffect(isSettingsLoaded, settings.musicPlayOverOtherMedia) {
+                if (isSettingsLoaded) {
+                    musicViewModel.setIgnoreAudioFocus(settings.musicPlayOverOtherMedia)
+                }
+            }
             var prevMusicPlaying by remember { mutableStateOf(false) }
             var pausedVideoByMusic by remember { mutableStateOf(false) }
-            LaunchedEffect(musicState?.isPlaying, playbackQueue != null) {
+            LaunchedEffect(musicState?.isPlaying, playbackQueue != null, settings.musicPlayOverOtherMedia, isSettingsLoaded) {
+                if (settings.musicPlayOverOtherMedia) {
+                    pausedVideoByMusic = false
+                    prevMusicPlaying = musicState?.isPlaying == true
+                    return@LaunchedEffect
+                }
                 val nowPlaying = musicState?.isPlaying == true
                 if (playbackQueue == null) {
                     pausedVideoByMusic = false
@@ -231,16 +242,20 @@ class MainActivity : FragmentActivity() {
                 }
                 prevMusicPlaying = nowPlaying
             }
-            LaunchedEffect(playbackQueue != null, musicState?.isPlaying) {
-                if (playbackQueue != null && musicEverOpened && musicState?.isPlaying == true && !pausedVideoByMusic) {
+            LaunchedEffect(playbackQueue != null, musicState?.isPlaying, settings.musicPlayOverOtherMedia, isSettingsLoaded) {
+                if (isSettingsLoaded && !settings.musicPlayOverOtherMedia &&
+                    playbackQueue != null && musicEverOpened && musicState?.isPlaying == true && !pausedVideoByMusic
+                ) {
                     musicViewModel.pausePlayback()
                 }
             }
 
             val appLockLockoutRemainingMs by viewModel.appLockLockoutRemainingMs.collectAsStateWithLifecycle()
             val isPlayerActivelyPlaying by viewModel.isPlayerActivelyPlaying.collectAsStateWithLifecycle()
-            LaunchedEffect(isPlayerActivelyPlaying) {
-                if (isPlayerActivelyPlaying && musicEverOpened && musicViewModel.uiState.value.isPlaying) {
+            LaunchedEffect(isPlayerActivelyPlaying, settings.musicPlayOverOtherMedia, isSettingsLoaded) {
+                if (isSettingsLoaded && !settings.musicPlayOverOtherMedia &&
+                    isPlayerActivelyPlaying && musicEverOpened && musicViewModel.uiState.value.isPlaying
+                ) {
                     pausedVideoByMusic = false
                     musicViewModel.pausePlayback()
                 }
@@ -512,7 +527,7 @@ class MainActivity : FragmentActivity() {
                             settings = settings,
                             accentColor = accentColor,
                             isInPipMode = isInPipMode,
-                            pausedByAppLock = pausePlayerForAppLock || pausedVideoByMusic,
+                            pausedByAppLock = pausePlayerForAppLock || (pausedVideoByMusic && !settings.musicPlayOverOtherMedia),
                             bookmarks = activeBookmarks,
                             playlists = playlists,
                             onNextVideo = { viewModel.playNextInQueue() },
@@ -1264,12 +1279,26 @@ private fun MainShell(
         currentRoute == KinoXRoutes.ME
 
     val isMusicPlayingNow = musicBarState?.isPlaying == true && musicBarState.currentTrack != null
+    var allowMiniPlayerOutsideMusic by rememberSaveable { mutableStateOf(false) }
+    var lastRouteForMiniPlayer by rememberSaveable { mutableStateOf(currentRoute) }
+    LaunchedEffect(currentRoute, isMusicPlayingNow, musicBarState?.currentTrack, settings.showMusicTab) {
+        if (!settings.showMusicTab || musicBarState?.currentTrack == null) {
+            allowMiniPlayerOutsideMusic = false
+        } else if (isMusicPlayingNow) {
+            allowMiniPlayerOutsideMusic = true
+        } else if (currentRoute != KinoXRoutes.MUSIC && lastRouteForMiniPlayer == KinoXRoutes.MUSIC) {
+            // Left Music tab while paused: do not carry mini player to Home/Me/Settings
+            allowMiniPlayerOutsideMusic = false
+        }
+        lastRouteForMiniPlayer = currentRoute
+    }
+
     val showPersistentMiniPlayer = settings.showMusicTab &&
         musicBarVm != null &&
         musicBarState?.currentTrack != null &&
         !isMusicFullPlayerExpanded &&
         currentRoute != KinoXRoutes.VAULT &&
-        (currentRoute == KinoXRoutes.MUSIC || isMusicPlayingNow)
+        (currentRoute == KinoXRoutes.MUSIC || isMusicPlayingNow || allowMiniPlayerOutsideMusic)
 
     LaunchedEffect(showBottomBar) {
         onBottomBarVisibilityChange(showBottomBar)
@@ -1351,7 +1380,10 @@ private fun MainShell(
                                 onTogglePlayPause = { musicBarVm.togglePlayPause() },
                                 onSwipeNext = { musicBarVm.skipToNext() },
                                 onSwipePrev = { musicBarVm.skipToPrevious() },
-                                onClose = { musicBarVm.dismissMiniPlayer() },
+                                onClose = {
+                                    allowMiniPlayerOutsideMusic = false
+                                    musicBarVm.dismissMiniPlayer()
+                                },
                                 modifier = Modifier.padding(
                                     top = 6.dp,
                                     bottom = if (showBottomBar) 8.dp else 10.dp

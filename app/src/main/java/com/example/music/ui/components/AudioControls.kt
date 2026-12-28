@@ -562,7 +562,11 @@ fun TrackArtworkBox(
     } else {
         lerp(palette.pillBg, accent.primary, if (isHero) 0.28f else 0.22f)
     }
-    val borderColor = palette.surfaceElevated
+    val borderColor = if (palette.isDark) {
+        Color.White.copy(alpha = 0.11f)
+    } else {
+        Color.Black.copy(alpha = 0.08f)
+    }
 
     Box(
         modifier = modifier

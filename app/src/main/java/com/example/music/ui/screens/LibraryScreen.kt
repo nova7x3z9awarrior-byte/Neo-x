@@ -2,6 +2,7 @@ package com.example.music.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -79,6 +80,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -158,6 +161,7 @@ import com.example.music.ui.theme.TrackBg
 import com.example.ui.components.NexaBottomSheetDialog
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaBackChevronIcon
+import com.example.ui.theme.NexaFolderIcon
 import com.example.ui.theme.NexaSearchIcon
 import com.example.ui.theme.NexaSelectAllIcon
 import com.example.ui.theme.NexaSelectionCheckbox
@@ -748,7 +752,7 @@ fun LibraryScreen(
         if (!isDrilledDown) {
             TopMusicTabBar(
                 tabs = tabs,
-                selectedIndex = pagerState.currentPage,
+                selectedIndex = pagerState.targetPage,
                 onTabSelected = { index, tab ->
                     onSelectTab(tab)
                     scope.launch {
@@ -885,6 +889,7 @@ fun LibraryScreen(
 
             HorizontalPager(
                 state = pagerState,
+                userScrollEnabled = !isDrilledDown && !isSelectionMode,
                 modifier = Modifier.fillMaxSize(),
                 beyondViewportPageCount = 2
             ) { pageIndex ->
@@ -998,7 +1003,7 @@ fun LibraryScreen(
                                     modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(
                                         start = 16.dp,
-                                        end = 28.dp,
+                                        end = 12.dp,
                                         top = 4.dp,
                                         bottom = bottomInsetPadding.calculateBottomPadding() + 16.dp
                                     )
@@ -1177,7 +1182,7 @@ fun LibraryScreen(
                     LibraryTab.ALBUMS -> {
                         GroupedTracksView(
                             groups = displayState.albums,
-                            selectedGroup = state.selectedGroupFilter,
+                            selectedGroup = if (state.activeTab == LibraryTab.ALBUMS) state.selectedGroupFilter else null,
                             hasQuery = query.isNotEmpty(),
                             currentTrackId = state.currentTrack?.id,
                             isPlaying = state.isPlaying,
@@ -1209,7 +1214,7 @@ fun LibraryScreen(
                     LibraryTab.ARTISTS -> {
                         GroupedTracksView(
                             groups = displayState.artists,
-                            selectedGroup = state.selectedGroupFilter,
+                            selectedGroup = if (state.activeTab == LibraryTab.ARTISTS) state.selectedGroupFilter else null,
                             hasQuery = query.isNotEmpty(),
                             currentTrackId = state.currentTrack?.id,
                             isPlaying = state.isPlaying,
@@ -1241,10 +1246,11 @@ fun LibraryScreen(
                     LibraryTab.OTHER -> {
                         val grouped = displayState.folders
                         val folderKeys = remember(grouped) { grouped.keys.toList() }
-                        if (state.selectedGroupFilter != null) {
+                        val activeFolderFilter = if (state.activeTab == LibraryTab.OTHER) state.selectedGroupFilter else null
+                        if (activeFolderFilter != null) {
                             GroupedTracksView(
                                 groups = grouped,
-                                selectedGroup = state.selectedGroupFilter,
+                                selectedGroup = activeFolderFilter,
                                 hasQuery = query.isNotEmpty(),
                                 currentTrackId = state.currentTrack?.id,
                                 isPlaying = state.isPlaying,
@@ -1278,7 +1284,7 @@ fun LibraryScreen(
                                     modifier = Modifier.fillMaxSize(),
                                     contentPadding = PaddingValues(
                                         start = 16.dp,
-                                        end = 28.dp,
+                                        end = 12.dp,
                                         top = 4.dp,
                                         bottom = bottomInsetPadding.calculateBottomPadding() + 16.dp
                                     )
@@ -1314,17 +1320,17 @@ fun LibraryScreen(
                                     } else {
                                         itemsIndexed(folderKeys, key = { _, it -> it }) { idx, folder ->
                                             val count = grouped[folder]?.size ?: 0
-                                            GroupRowItem(
+                                            MusicFolderRowItem(
                                                 title = folder,
                                                 subtitle = "$count ${if (count == 1) "file" else "files"}",
-                                                icon = AppVectors.Folder,
+                                                colorIndex = idx,
                                                 onClick = { onSelectGroupFilter(folder) }
                                             )
                                             if (idx < folderKeys.lastIndex) {
                                                 HorizontalDivider(
                                                     thickness = 0.5.dp,
                                                     color = DividerSubtle,
-                                                    modifier = Modifier.padding(start = 64.dp)
+                                                    modifier = Modifier.padding(start = 64.dp, end = 6.dp)
                                                 )
                                             }
                                         }
@@ -1389,14 +1395,42 @@ private fun TopMusicTabBar(
     onTabSelected: (Int, LibraryTab) -> Unit
 ) {
     val accent = LocalAppAccent.current
-    val scrollState = androidx.compose.foundation.rememberScrollState()
+    val density = LocalDensity.current
+    val scrollState = rememberScrollState()
+    val tabWidthsMap = remember { mutableStateMapOf<Int, Int>() }
+    var viewportWidthPx by remember { mutableIntStateOf(0) }
+    val horizontalEdgePadPx = with(density) { 8.dp.roundToPx() }
+    val tabSpacingPx = with(density) { 2.dp.roundToPx() }
+
+    val selectedWidth = tabWidthsMap[selectedIndex]
+    val allPrevWidthsReady = (0 until selectedIndex).all { tabWidthsMap.containsKey(it) }
+    LaunchedEffect(selectedIndex, selectedWidth, allPrevWidthsReady, viewportWidthPx, scrollState.maxValue) {
+        if (viewportWidthPx <= 0 || selectedWidth == null || !allPrevWidthsReady) return@LaunchedEffect
+        val tabLeft = horizontalEdgePadPx + (0 until selectedIndex).sumOf { (tabWidthsMap[it] ?: 0) + tabSpacingPx }
+        val target = when {
+            selectedIndex <= 0 -> 0
+            selectedIndex >= tabs.lastIndex -> scrollState.maxValue
+            else -> (tabLeft + selectedWidth / 2 - viewportWidthPx / 2).coerceIn(0, scrollState.maxValue)
+        }
+        if (scrollState.value != target) {
+            scrollState.animateScrollTo(
+                value = target,
+                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+            )
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .background(BgMain)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Box(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { viewportWidthPx = it.width }
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1411,6 +1445,11 @@ private fun TopMusicTabBar(
                         Column(
                             modifier = Modifier
                                 .height(48.dp)
+                                .onSizeChanged { size ->
+                                    if (tabWidthsMap[index] != size.width) {
+                                        tabWidthsMap[index] = size.width
+                                    }
+                                }
                                 .clip(RoundedCornerShape(8.dp))
                                 .testTag("tab_${tab.label.lowercase()}")
                                 .semantics {
@@ -1444,11 +1483,24 @@ private fun TopMusicTabBar(
                         }
                     }
                 }
+                if (scrollState.canScrollBackward) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .width(20.dp)
+                            .height(48.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(BgMain, Color.Transparent)
+                                )
+                            )
+                    )
+                }
                 if (scrollState.canScrollForward) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .width(24.dp)
+                            .width(20.dp)
                             .height(48.dp)
                             .background(
                                 Brush.horizontalGradient(
@@ -1702,7 +1754,7 @@ private fun TrackListColumn(
                 .testTag("library_song_list"),
             contentPadding = PaddingValues(
                 start = 16.dp,
-                end = 28.dp,
+                end = 8.dp,
                 top = 4.dp,
                 bottom = bottomPadding.calculateBottomPadding() + 14.dp
             )
@@ -2040,7 +2092,7 @@ private fun GroupedTracksView(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = 16.dp,
-                    end = 28.dp,
+                    end = 12.dp,
                     top = 4.dp,
                     bottom = bottomPadding.calculateBottomPadding() + 14.dp
                 )
@@ -2068,6 +2120,60 @@ private fun GroupedTracksView(
                 modifier = Modifier.align(Alignment.CenterEnd)
             )
         }
+    }
+}
+
+@Composable
+private fun MusicFolderRowItem(
+    title: String,
+    subtitle: String,
+    colorIndex: Int,
+    onClick: () -> Unit
+) {
+    val palette = NexaTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 66.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .premiumClickable(pressScale = 0.985f, onClick = onClick)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        NexaFolderIcon(
+            darkMode = palette.isDark,
+            highlighted = false,
+            accentColor = palette.accent,
+            colorIndex = colorIndex,
+            modifier = Modifier.size(50.dp)
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                color = palette.inkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.Normal,
+                fontSize = 12.5.sp,
+                color = palette.inkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        SharpChevronRightIcon(
+            color = TextDim,
+            size = 16.dp
+        )
     }
 }
 

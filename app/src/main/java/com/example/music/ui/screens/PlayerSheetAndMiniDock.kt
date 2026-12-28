@@ -20,7 +20,10 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.MarqueeAnimationMode
+import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -83,6 +86,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -296,16 +300,27 @@ fun MiniPlayerDock(
                     Spacer(modifier = Modifier.width(12.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = title,
-                            fontFamily = OutfitFont,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.5.sp,
-                            letterSpacing = (-0.2).sp,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        key(state.currentTrack?.id) {
+                            Text(
+                                text = title,
+                                fontFamily = OutfitFont,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.5.sp,
+                                letterSpacing = (-0.2).sp,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .basicMarquee(
+                                        iterations = if (state.isPlaying) Int.MAX_VALUE else 0,
+                                        animationMode = MarqueeAnimationMode.Immediately,
+                                        repeatDelayMillis = 1500,
+                                        initialDelayMillis = 1100,
+                                        spacing = MarqueeSpacing(36.dp),
+                                        velocity = 28.dp
+                                    )
+                            )
+                        }
                         Text(
                             text = metaText,
                             style = TextStyle(
@@ -319,6 +334,7 @@ fun MiniPlayerDock(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    Spacer(modifier = Modifier.width(6.dp))
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1013,16 +1029,27 @@ fun FullPlayerScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = state.currentTrack?.title ?: "Not Playing",
-                        fontFamily = OutfitFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 21.sp,
-                        letterSpacing = (-0.4).sp,
-                        color = palette.inkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    key(state.currentTrack?.id) {
+                        Text(
+                            text = state.currentTrack?.title ?: "Not Playing",
+                            fontFamily = OutfitFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 21.sp,
+                            letterSpacing = (-0.4).sp,
+                            color = palette.inkPrimary,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .basicMarquee(
+                                    iterations = Int.MAX_VALUE,
+                                    animationMode = MarqueeAnimationMode.Immediately,
+                                    repeatDelayMillis = 1400,
+                                    initialDelayMillis = 900,
+                                    spacing = MarqueeSpacing(44.dp),
+                                    velocity = 34.dp
+                                )
+                        )
+                    }
                     Spacer(modifier = Modifier.height(2.dp))
                     val artistLine = state.currentTrack?.artist?.takeIf { it.isNotBlank() } ?: "Unknown Artist"
                     Text(

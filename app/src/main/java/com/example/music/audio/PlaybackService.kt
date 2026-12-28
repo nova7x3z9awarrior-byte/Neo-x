@@ -784,9 +784,9 @@ internal class EmbeddedTrackBitmapLoader(context: Context) : BitmapLoader {
             }
             canvas.drawPath(notePath, notePaint)
 
-            // Subtle inner frame border matching bottom sheet surface color
+            // Crisp theme-matched hairline frame border matching in-app TrackArtworkBox
             val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = surfaceElevatedArgb
+                color = if (isDark) withAlpha(Color.WHITE, 0.11f) else withAlpha(Color.BLACK, 0.08f)
                 style = Paint.Style.STROKE
                 strokeWidth = s * 0.014f
             }
