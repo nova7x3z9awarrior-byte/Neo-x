@@ -260,21 +260,10 @@ fun LibraryScreen(
     ) {
         if (!hasMediaPermission) return@remember null
         when {
-            selectedFolder != null -> {
-                val latest = folderVideos.filter { it.lastPlayedAt > 0L || it.lastPositionMs > 0L }
-                    .maxByOrNull { maxOf(it.lastPlayedAt, if (it.lastPositionMs > 0L) 1L else 0L) }
-                latest?.let { it to folderVideos }
-            }
-            selectedPlaylist != null -> {
-                val latest = selectedPlaylistVideos.filter { it.lastPlayedAt > 0L || it.lastPositionMs > 0L }
-                    .maxByOrNull { maxOf(it.lastPlayedAt, if (it.lastPositionMs > 0L) 1L else 0L) }
-                latest?.let { it to selectedPlaylistVideos }
-            }
-            activeQuickFilter != null && activeQuickFilter != HomeQuickFilter.PLAYLISTS -> {
-                val latest = currentVisibleVideos.filter { it.lastPlayedAt > 0L || it.lastPositionMs > 0L }
-                    .maxByOrNull { maxOf(it.lastPlayedAt, if (it.lastPositionMs > 0L) 1L else 0L) }
-                latest?.let { it to currentVisibleVideos }
-            }
+            selectedFolder != null -> findLatestResumableVideo(folderVideos)?.let { it to folderVideos }
+            selectedPlaylist != null -> findLatestResumableVideo(selectedPlaylistVideos)?.let { it to selectedPlaylistVideos }
+            activeQuickFilter != null && activeQuickFilter != HomeQuickFilter.PLAYLISTS ->
+                findLatestResumableVideo(currentVisibleVideos)?.let { it to currentVisibleVideos }
             else -> lastPlayedVideo?.let { it to (if (allVideos.isNotEmpty()) allVideos else rawVideos) }
         }
     }
@@ -1918,4 +1907,19 @@ private fun shareSelectedVideos(context: Context, videos: List<VideoEntity>) {
     }.onFailure {
         Toast.makeText(context, "Share is not available on this device", Toast.LENGTH_SHORT).show()
     }
+}
+
+private fun findLatestResumableVideo(videos: List<VideoEntity>): VideoEntity? {
+    var best: VideoEntity? = null
+    var bestScore = 0L
+    for (v in videos) {
+        if (v.lastPlayedAt > 0L || v.lastPositionMs > 0L) {
+            val score = maxOf(v.lastPlayedAt, if (v.lastPositionMs > 0L) 1L else 0L)
+            if (best == null || score > bestScore) {
+                best = v
+                bestScore = score
+            }
+        }
+    }
+    return best
 }

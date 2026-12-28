@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -201,10 +202,58 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         savedScrollPositions[key] = index to offset
     }
 
+    private data class VideoDisplayPrefs(
+        val renamedTitles: Map<String, String>,
+        val hiddenFolderUris: Set<String>,
+        val hiddenVideoUris: Set<String>,
+        val showFileExtensions: Boolean
+    )
+
+    private data class FolderListPrefs(
+        val renamedTitles: Map<String, String>,
+        val hiddenFolderUris: Set<String>,
+        val hiddenVideoUris: Set<String>,
+        val sortOrder: SortOrder
+    )
+
+    private val videoDisplayPrefsFlow = settings
+        .map {
+            VideoDisplayPrefs(
+                renamedTitles = it.renamedTitles,
+                hiddenFolderUris = it.hiddenFolderUris,
+                hiddenVideoUris = it.hiddenVideoUris,
+                showFileExtensions = it.showFileExtensions
+            )
+        }
+        .distinctUntilChanged()
+
+    private val folderListPrefsFlow = settings
+        .map {
+            FolderListPrefs(
+                renamedTitles = it.renamedTitles,
+                hiddenFolderUris = it.hiddenFolderUris,
+                hiddenVideoUris = it.hiddenVideoUris,
+                sortOrder = it.sortOrder
+            )
+        }
+        .distinctUntilChanged()
+
+    private val sortOrderFlow = settings
+        .map { it.sortOrder }
+        .distinctUntilChanged()
+
+    private val renamedTitlesFlow = settings
+        .map { it.renamedTitles }
+        .distinctUntilChanged()
+
+    private val vaultSortOrderFlow = settings
+        .map { it.vaultSortOrder }
+        .distinctUntilChanged()
+
     // Unfiltered videos with applied user rename overrides, hidden-item filtering & extension display
     val rawVideos: StateFlow<List<VideoEntity>> = combine(
         repository.videosFlow,
-        settings
+        videoDisplayPrefsFlow
     ) { list, prefs ->
         val renamed = prefs.renamedTitles
         val hiddenFolders = prefs.hiddenFolderUris
@@ -222,29 +271,36 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
             )
             if (displayTitle != v.title) v.copy(title = displayTitle) else v
         }
-    }.flowOn(Dispatchers.Default)
+    }.distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val folderSizesBytes: StateFlow<Map<String, Long>> = rawVideos.combine(repository.foldersFlow) { videos, _ ->
-        videos.groupBy { it.folderUri.orEmpty() }
-            .mapValues { (_, items) -> items.sumOf { it.sizeBytes } }
-    }.flowOn(Dispatchers.Default)
+    val folderSizesBytes: StateFlow<Map<String, Long>> = rawVideos
+        .map { videos ->
+            videos.groupBy { it.folderUri.orEmpty() }
+                .mapValues { (_, items) -> items.sumOf { it.sizeBytes } }
+        }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
-    val newVideoCountsByFolder: StateFlow<Map<String, Int>> = rawVideos.combine(repository.foldersFlow) { videos, _ ->
-        val cutoffMs = System.currentTimeMillis() - (7L * 24L * 60L * 60L * 1000L)
-        videos.groupBy { it.folderUri.orEmpty() }
-            .mapValues { (_, items) ->
-                items.count { it.lastPlayedAt == 0L && it.lastPositionMs == 0L && it.addedAt >= cutoffMs }
-            }
-    }.flowOn(Dispatchers.Default)
+    val newVideoCountsByFolder: StateFlow<Map<String, Int>> = rawVideos
+        .map { videos ->
+            val cutoffMs = System.currentTimeMillis() - (7L * 24L * 60L * 60L * 1000L)
+            videos.groupBy { it.folderUri.orEmpty() }
+                .mapValues { (_, items) ->
+                    items.count { it.lastPlayedAt == 0L && it.lastPositionMs == 0L && it.addedAt >= cutoffMs }
+                }
+        }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     val folders: StateFlow<List<FolderEntity>> = combine(
         repository.foldersFlow,
         rawVideos,
         _searchQuery,
-        settings
+        folderListPrefsFlow
     ) { list, videos, query, prefs ->
         val hiddenFolders = prefs.hiddenFolderUris
         val renamed = prefs.renamedTitles
@@ -265,16 +321,17 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
         val filtered = if (query.isBlank()) visible
         else visible.filter { it.name.contains(query, ignoreCase = true) }
         sortFolders(filtered, prefs.sortOrder, sizeByFolder, latestDateByFolder)
-    }.flowOn(Dispatchers.Default)
+    }.distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val allVideos: StateFlow<List<VideoEntity>> = combine(
         rawVideos,
         repository.foldersFlow,
         _searchQuery,
-        settings
-    ) { list, folderList, query, prefs ->
-        val renamed = prefs.renamedTitles
+        renamedTitlesFlow,
+        sortOrderFlow
+    ) { list, folderList, query, renamed, sortOrder ->
         val folderNames = folderList.associate { f ->
             val override = renamed[f.treeUri]
             f.treeUri to (if (!override.isNullOrBlank()) override else f.name)
@@ -285,74 +342,82 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
             video.title.contains(trimmedQuery, ignoreCase = true) ||
                 (video.folderUri?.let { folderNames[it] }?.contains(trimmedQuery, ignoreCase = true) == true)
         }
-        sortVideos(filtered, prefs.sortOrder)
-    }.flowOn(Dispatchers.Default)
+        sortVideos(filtered, sortOrder)
+    }.distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val folderVideos: StateFlow<List<VideoEntity>> = combine(
         rawVideos,
         _selectedFolder,
         _searchQuery,
-        settings
-    ) { list, folder, query, prefs ->
+        sortOrderFlow
+    ) { list, folder, query, sortOrder ->
         if (folder == null) emptyList()
         else {
             val inFolder = list.filter { it.folderUri == folder.treeUri }
             val filtered = if (query.isBlank()) inFolder
             else inFolder.filter { it.title.contains(query, ignoreCase = true) }
-            sortVideos(filtered, prefs.sortOrder)
+            sortVideos(filtered, sortOrder)
         }
-    }.flowOn(Dispatchers.Default)
+    }.distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val recentlyPlayedVideos: StateFlow<List<VideoEntity>> = combine(
         rawVideos,
         _searchQuery,
-        settings
-    ) { list, query, prefs ->
+        sortOrderFlow
+    ) { list, query, sortOrder ->
         val filtered = list.filter { it.lastPlayedAt > 0L }
             .filter { query.isBlank() || it.title.contains(query, ignoreCase = true) }
-        sortVideos(filtered, prefs.sortOrder)
-    }.flowOn(Dispatchers.Default)
+        sortVideos(filtered, sortOrder)
+    }.distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val recentlyAddedVideos: StateFlow<List<VideoEntity>> = combine(
         rawVideos,
         _searchQuery,
-        settings
-    ) { list, query, prefs ->
+        sortOrderFlow
+    ) { list, query, sortOrder ->
         val filtered = list.filter { query.isBlank() || it.title.contains(query, ignoreCase = true) }
-        sortVideos(filtered, prefs.sortOrder)
-    }.flowOn(Dispatchers.Default)
+        sortVideos(filtered, sortOrder)
+    }.distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val favoriteVideos: StateFlow<List<VideoEntity>> = combine(
         rawVideos,
         _searchQuery,
-        settings
-    ) { list, query, prefs ->
+        sortOrderFlow
+    ) { list, query, sortOrder ->
         val filtered = list.filter { it.isFavorite }
             .filter { query.isBlank() || it.title.contains(query, ignoreCase = true) }
-        sortVideos(filtered, prefs.sortOrder)
-    }.flowOn(Dispatchers.Default)
+        sortVideos(filtered, sortOrder)
+    }.distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val continueVideos: StateFlow<List<VideoEntity>> = combine(
         rawVideos,
         _searchQuery,
-        settings
-    ) { list, query, prefs ->
+        sortOrderFlow
+    ) { list, query, sortOrder ->
         val filtered = list.filter {
             it.lastPositionMs >= 2_000L && (it.durationMs <= 0L || it.lastPositionMs < it.durationMs * 0.96)
         }.filter { query.isBlank() || it.title.contains(query, ignoreCase = true) }
-        sortVideos(filtered, prefs.sortOrder)
-    }.flowOn(Dispatchers.Default)
+        sortVideos(filtered, sortOrder)
+    }.distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val lastPlayedVideo: StateFlow<VideoEntity?> = rawVideos
         .map { list ->
             list.maxByOrNull { it.lastPlayedAt }?.takeIf { it.lastPlayedAt > 0L }
         }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val playlists: StateFlow<List<PlaylistWithCount>> = repository.playlistsFlow
@@ -365,8 +430,9 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
             else repository.observeVideosForPlaylist(playlist.id)
         },
         _searchQuery,
-        settings
-    ) { list, query, prefs ->
+        videoDisplayPrefsFlow,
+        sortOrderFlow
+    ) { list, query, prefs, sortOrder ->
         val renamed = prefs.renamedTitles
         val hiddenFolders = prefs.hiddenFolderUris
         val hiddenVideos = prefs.hiddenVideoUris
@@ -385,25 +451,27 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
             }
         val filtered = if (query.isBlank()) mapped
         else mapped.filter { it.title.contains(query, ignoreCase = true) }
-        sortVideos(filtered, prefs.sortOrder)
-    }.flowOn(Dispatchers.Default)
+        sortVideos(filtered, sortOrder)
+    }.distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val vaultVideos: StateFlow<List<VaultVideoEntity>> = combine(
         repository.vaultVideosFlow.onEach { vaultManager.syncVaultItemsIndex(it) },
         _vaultSearchQuery,
-        settings,
+        vaultSortOrderFlow,
         _isDecoyVault,
         _isVaultLocked
-    ) { list, query, prefs, isDecoy, isLocked ->
+    ) { list, query, vaultSortOrder, isDecoy, isLocked ->
         if (isLocked || isDecoy) {
             emptyList()
         } else {
             val filtered = if (query.isBlank()) list
             else list.filter { it.title.contains(query, ignoreCase = true) }
-            sortVaultVideos(filtered, prefs.vaultSortOrder)
+            sortVaultVideos(filtered, vaultSortOrder)
         }
-    }.flowOn(Dispatchers.Default)
+    }.distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val vaultCount: StateFlow<Int> = repository.vaultCountFlow
@@ -420,7 +488,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            vaultManager.wipeTempPlaybackCache()
+            runCatching { repository.recoverIncompleteVaultOperations() }
             refreshVaultLockout()
             refreshAppLockLockout()
             runCatching { repository.clearLegacyDemoEntries() }

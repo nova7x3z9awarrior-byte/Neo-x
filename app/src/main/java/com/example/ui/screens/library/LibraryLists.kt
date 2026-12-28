@@ -49,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,6 +87,18 @@ import com.example.utils.formatResolutionTag
 
 private val VideoThumbShape = RoundedCornerShape(10.dp)
 private val VideoBadgeShape = RoundedCornerShape(5.dp)
+
+private fun findLastPlayedUri(videos: List<VideoEntity>): String? {
+    var bestUri: String? = null
+    var bestTime = 0L
+    for (v in videos) {
+        if (v.lastPlayedAt > bestTime) {
+            bestTime = v.lastPlayedAt
+            bestUri = v.uri
+        }
+    }
+    return bestUri
+}
 
 @Composable
 internal fun FoldersContent(
@@ -174,9 +187,15 @@ internal fun FoldersContent(
                         }
                     }
                     LaunchedEffect(sortScopedKey, listState) {
+                        var lastAtTop: Boolean? = null
                         snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                            .distinctUntilChanged()
                             .collect { (idx, off) ->
-                                onAtTopChanged(idx == 0 && off <= 4)
+                                val atTop = idx == 0 && off <= 4
+                                if (atTop != lastAtTop) {
+                                    lastAtTop = atTop
+                                    onAtTopChanged(atTop)
+                                }
                                 if (!resetPending) {
                                     onSaveScroll(sortScopedKey, idx, off)
                                 }
@@ -249,9 +268,15 @@ internal fun FoldersContent(
                         }
                     }
                     LaunchedEffect(sortScopedKey, gridState) {
+                        var lastAtTop: Boolean? = null
                         snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+                            .distinctUntilChanged()
                             .collect { (idx, off) ->
-                                onAtTopChanged(idx == 0 && off <= 4)
+                                val atTop = idx == 0 && off <= 4
+                                if (atTop != lastAtTop) {
+                                    lastAtTop = atTop
+                                    onAtTopChanged(atTop)
+                                }
                                 if (!resetPending) {
                                     onSaveScroll(sortScopedKey, idx, off)
                                 }
@@ -313,9 +338,15 @@ internal fun PlaylistsContent(
             initialFirstVisibleItemScrollOffset = initialScroll.second
         )
         LaunchedEffect(scrollKey, listState) {
+            var lastAtTop: Boolean? = null
             snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                .distinctUntilChanged()
                 .collect { (idx, off) ->
-                    onAtTopChanged(idx == 0 && off <= 4)
+                    val atTop = idx == 0 && off <= 4
+                    if (atTop != lastAtTop) {
+                        lastAtTop = atTop
+                        onAtTopChanged(atTop)
+                    }
                     onSaveScroll(scrollKey, idx, off)
                 }
         }
@@ -468,9 +499,7 @@ internal fun VideoFlatList(
         return
     }
 
-    val lastPlayedUri = remember(videos) {
-        videos.filter { it.lastPlayedAt > 0L }.maxByOrNull { it.lastPlayedAt }?.uri
-    }
+    val lastPlayedUri = remember(videos) { findLastPlayedUri(videos) }
     val newVideoCutoffMs = remember {
         System.currentTimeMillis() - (7L * 24L * 60L * 60L * 1000L)
     }
@@ -508,9 +537,15 @@ internal fun VideoFlatList(
             }
         }
         LaunchedEffect(sortScopedKey, listState) {
+            var lastAtTop: Boolean? = null
             snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                .distinctUntilChanged()
                 .collect { (idx, off) ->
-                    onAtTopChanged(idx == 0 && off <= 4)
+                    val atTop = idx == 0 && off <= 4
+                    if (atTop != lastAtTop) {
+                        lastAtTop = atTop
+                        onAtTopChanged(atTop)
+                    }
                     if (!resetPending) {
                         onSaveScroll(sortScopedKey, idx, off)
                     }
@@ -827,17 +862,16 @@ internal fun HomeSearchResultsList(
         return
     }
 
-    val lastPlayedUri = remember(videos) {
-        videos.filter { it.lastPlayedAt > 0L }.maxByOrNull { it.lastPlayedAt }?.uri
-    }
+    val lastPlayedUri = remember(videos) { findLastPlayedUri(videos) }
     val newVideoCutoffMs = remember {
         System.currentTimeMillis() - (7L * 24L * 60L * 60L * 1000L)
     }
     val listState = rememberLazyListState()
     LaunchedEffect(listState) {
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-            .collect { (idx, off) ->
-                onAtTopChanged(idx == 0 && off <= 4)
+        snapshotFlow { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset <= 4 }
+            .distinctUntilChanged()
+            .collect { atTop ->
+                onAtTopChanged(atTop)
             }
     }
 

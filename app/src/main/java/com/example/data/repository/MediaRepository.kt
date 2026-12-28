@@ -927,6 +927,7 @@ class MediaRepository(
     }
 
     suspend fun moveVideoToVaultDetailed(video: VideoEntity): VaultMoveOutcome = withContext(Dispatchers.IO) {
+        val journal = vaultManager.getVaultMoveJournal()
         runCatching {
             val uri = Uri.parse(video.uri)
             val encrypted = vaultManager.encryptVideoIntoVault(
@@ -939,6 +940,11 @@ class MediaRepository(
                 allowWhenLocked = true
             ) ?: return@runCatching VaultMoveOutcome.Failed
 
+            // Persist durable journal entry BEFORE deleting original so a crash never hides a vaulted video.
+            journal.recordPending(
+                com.example.data.vault.PendingVaultMove.fromEntity(encrypted, video.folderUri)
+            )
+
             when (val del = vaultManager.deleteOriginalAfterVaultMove(uri)) {
                 is com.example.data.vault.DeleteOriginalResult.Deleted -> {
                     dao.upsertVaultVideo(encrypted)
@@ -946,6 +952,7 @@ class MediaRepository(
                     dao.deleteBookmarksForVideo(video.uri)
                     dao.deleteVideo(video.uri)
                     video.folderUri?.let { refreshFolderCount(it) }
+                    journal.removePending(encrypted.id)
                     VaultMoveOutcome.Success(encrypted, originalDeleted = true)
                 }
                 is com.example.data.vault.DeleteOriginalResult.PendingPermission -> {
@@ -954,6 +961,7 @@ class MediaRepository(
                 is com.example.data.vault.DeleteOriginalResult.Unavailable -> {
                     // Keep the original video visible in the library because it could not be removed from storage.
                     dao.upsertVaultVideo(encrypted)
+                    journal.removePending(encrypted.id)
                     VaultMoveOutcome.Success(encrypted, originalDeleted = false)
                 }
             }
@@ -963,6 +971,7 @@ class MediaRepository(
     suspend fun moveVideosToVaultBatch(videos: List<VideoEntity>): VaultBatchMoveOutcome =
         withContext(Dispatchers.IO) {
             if (videos.isEmpty()) return@withContext VaultBatchMoveOutcome.Failed
+            val journal = vaultManager.getVaultMoveJournal()
             val encryptedItems = mutableListOf<VaultVideoEntity>()
             val succeededVideos = mutableListOf<VideoEntity>()
             for (video in videos) {
@@ -979,6 +988,9 @@ class MediaRepository(
                     )
                 }.getOrNull()
                 if (encrypted != null) {
+                    journal.recordPending(
+                        com.example.data.vault.PendingVaultMove.fromEntity(encrypted, video.folderUri)
+                    )
                     encryptedItems.add(encrypted)
                     succeededVideos.add(video)
                 }
@@ -1052,6 +1064,7 @@ class MediaRepository(
         originalVideos: List<VideoEntity>,
         deletedUris: Set<String>
     ): VaultBatchMoveOutcome.Success {
+        val journal = vaultManager.getVaultMoveJournal()
         val affectedFolders = mutableSetOf<String>()
         vaultItems.forEach { dao.upsertVaultVideo(it) }
         var deletedCount = 0
@@ -1065,6 +1078,7 @@ class MediaRepository(
             }
         }
         affectedFolders.forEach { refreshFolderCount(it) }
+        vaultItems.forEach { journal.removePending(it.id) }
         val remainingCount = (originalVideos.size - deletedCount).coerceAtLeast(0)
         return VaultBatchMoveOutcome.Success(
             movedCount = vaultItems.size,
@@ -1078,13 +1092,16 @@ class MediaRepository(
 
     suspend fun rollbackPendingBatchVaultMove(vaultItems: List<VaultVideoEntity>) =
         withContext(Dispatchers.IO) {
+            val journal = vaultManager.getVaultMoveJournal()
             vaultItems.forEach { item ->
                 vaultManager.deleteVaultItemFiles(item)
                 dao.deleteVaultVideo(item.id)
+                journal.removePending(item.id)
             }
         }
 
     suspend fun importUrisToVault(uris: List<Uri>): Int = withContext(Dispatchers.IO) {
+        val journal = vaultManager.getVaultMoveJournal()
         var count = 0
         for (uri in uris) {
             runCatching {
@@ -1098,12 +1115,67 @@ class MediaRepository(
                     height = meta.height
                 )
                 if (encrypted != null) {
+                    journal.recordPending(
+                        com.example.data.vault.PendingVaultMove.fromEntity(encrypted, folderUri = null)
+                    )
                     dao.upsertVaultVideo(encrypted)
+                    journal.removePending(encrypted.id)
                     count++
                 }
             }
         }
         count
+    }
+
+    /**
+     * Reconciles incomplete vault operations after a crash or process kill:
+     * 1. Removes stale `.part` writes and temporary playback cache files.
+     * 2. Replays or cleans up pending journal entries recorded before original-file deletion.
+     * 3. Recovers any valid unindexed `v_*.nexa` containers into the database (and deletes corrupt ones).
+     */
+    suspend fun recoverIncompleteVaultOperations() = withContext(Dispatchers.IO) {
+        vaultManager.cleanupStaleTempFiles()
+        val journal = vaultManager.getVaultMoveJournal()
+        val pendingEntries = journal.loadAllPending()
+        val affectedFolders = mutableSetOf<String>()
+
+        for (entry in pendingEntries) {
+            if (vaultManager.isVaultFileValid(entry.encryptedFilePath)) {
+                dao.upsertVaultVideo(entry.toEntity())
+                if (entry.originalUri.isNotBlank() && !vaultManager.originalUriStillExists(entry.originalUri)) {
+                    dao.removeVideoFromAllPlaylists(entry.originalUri)
+                    dao.deleteBookmarksForVideo(entry.originalUri)
+                    dao.deleteVideo(entry.originalUri)
+                    entry.folderUri?.let { affectedFolders.add(it) }
+                }
+            } else {
+                vaultManager.removeOrphanVaultFilesById(entry.id)
+                dao.deleteVaultVideo(entry.id)
+            }
+            journal.removePending(entry.id)
+        }
+        affectedFolders.forEach { refreshFolderCount(it) }
+
+        val knownIds = dao.getAllVaultVideosOnce().mapTo(HashSet()) { it.id }
+        val orphans = vaultManager.findOrphanedVaultVideoFiles(knownIds)
+        for ((id, file) in orphans) {
+            if (vaultManager.isVaultFileValid(file.absolutePath)) {
+                val recovered = VaultVideoEntity(
+                    id = id,
+                    title = "Recovered Video ${id.take(6)}.mp4",
+                    originalUri = "",
+                    encryptedFilePath = file.absolutePath,
+                    encryptedThumbPath = vaultManager.findThumbPathIfExists(id),
+                    durationMs = 0L,
+                    sizeBytes = file.length(),
+                    width = 0,
+                    height = 0
+                )
+                dao.upsertVaultVideo(recovered)
+            } else {
+                vaultManager.removeOrphanVaultFilesById(id)
+            }
+        }
     }
 
     suspend fun restoreVaultVideo(item: VaultVideoEntity): com.example.data.vault.VaultRestoreResult =

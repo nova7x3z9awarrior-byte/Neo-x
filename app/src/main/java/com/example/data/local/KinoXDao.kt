@@ -173,6 +173,9 @@ interface KinoXDao {
     @Query("SELECT * FROM vault_videos ORDER BY addedAt DESC")
     fun observeVaultVideos(): Flow<List<VaultVideoEntity>>
 
+    @Query("SELECT * FROM vault_videos")
+    suspend fun getAllVaultVideosOnce(): List<VaultVideoEntity>
+
     @Query("SELECT COUNT(*) FROM vault_videos")
     fun observeVaultCount(): Flow<Int>
 

@@ -94,7 +94,7 @@ private data class Nxc2Header(
  * - NXC2 single-pass AES/CTR/NoPadding container in filesDir/vault/v_<uuid>.nexa (+ .nomedia)
  * - Hardware-backed 256-bit AES-GCM master key in AndroidKeyStore (NexaPlayVaultAESGCMv2)
  * - Keeps full read compatibility with legacy KNXV1 files so existing Vault videos remain playable
- * - PBKDF2-HMAC-SHA256 (65,536 iterations), 16-byte random salt, constant-time compare
+ * - PBKDF2-HMAC-SHA256 (100,000 iterations), 16-byte random salt, constant-time compare
  * - Dual monotonic + wall-clock lockout (5 attempts -> 1h escalating lockout)
  * - Mandatory Recovery Key (separately salted & hashed)
  * - Zero-disk-decryption seekable streaming via StorageManager.openProxyFileDescriptor (API 26+)
@@ -169,9 +169,79 @@ class PrivateVaultManager(
         wipeTempPlaybackCache()
     }
 
+    private val moveJournal: VaultMoveJournal by lazy { VaultMoveJournal(vaultDir) }
+
+    fun getVaultMoveJournal(): VaultMoveJournal = moveJournal
+
     fun wipeTempPlaybackCache() {
         runCatching {
             tempPlayDir.listFiles()?.forEach { it.deleteRecursively() }
+        }
+    }
+
+    fun cleanupStaleTempFiles() {
+        VaultMoveJournal.cleanupStalePartFiles(vaultDir)
+        wipeTempPlaybackCache()
+    }
+
+    fun isVaultFileValid(filePath: String): Boolean {
+        if (filePath.isBlank()) return false
+        val file = File(filePath)
+        if (!isInsideVaultDir(file)) return false
+        return isValidNxc2Container(file)
+    }
+
+    fun findOrphanedVaultVideoFiles(knownIds: Set<String>): List<Pair<String, File>> {
+        val files = vaultDir.listFiles() ?: return emptyList()
+        val result = mutableListOf<Pair<String, File>>()
+        for (file in files) {
+            if (!file.isFile) continue
+            val name = file.name
+            if (name.startsWith("v_") && name.endsWith(".nexa")) {
+                val id = name.removePrefix("v_").removeSuffix(".nexa")
+                if (id.isNotBlank() && id !in knownIds) {
+                    result.add(id to file)
+                }
+            }
+        }
+        return result
+    }
+
+    fun findThumbPathIfExists(id: String): String {
+        val th = safeChild(vaultDir, "t_${id}.nexa") ?: return ""
+        return if (th.exists() && th.length() > 0L) th.absolutePath else ""
+    }
+
+    fun removeOrphanVaultFilesById(id: String) {
+        activeItemsMap.remove(id)
+        thumbCache.remove(id)
+        safeChild(vaultDir, "v_${id}.nexa")?.let { if (it.exists()) runCatching { it.delete() } }
+        safeChild(vaultDir, "v_${id}.nexa.part")?.let { if (it.exists()) runCatching { it.delete() } }
+        safeChild(vaultDir, "t_${id}.nexa")?.let { if (it.exists()) runCatching { it.delete() } }
+        safeChild(vaultDir, "t_${id}.nexa.part")?.let { if (it.exists()) runCatching { it.delete() } }
+        safeChild(tempPlayDir, "${id}.mp4")?.let { if (it.exists()) runCatching { it.delete() } }
+    }
+
+    fun originalUriStillExists(uriString: String): Boolean {
+        if (uriString.isBlank()) return false
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return false
+        return when (uri.scheme?.lowercase(Locale.US)) {
+            "file" -> {
+                val path = uri.path ?: return false
+                File(path).exists()
+            }
+            "content" -> {
+                if (uri.authority == MediaStore.AUTHORITY) {
+                    uriStillExistsInMediaStore(uri)
+                } else {
+                    runCatching {
+                        val doc = DocumentFile.fromSingleUri(context, uri)
+                        if (doc != null) doc.exists()
+                        else context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+                    }.getOrDefault(false)
+                }
+            }
+            else -> false
         }
     }
 
@@ -644,7 +714,9 @@ class PrivateVaultManager(
         val masterKey = getOrCreateMasterKey(MASTER_KEY_ALIAS_V2) ?: return@withContext null
         val itemId = UUID.randomUUID().toString()
         val encVideoFile = safeChild(vaultDir, "v_${itemId}.nexa") ?: return@withContext null
+        val encVideoPart = safeChild(vaultDir, "v_${itemId}.nexa.part") ?: return@withContext null
         val encThumbFile = safeChild(vaultDir, "t_${itemId}.nexa") ?: return@withContext null
+        val encThumbPart = safeChild(vaultDir, "t_${itemId}.nexa.part") ?: return@withContext null
 
         var detectedDur = durationMs
         var detectedW = width
@@ -693,7 +765,8 @@ class PrivateVaultManager(
                 ctrCipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(dek, "AES"), IvParameterSpec(ctrIv))
 
                 val headerOffset: Long
-                DataOutputStream(BufferedOutputStream(FileOutputStream(encVideoFile), STREAM_BUFFER_SIZE)).use { dos ->
+                val fos = FileOutputStream(encVideoPart)
+                DataOutputStream(BufferedOutputStream(fos, STREAM_BUFFER_SIZE)).use { dos ->
                     dos.write(NXC2_MAGIC)
                     dos.writeByte(NXC2_VERSION)
                     dos.writeByte(gcmIv.size)
@@ -721,11 +794,20 @@ class PrivateVaultManager(
                         }
                     }
                     dos.flush()
+                    fos.fd.sync()
                 }
-                // Patch exact plaintextSize into header
-                RandomAccessFile(encVideoFile, "rw").use { raf ->
+                // Patch exact plaintextSize into header and fsync before atomic rename
+                RandomAccessFile(encVideoPart, "rw").use { raf ->
                     raf.seek(headerOffset - 8L)
                     raf.writeLong(plaintextWritten)
+                    raf.fd.sync()
+                }
+                if (encVideoFile.exists()) encVideoFile.delete()
+                if (!encVideoPart.renameTo(encVideoFile)) {
+                    throw IllegalStateException("Failed to finalize encrypted vault container")
+                }
+                if (!isValidNxc2Container(encVideoFile)) {
+                    throw IllegalStateException("Finalized vault container failed integrity check")
                 }
             }.isSuccess
         } finally {
@@ -735,6 +817,7 @@ class PrivateVaultManager(
         }
 
         if (!success) {
+            encVideoPart.delete()
             encVideoFile.delete()
             thumbCache.remove(itemId)
             return@withContext null
@@ -744,7 +827,17 @@ class PrivateVaultManager(
         if (localThumb != null) {
             runCatching {
                 val encThumb = encryptSmallBlob(masterKey, localThumb)
-                FileOutputStream(encThumbFile).use { it.write(encThumb) }
+                FileOutputStream(encThumbPart).use { fos ->
+                    fos.write(encThumb)
+                    fos.flush()
+                    fos.fd.sync()
+                }
+                if (encThumbFile.exists()) encThumbFile.delete()
+                if (!encThumbPart.renameTo(encThumbFile)) {
+                    encThumbPart.delete()
+                }
+            }.onFailure {
+                encThumbPart.delete()
             }
         }
 
@@ -1244,6 +1337,7 @@ class PrivateVaultManager(
     private fun recoverAndEncryptThumbnail(item: VaultVideoEntity): Pair<Bitmap, String>? {
         val masterKey = getOrCreateMasterKey(MASTER_KEY_ALIAS_V2) ?: return null
         val encThumbFile = safeChild(vaultDir, "t_${item.id}.nexa") ?: return null
+        val encThumbPart = safeChild(vaultDir, "t_${item.id}.nexa.part") ?: return null
         val pfd = openSeekableVaultFdBlocking(item) ?: return null
         val rawFrame = try {
             val retriever = MediaMetadataRetriever()
@@ -1265,7 +1359,16 @@ class PrivateVaultManager(
             val baos = ByteArrayOutputStream()
             frame.compress(Bitmap.CompressFormat.JPEG, 82, baos)
             val encThumb = encryptSmallBlob(masterKey, baos.toByteArray())
-            FileOutputStream(encThumbFile).use { it.write(encThumb) }
+            FileOutputStream(encThumbPart).use { fos ->
+                fos.write(encThumb)
+                fos.flush()
+                fos.fd.sync()
+            }
+            if (encThumbFile.exists()) encThumbFile.delete()
+            if (!encThumbPart.renameTo(encThumbFile)) {
+                encThumbPart.delete()
+                return@runCatching null
+            }
             frame to encThumbFile.absolutePath
         }.getOrNull()
     }

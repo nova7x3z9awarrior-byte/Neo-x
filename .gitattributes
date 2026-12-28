@@ -1,0 +1,3 @@
+# Exclude uploaded AI Studio design mockups and attachments from GitHub language stats
+# without removing them from the repository.
+public/assets/aistudio/** linguist-generated=true

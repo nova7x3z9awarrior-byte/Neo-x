@@ -9,6 +9,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.AttributeSet
+import android.util.Log
 import android.view.SurfaceHolder
 import com.example.data.vault.VaultContentProvider
 import `is`.xyz.mpv.BaseMPVView
@@ -340,10 +341,12 @@ class KinoXMpvView @JvmOverloads constructor(
         }
     }
 
-    private inline fun withMpv(block: () -> Unit) {
+    private inline fun withMpv(label: String = "mpv", block: () -> Unit): Boolean {
         synchronized(mpvLock) {
-            if (!isEngineInitialized || isDestroyed) return
-            runCatching(block)
+            if (!isEngineInitialized || isDestroyed) return false
+            return runCatching(block)
+                .onFailure { err -> Log.w(TAG, "Native mpv call failed [$label]", err) }
+                .isSuccess
         }
     }
 
@@ -735,7 +738,7 @@ class KinoXMpvView @JvmOverloads constructor(
     fun setExactSeek(enabled: Boolean) {
         exactSeekEnabled = enabled
         if (!isEngineInitialized || isDestroyed) return
-        withMpv { mpv.setPropertyString("hr-seek", if (enabled) "yes" else "no") }
+        withMpv("hr-seek") { mpv.setPropertyString("hr-seek", if (enabled) "yes" else "no") }
     }
 
     fun seekTo(seconds: Double) {
@@ -781,14 +784,16 @@ class KinoXMpvView @JvmOverloads constructor(
         if (!isEngineInitialized || isDestroyed) return
         val clamped = speed.coerceIn(0.25f, 4.0f)
         if (abs(_playbackState.value.speed - clamped) < 0.005f) return
-        withMpv { mpv.setPropertyDouble("speed", clamped.toDouble()) }
-        _playbackState.update { it.copy(speed = clamped) }
+        if (withMpv("speed") { mpv.setPropertyDouble("speed", clamped.toDouble()) }) {
+            _playbackState.update { it.copy(speed = clamped) }
+        }
     }
 
     fun setPitchCorrection(enabled: Boolean) {
         if (!isEngineInitialized || isDestroyed || _playbackState.value.audioPitchCorrection == enabled) return
-        withMpv { mpv.setPropertyString("audio-pitch-correction", if (enabled) "yes" else "no") }
-        _playbackState.update { it.copy(audioPitchCorrection = enabled) }
+        if (withMpv("audio-pitch-correction") { mpv.setPropertyString("audio-pitch-correction", if (enabled) "yes" else "no") }) {
+            _playbackState.update { it.copy(audioPitchCorrection = enabled) }
+        }
     }
 
     private fun resolveEffectiveHwdec(mode: DecoderMode, filtersActive: Boolean): String {
@@ -899,8 +904,9 @@ class KinoXMpvView @JvmOverloads constructor(
         if (!isEngineInitialized || isDestroyed) return
         val clamped = percent.coerceIn(0, 200)
         if (_playbackState.value.mpvVolume == clamped) return
-        withMpv { mpv.setPropertyInt("volume", clamped) }
-        _playbackState.update { it.copy(mpvVolume = clamped) }
+        if (withMpv("volume") { mpv.setPropertyInt("volume", clamped) }) {
+            _playbackState.update { it.copy(mpvVolume = clamped) }
+        }
     }
 
     fun selectAudioTrack(trackId: Int) {
@@ -978,22 +984,25 @@ class KinoXMpvView @JvmOverloads constructor(
         if (!isEngineInitialized || isDestroyed) return
         val clamped = seconds.coerceIn(-10.0, 10.0)
         if (abs(_playbackState.value.audioDelaySec - clamped) < 0.005) return
-        withMpv { mpv.setPropertyDouble("audio-delay", clamped) }
-        _playbackState.update { it.copy(audioDelaySec = clamped) }
+        if (withMpv("audio-delay") { mpv.setPropertyDouble("audio-delay", clamped) }) {
+            _playbackState.update { it.copy(audioDelaySec = clamped) }
+        }
     }
 
     fun setSubtitleDelay(seconds: Double) {
         if (!isEngineInitialized || isDestroyed) return
         val clamped = seconds.coerceIn(-30.0, 30.0)
         if (abs(_playbackState.value.subDelaySec - clamped) < 0.005) return
-        withMpv { mpv.setPropertyDouble("sub-delay", clamped) }
-        _playbackState.update { it.copy(subDelaySec = clamped) }
+        if (withMpv("sub-delay") { mpv.setPropertyDouble("sub-delay", clamped) }) {
+            _playbackState.update { it.copy(subDelaySec = clamped) }
+        }
     }
 
     fun setMuted(muted: Boolean) {
         if (!isEngineInitialized || isDestroyed) return
-        withMpv { mpv.setPropertyBoolean("mute", muted) }
-        _playbackState.update { it.copy(isMuted = muted) }
+        if (withMpv("mute") { mpv.setPropertyBoolean("mute", muted) }) {
+            _playbackState.update { it.copy(isMuted = muted) }
+        }
     }
 
     fun toggleMute(): Boolean {
@@ -1005,8 +1014,9 @@ class KinoXMpvView @JvmOverloads constructor(
     fun setSubtitleSpeedPercent(percent: Int) {
         if (!isEngineInitialized || isDestroyed) return
         val clamped = percent.coerceIn(50, 200)
-        withMpv { mpv.setPropertyDouble("sub-speed", clamped / 100.0) }
-        _playbackState.update { it.copy(subSpeedPercent = clamped) }
+        if (withMpv("sub-speed") { mpv.setPropertyDouble("sub-speed", clamped / 100.0) }) {
+            _playbackState.update { it.copy(subSpeedPercent = clamped) }
+        }
     }
 
     fun setSubtitleStyling(fontSize: Int, position: Int, colorHex: String, bold: Boolean) {
@@ -1212,8 +1222,9 @@ class KinoXMpvView @JvmOverloads constructor(
 
     fun setLoopMode(mode: LoopMode) {
         if (!isEngineInitialized || isDestroyed || _playbackState.value.loopMode == mode) return
-        withMpv { mpv.setPropertyString("loop-file", if (mode == LoopMode.ONE) "inf" else "no") }
-        _playbackState.update { it.copy(loopMode = mode) }
+        if (withMpv("loop-file") { mpv.setPropertyString("loop-file", if (mode == LoopMode.ONE) "inf" else "no") }) {
+            _playbackState.update { it.copy(loopMode = mode) }
+        }
     }
 
     fun toggleABRepeatPoint() {
@@ -1589,6 +1600,7 @@ class KinoXMpvView @JvmOverloads constructor(
     }
 
     companion object {
+        private const val TAG = "KinoXMpvView"
         @Volatile
         private var assetsCopied: Boolean = false
         private const val STATS_THROTTLE_MS = 800L
