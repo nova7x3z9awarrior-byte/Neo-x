@@ -18,4 +18,9 @@
     <string name="player_unlocked">Screen Unlocked</string>
     <string name="tap_again_to_exit">Tap again to exit</string>
     <string name="scanning_media">Scanning media…</string>
+    <string name="library_title">Music</string>
+    <string name="search_tracks_hint">Search songs…</string>
+    <string name="clear_action">Clear</string>
+    <string name="no_tracks_title">No audio tracks loaded</string>
+    <string name="no_tracks_subtitle">Scan your device music library, pick audio files, or add a music folder.</string>
 </resources>

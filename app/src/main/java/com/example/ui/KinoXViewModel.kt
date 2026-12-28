@@ -1660,6 +1660,8 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     fun updateVaultSortOrder(order: SortOrder) = viewModelScope.launch { preferences.setVaultSortOrder(order) }
     fun updateDetailedVideoBadges(enabled: Boolean) = viewModelScope.launch { preferences.setDetailedVideoBadges(enabled) }
     fun updateShowRemainingTime(show: Boolean) = viewModelScope.launch { preferences.setShowRemainingTime(show) }
+    fun updateShowMusicTab(show: Boolean) = viewModelScope.launch { preferences.setShowMusicTab(show) }
+    fun updateMusicSpeedChangerEnabled(enabled: Boolean) = viewModelScope.launch { preferences.setMusicSpeedChangerEnabled(enabled) }
     fun resetAllUiSettings() = viewModelScope.launch { preferences.resetUiPreferencesToDefaults() }
     fun updateDecoder(mode: DecoderMode) = viewModelScope.launch { preferences.setDefaultDecoder(mode) }
     fun updateSoftwareFallback(enabled: Boolean) = viewModelScope.launch { preferences.setSoftwareFallback(enabled) }

@@ -4,6 +4,9 @@
     <files-path
         name="restored_videos"
         path="restored/" />
+    <files-path
+        name="demo_music"
+        path="demo_music/" />
     <!-- Allow sharing ordinary user media files only from standard public media directories -->
     <external-path
         name="external_movies"

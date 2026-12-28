@@ -162,6 +162,7 @@ fun SettingsScreen(
     viewModel: KinoXViewModel,
     onClearThumbCaches: () -> Unit = {},
     onSuppressNextAutoLock: () -> Unit = {},
+    musicOnly: Boolean = false,
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -282,7 +283,7 @@ fun SettingsScreen(
                     }
                 }
                 Text(
-                    text = "Settings",
+                    text = if (musicOnly) "Music Settings" else "Settings",
                     fontFamily = InterFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 23.sp,
@@ -291,20 +292,23 @@ fun SettingsScreen(
                         .weight(1f)
                         .padding(start = if (onBack == null) 4.dp else 4.dp)
                 )
-                TextButton(
-                    onClick = { showResetDialog = true },
-                    modifier = Modifier.testTag("settings_reset_button")
-                ) {
-                    Text(
-                        text = "Reset",
-                        fontFamily = InterFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
-                        color = accentColor
-                    )
+                if (!musicOnly) {
+                    TextButton(
+                        onClick = { showResetDialog = true },
+                        modifier = Modifier.testTag("settings_reset_button")
+                    ) {
+                        Text(
+                            text = "Reset",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                            color = accentColor
+                        )
+                    }
                 }
             }
 
+            if (!musicOnly) {
             Spacer(modifier = Modifier.height(8.dp))
 
             Row(
@@ -364,6 +368,7 @@ fun SettingsScreen(
                     }
                 }
             }
+            }
         }
 
         HorizontalDivider(color = palette.lineSubtle, thickness = 0.8.dp)
@@ -387,6 +392,54 @@ fun SettingsScreen(
                 }
             }
 
+            // 0. MUSIC PLAYER (shown in both common Settings and dedicated Music Settings)
+            val showMusicTabSetting = musicOnly || matches("music", "music player", "show music", "audio", "songs", "tab")
+            val showMusicSpeedSetting = musicOnly || matches("music", "music player", "speed changer", "pitch", "reverb", "fx", "effects", "tempo")
+            if (showMusicTabSetting || showMusicSpeedSetting) {
+                anySectionMatched = true
+                item { SettingsSectionHeader("Music Player") }
+                if (showMusicTabSetting) {
+                    item {
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.MusicNote,
+                            title = "Show Music",
+                            subtitle = "Display Music tab in the center between Home and Me",
+                            checked = settings.showMusicTab,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updateShowMusicTab,
+                            testTag = "setting_show_music_toggle"
+                        )
+                    }
+                }
+                if (showMusicSpeedSetting) {
+                    item {
+                        if (showMusicTabSetting) SettingsItemDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Speed,
+                            title = "Music Speed Changer",
+                            subtitle = "Show Speed, Pitch & FX controls inside the music player",
+                            checked = settings.musicSpeedChangerEnabled,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updateMusicSpeedChangerEnabled,
+                            testTag = "setting_music_speed_changer_toggle"
+                        )
+                    }
+                }
+                if (musicOnly) {
+                    item {
+                        Text(
+                            text = "The full music player always opens on artwork first. When Music Speed Changer is turned on, tap the Speed & FX button at the bottom of the player to adjust tempo, pitch, and reverb.",
+                            fontFamily = InterFamily,
+                            fontSize = 12.5.sp,
+                            lineHeight = 18.sp,
+                            color = palette.inkSecondary,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)
+                        )
+                    }
+                }
+            }
+
+            if (!musicOnly) {
             // 1. PLAYBACK
             val showBgAudio = matches("playback", "background audio", "minimized")
             val showAutoNext = matches("playback", "auto-play next video", "next", "queue")
@@ -1309,6 +1362,7 @@ fun SettingsScreen(
                         onClick = { activeInfoSheet = SettingsInfoSheet.OFFLINE_ENGINE }
                     )
                 }
+            }
             }
 
             if (!anySectionMatched) {

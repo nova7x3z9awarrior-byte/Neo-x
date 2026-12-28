@@ -65,6 +65,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.HorizontalDivider
@@ -153,20 +154,25 @@ import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.onAccentColor
 import com.example.ui.theme.resolveIsDark
+import com.example.music.MusicHostScreen
+import com.example.music.ui.MusicPlayerViewModel
 import com.example.utils.VideoThumbnailFetcher
 import com.example.utils.formatLockoutSeconds
 import java.io.File
 
 private object KinoXRoutes {
     const val HOME = "home"
+    const val MUSIC = "music"
     const val ME = "me"
     const val VAULT = "vault"
     const val SETTINGS = "settings"
+    const val MUSIC_SETTINGS = "music_settings"
 }
 
 class MainActivity : FragmentActivity() {
 
     private val viewModel: KinoXViewModel by viewModels()
+    private val musicViewModel: MusicPlayerViewModel by viewModels()
     private var appUnlocked by mutableStateOf(false)
     private var pipDismissCheckPending = false
     private var volumeKeyHandler: ((isUp: Boolean) -> Unit)? = null
@@ -191,9 +197,52 @@ class MainActivity : FragmentActivity() {
             val playlists by viewModel.playlists.collectAsStateWithLifecycle()
             var pendingOpenSettings by remember { mutableStateOf(false) }
             var isBottomBarVisible by remember { mutableStateOf(true) }
+            var isMusicFullPlayerExpanded by remember { mutableStateOf(false) }
+            var musicEverOpened by rememberSaveable { mutableStateOf(false) }
+            LaunchedEffect(settings.showMusicTab) {
+                if (settings.showMusicTab) {
+                    musicEverOpened = true
+                } else if (musicEverOpened) {
+                    musicViewModel.stopPlaybackCompletely()
+                }
+            }
+            val musicState = if (musicEverOpened) {
+                musicViewModel.uiState.collectAsStateWithLifecycle().value
+            } else {
+                null
+            }
+            LaunchedEffect(settings.musicSpeedChangerEnabled, musicEverOpened) {
+                if (musicEverOpened) {
+                    musicViewModel.setSpeedChangerEnabled(settings.musicSpeedChangerEnabled)
+                }
+            }
+            var prevMusicPlaying by remember { mutableStateOf(false) }
+            var pausedVideoByMusic by remember { mutableStateOf(false) }
+            LaunchedEffect(musicState?.isPlaying, playbackQueue != null) {
+                val nowPlaying = musicState?.isPlaying == true
+                if (playbackQueue == null) {
+                    pausedVideoByMusic = false
+                } else if (nowPlaying && !prevMusicPlaying) {
+                    pausedVideoByMusic = true
+                } else if (!nowPlaying && prevMusicPlaying) {
+                    pausedVideoByMusic = false
+                }
+                prevMusicPlaying = nowPlaying
+            }
+            LaunchedEffect(playbackQueue != null, musicState?.isPlaying) {
+                if (playbackQueue != null && musicEverOpened && musicState?.isPlaying == true && !pausedVideoByMusic) {
+                    musicViewModel.pausePlayback()
+                }
+            }
 
             val appLockLockoutRemainingMs by viewModel.appLockLockoutRemainingMs.collectAsStateWithLifecycle()
             val isPlayerActivelyPlaying by viewModel.isPlayerActivelyPlaying.collectAsStateWithLifecycle()
+            LaunchedEffect(isPlayerActivelyPlaying) {
+                if (isPlayerActivelyPlaying && musicEverOpened && musicViewModel.uiState.value.isPlaying) {
+                    pausedVideoByMusic = false
+                    musicViewModel.pausePlayback()
+                }
+            }
             val isPlayerAudioOnly by viewModel.isPlayerAudioOnly.collectAsStateWithLifecycle()
             val activeVideoDimensions by viewModel.activeVideoDimensions.collectAsStateWithLifecycle()
             val activePlayerError by viewModel.activePlayerError.collectAsStateWithLifecycle()
@@ -408,7 +457,7 @@ class MainActivity : FragmentActivity() {
 
             KinoXTheme(themeMode = settings.themeMode, accentColor = accentColor) {
                 val palette = NexaTheme.colors
-                // Apply Light/Dark system bars for outer app; keep dark inside PlayerScreen
+                // Apply Light/Dark system bars for outer app & Music player; keep dark inside video PlayerScreen
                 SideEffect {
                     val isPlayerFullscreen = playbackQueue != null && playbackQueue?.isBackgroundMinimized == false
                     val useDarkBars = isPlayerFullscreen || isDark
@@ -436,13 +485,16 @@ class MainActivity : FragmentActivity() {
                     val isPlayerFullscreenNow = playbackQueue != null && playbackQueue?.isBackgroundMinimized == false
                     MainShell(
                         viewModel = viewModel,
+                        musicViewModelProvider = { musicViewModel },
                         accentColor = accentColor,
                         sharedVideoImageLoader = sharedVideoImageLoader,
                         openSettingsTrigger = pendingOpenSettings,
                         onSettingsTriggerConsumed = { pendingOpenSettings = false },
                         onSuppressNextAutoLock = { suppressNextAutoLock = true },
                         onBottomBarVisibilityChange = { isBottomBarVisible = it },
-                        allowDoubleBackExit = !needsAppGate && !isPlayerFullscreenNow && bottomSheetHostState.entries.isEmpty(),
+                        isMusicFullPlayerExpanded = isMusicFullPlayerExpanded,
+                        onMusicFullPlayerExpandedChange = { isMusicFullPlayerExpanded = it },
+                        allowDoubleBackExit = !needsAppGate && !isPlayerFullscreenNow && !isMusicFullPlayerExpanded && bottomSheetHostState.entries.isEmpty(),
                         hasBackgroundMiniBar = hasBackgroundMiniBar
                     )
 
@@ -458,7 +510,7 @@ class MainActivity : FragmentActivity() {
                             settings = settings,
                             accentColor = accentColor,
                             isInPipMode = isInPipMode,
-                            pausedByAppLock = pausePlayerForAppLock,
+                            pausedByAppLock = pausePlayerForAppLock || pausedVideoByMusic,
                             bookmarks = activeBookmarks,
                             playlists = playlists,
                             onNextVideo = { viewModel.playNextInQueue() },
@@ -1033,12 +1085,15 @@ private fun AppLockGateOverlay(
 @Composable
 private fun MainShell(
     viewModel: KinoXViewModel,
+    musicViewModelProvider: () -> MusicPlayerViewModel,
     accentColor: Color,
     sharedVideoImageLoader: ImageLoader,
     openSettingsTrigger: Boolean,
     onSettingsTriggerConsumed: () -> Unit,
     onSuppressNextAutoLock: () -> Unit,
     onBottomBarVisibilityChange: (Boolean) -> Unit = {},
+    isMusicFullPlayerExpanded: Boolean = false,
+    onMusicFullPlayerExpandedChange: (Boolean) -> Unit = {},
     allowDoubleBackExit: Boolean = true,
     hasBackgroundMiniBar: Boolean = false
 ) {
@@ -1186,7 +1241,18 @@ private fun MainShell(
     val isInitialScanPending by viewModel.isInitialScanPending.collectAsStateWithLifecycle()
     val hasMediaPermission by viewModel.hasMediaPermission.collectAsStateWithLifecycle()
 
+    LaunchedEffect(settings.showMusicTab, currentRoute) {
+        if (!settings.showMusicTab && currentRoute == KinoXRoutes.MUSIC) {
+            onMusicFullPlayerExpandedChange(false)
+            navController.navigate(KinoXRoutes.HOME) {
+                popUpTo(KinoXRoutes.HOME) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
+
     val showBottomBar = (currentRoute == KinoXRoutes.HOME && selectedFolder == null && selectedPlaylist == null) ||
+        (currentRoute == KinoXRoutes.MUSIC && !isMusicFullPlayerExpanded) ||
         currentRoute == KinoXRoutes.ME
 
     LaunchedEffect(showBottomBar) {
@@ -1234,6 +1300,7 @@ private fun MainShell(
             if (showBottomBar) {
                 NexaBottomBar(
                     currentRoute = currentRoute,
+                    showMusicTab = settings.showMusicTab,
                     accentColor = accentColor,
                     onOpenHome = {
                         if (currentRoute != KinoXRoutes.HOME) {
@@ -1244,6 +1311,13 @@ private fun MainShell(
                         } else {
                             viewModel.openFolder(null)
                             viewModel.selectQuickFilter(null)
+                        }
+                    },
+                    onOpenMusic = {
+                        if (currentRoute != KinoXRoutes.MUSIC) {
+                            navController.navigate(KinoXRoutes.MUSIC) {
+                                launchSingleTop = true
+                            }
                         }
                     },
                     onOpenMe = {
@@ -1353,6 +1427,21 @@ private fun MainShell(
                 )
             }
 
+            composable(KinoXRoutes.MUSIC) {
+                val musicVm = remember { musicViewModelProvider() }
+                MusicHostScreen(
+                    viewModel = musicVm,
+                    hostAccent = accentColor,
+                    speedChangerEnabled = settings.musicSpeedChangerEnabled,
+                    isActiveTab = currentRoute == KinoXRoutes.MUSIC,
+                    onOpenMusicSettings = {
+                        navController.navigate(KinoXRoutes.MUSIC_SETTINGS) { launchSingleTop = true }
+                    },
+                    onFullPlayerExpandedChange = onMusicFullPlayerExpandedChange,
+                    onSuppressNextAutoLock = onSuppressNextAutoLock
+                )
+            }
+
             composable(KinoXRoutes.ME) {
                 MeScreen(
                     rawVideos = if (hasMediaPermission) rawVideos else emptyList(),
@@ -1436,6 +1525,18 @@ private fun MainShell(
                     viewModel = viewModel,
                     onClearThumbCaches = { viewModel.clearThumbnailCaches(sharedVideoImageLoader) },
                     onSuppressNextAutoLock = onSuppressNextAutoLock,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(KinoXRoutes.MUSIC_SETTINGS) {
+                SettingsScreen(
+                    settings = settings,
+                    accentColor = accentColor,
+                    viewModel = viewModel,
+                    onClearThumbCaches = { viewModel.clearThumbnailCaches(sharedVideoImageLoader) },
+                    onSuppressNextAutoLock = onSuppressNextAutoLock,
+                    musicOnly = true,
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -1579,8 +1680,10 @@ private fun ExitConfirmPill() {
 @Composable
 private fun NexaBottomBar(
     currentRoute: String,
+    showMusicTab: Boolean,
     accentColor: Color,
     onOpenHome: () -> Unit,
+    onOpenMusic: () -> Unit,
     onOpenMe: () -> Unit
 ) {
     val palette = NexaTheme.colors
@@ -1596,10 +1699,11 @@ private fun NexaBottomBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(60.dp)
-                .padding(horizontal = 24.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .padding(horizontal = if (showMusicTab) 12.dp else 24.dp),
+            horizontalArrangement = if (showMusicTab) Arrangement.SpaceEvenly else Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val itemHorizontalPadding = if (showMusicTab) 20.dp else 32.dp
             val homeSelected = currentRoute == KinoXRoutes.HOME
             NexaBottomNavItem(
                 selected = homeSelected,
@@ -1607,6 +1711,7 @@ private fun NexaBottomBar(
                 accentColor = accentColor,
                 onClick = onOpenHome,
                 testTag = "nav_home",
+                horizontalPadding = itemHorizontalPadding,
                 icon = { tint ->
                     NexaHomeNavIcon(
                         filled = false,
@@ -1615,6 +1720,25 @@ private fun NexaBottomBar(
                     )
                 }
             )
+            if (showMusicTab) {
+                val musicSelected = currentRoute == KinoXRoutes.MUSIC
+                NexaBottomNavItem(
+                    selected = musicSelected,
+                    label = "Music",
+                    accentColor = accentColor,
+                    onClick = onOpenMusic,
+                    testTag = "nav_music",
+                    horizontalPadding = itemHorizontalPadding,
+                    icon = { tint ->
+                        Icon(
+                            imageVector = Icons.Rounded.MusicNote,
+                            contentDescription = "Music",
+                            tint = tint,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                )
+            }
             val meSelected = currentRoute == KinoXRoutes.ME
             NexaBottomNavItem(
                 selected = meSelected,
@@ -1622,6 +1746,7 @@ private fun NexaBottomBar(
                 accentColor = accentColor,
                 onClick = onOpenMe,
                 testTag = "nav_me",
+                horizontalPadding = itemHorizontalPadding,
                 icon = { tint ->
                     NexaMeNavIcon(
                         filled = false,
@@ -1641,6 +1766,7 @@ private fun NexaBottomNavItem(
     accentColor: Color,
     onClick: () -> Unit,
     testTag: String,
+    horizontalPadding: androidx.compose.ui.unit.Dp = 32.dp,
     icon: @Composable (tint: Color) -> Unit
 ) {
     val palette = NexaTheme.colors
@@ -1650,7 +1776,7 @@ private fun NexaBottomNavItem(
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 32.dp, vertical = 4.dp)
+            .padding(horizontal = horizontalPadding, vertical = 4.dp)
             .testTag(testTag),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)

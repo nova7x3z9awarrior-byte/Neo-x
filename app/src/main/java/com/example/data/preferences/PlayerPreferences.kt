@@ -126,7 +126,9 @@ data class PlayerSettings(
     val picContrast: Int = 0,
     val picSaturation: Int = 0,
     val picGamma: Int = 0,
-    val picSharpness: Int = 0
+    val picSharpness: Int = 0,
+    val showMusicTab: Boolean = false,
+    val musicSpeedChangerEnabled: Boolean = false
 )
 
 class PlayerPreferencesRepository(private val context: Context) {
@@ -240,6 +242,8 @@ class PlayerPreferencesRepository(private val context: Context) {
         val PIC_SATURATION = intPreferencesKey("pic_saturation")
         val PIC_GAMMA = intPreferencesKey("pic_gamma")
         val PIC_SHARPNESS = intPreferencesKey("pic_sharpness")
+        val SHOW_MUSIC_TAB = booleanPreferencesKey("show_music_tab")
+        val MUSIC_SPEED_CHANGER_ENABLED = booleanPreferencesKey("music_speed_changer_enabled")
     }
 
     val settingsFlow: Flow<PlayerSettings> = context.dataStore.data.map { prefs ->
@@ -357,7 +361,9 @@ class PlayerPreferencesRepository(private val context: Context) {
             picContrast = (prefs[Keys.PIC_CONTRAST] ?: 0).coerceIn(-100, 100),
             picSaturation = (prefs[Keys.PIC_SATURATION] ?: 0).coerceIn(-100, 100),
             picGamma = (prefs[Keys.PIC_GAMMA] ?: 0).coerceIn(-100, 100),
-            picSharpness = (prefs[Keys.PIC_SHARPNESS] ?: 0).coerceIn(0, 100)
+            picSharpness = (prefs[Keys.PIC_SHARPNESS] ?: 0).coerceIn(0, 100),
+            showMusicTab = prefs[Keys.SHOW_MUSIC_TAB] ?: false,
+            musicSpeedChangerEnabled = prefs[Keys.MUSIC_SPEED_CHANGER_ENABLED] ?: false
         )
     }
 
@@ -485,6 +491,8 @@ class PlayerPreferencesRepository(private val context: Context) {
         it[Keys.EXACT_SEEK] = enabled
     }
     suspend fun setNightMode(enabled: Boolean) = update { it[Keys.NIGHT_MODE] = enabled }
+    suspend fun setShowMusicTab(enabled: Boolean) = update { it[Keys.SHOW_MUSIC_TAB] = enabled }
+    suspend fun setMusicSpeedChangerEnabled(enabled: Boolean) = update { it[Keys.MUSIC_SPEED_CHANGER_ENABLED] = enabled }
     suspend fun setDeinterlaceMode(mode: String) = update { it[Keys.DEINTERLACE_MODE] = mode }
     suspend fun setPictureFilters(
         brightness: Int,
@@ -709,6 +717,8 @@ class PlayerPreferencesRepository(private val context: Context) {
         it[Keys.PIC_SATURATION] = 0
         it[Keys.PIC_GAMMA] = 0
         it[Keys.PIC_SHARPNESS] = 0
+        it[Keys.SHOW_MUSIC_TAB] = false
+        it[Keys.MUSIC_SPEED_CHANGER_ENABLED] = false
     }
 
     suspend fun getVaultCredentials(): Triple<String, String, Pair<String, String>> {
