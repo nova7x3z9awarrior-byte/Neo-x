@@ -6,6 +6,7 @@ import android.media.MediaMetadataRetriever
 import android.os.Build
 import androidx.core.net.toUri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,13 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -69,6 +77,11 @@ import com.example.music.ui.theme.TextMuted
 import com.example.music.ui.theme.TextPrimary
 import com.example.music.ui.theme.TextSecondary
 import com.example.music.ui.theme.TrackBg
+import com.example.ui.components.NexaBottomSheetDialog
+import com.example.ui.theme.InterFamily
+import com.example.ui.theme.NexaShareIcon
+import com.example.ui.theme.NexaTheme
+import com.example.ui.theme.NexaTrashIcon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -76,7 +89,8 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Track 3-dot bottom sheet: flush bottom-attached (#16191F) with vertical swipe-down to dismiss.
+ * Track 3-dot bottom sheet matching the Video Player's ItemActionBottomSheet
+ * (NexaBottomSheetDialog container, icons, typography, and colors).
  */
 @Composable
 fun SongOptionsBottomSheet(
@@ -100,117 +114,148 @@ fun SongOptionsBottomSheet(
     speedChangerEnabled: Boolean = false,
     onDismiss: () -> Unit
 ) {
+    val palette = NexaTheme.colors
     val accent = LocalAppAccent.current
-    BottomSheetContainer(onDismiss = onDismiss) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+    val meta = remember(track.artist, track.durationMs) {
+        buildList {
+            if (track.artist.isNotBlank()) add(track.artist)
+            if (track.durationMs > 0L) add(formatTimeMs(track.durationMs))
+        }.joinToString(" · ")
+    }
+
+    NexaBottomSheetDialog(
+        sheetBackground = palette.surfaceElevated,
+        isDark = palette.isDark,
+        onDismiss = onDismiss,
+        cornerRadius = 26.dp,
+        maxWidth = 480.dp,
+        horizontalPadding = 20.dp,
+        topPadding = 12.dp,
+        bottomPadding = 6.dp,
+        bottomInsetExtra = 4.dp,
+        testTag = "song_action_sheet"
+    ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .padding(bottom = 12.dp)
+                .width(40.dp)
+                .height(4.dp)
+                .clip(RoundedCornerShape(50))
+                .background(palette.toggleOff)
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp)
+                .padding(bottom = 10.dp)
         ) {
-            TrackArtworkBox(
-                trackUri = track.uri,
-                iconTint = accent.primary,
-                boxSize = 46.dp,
-                shape = RoundedCornerShape(10.dp),
-                backgroundColor = SurfaceIcon,
-                iconSize = 20.dp
+            Text(
+                text = track.title,
+                fontFamily = InterFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                color = palette.inkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            Column(modifier = Modifier.weight(1f)) {
+            if (meta.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = track.title,
-                    fontFamily = OutfitFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    color = TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${track.artist} • ${formatTimeMs(track.durationMs)}",
-                    style = TextStyle(
-                        fontFamily = InterFont,
-                        fontSize = 12.sp,
-                        color = TextMuted,
-                        fontFeatureSettings = "tnum"
-                    ),
+                    text = meta,
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 12.sp,
+                    color = palette.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
-        Spacer(modifier = Modifier.height(12.dp))
-        HorizontalDivider(thickness = 0.5.dp, color = BorderSheet)
-        Spacer(modifier = Modifier.height(8.dp))
+
+        HorizontalDivider(color = palette.borderPopover, thickness = 0.8.dp)
+        Spacer(modifier = Modifier.height(6.dp))
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 310.dp)
+                .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            verticalArrangement = Arrangement.spacedBy(0.dp)
         ) {
-            SheetActionRow(label = "Play Now", icon = AppVectors.PlayArrow, accent = true, onClick = onPlayNow)
-            SheetActionRow(label = "Play Next", icon = AppVectors.PlaylistPlay, onClick = onPlayNext)
-            SheetActionRow(label = "Add to Queue", icon = AppVectors.QueueMusic, onClick = onAddToQueue)
-            SheetActionRow(label = "Add to Playlist", icon = AppVectors.PlaylistAdd, onClick = onAddToPlaylist)
+            SheetActionRow(
+                icon = Icons.Rounded.PlayArrow,
+                label = "Play Now",
+                labelColor = palette.inkPrimary,
+                iconTint = accent.primary,
+                testTagName = "song_option_play_now",
+                onClick = { onDismiss(); onPlayNow() }
+            )
+            SheetActionRow(
+                icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                label = "Play Next in Queue",
+                labelColor = palette.inkSilver,
+                iconTint = palette.inkSilver,
+                testTagName = "song_option_play_next",
+                onClick = { onDismiss(); onPlayNext() }
+            )
             if (onToggleFavorite != null) {
                 SheetActionRow(
+                    icon = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     label = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
-                    icon = if (isFavorite) AppVectors.Favorite else AppVectors.FavoriteBorder,
-                    accent = isFavorite,
+                    labelColor = accent.primary,
+                    iconTint = accent.primary,
                     testTagName = "song_option_favorite",
-                    onClick = onToggleFavorite
+                    onClick = { onDismiss(); onToggleFavorite() }
                 )
             }
-            SheetActionRow(label = "Share Audio", icon = AppVectors.Share, testTagName = "song_option_share", onClick = onShareTrack)
-            if (speedChangerEnabled) {
-                SheetActionRow(label = "Export with Effects", icon = AppVectors.FileDownload, onClick = onExportTrack)
-            }
-            SheetActionRow(label = "Track Info", icon = AppVectors.Info, onClick = onShowInfo)
-            if (onHideTrack != null) {
-                SheetActionRow(
-                    label = "Hide from Library",
-                    icon = AppVectors.VisibilityOff,
-                    testTagName = "song_option_hide",
-                    onClick = onHideTrack
-                )
-            }
+            SheetActionRow(
+                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                label = "Add to Playlist",
+                labelColor = palette.inkSilver,
+                iconTint = palette.inkSilver,
+                testTagName = "song_option_add_playlist",
+                onClick = { onDismiss(); onAddToPlaylist() }
+            )
             if (onRenameFile != null) {
                 SheetActionRow(
-                    label = "Rename File",
-                    icon = AppVectors.EditRename,
+                    icon = Icons.Rounded.DriveFileRenameOutline,
+                    label = "Rename",
+                    labelColor = palette.inkSilver,
+                    iconTint = palette.inkSilver,
                     testTagName = "song_option_rename",
-                    onClick = onRenameFile
+                    onClick = { onDismiss(); onRenameFile() }
                 )
             }
+            SheetActionRow(
+                icon = null,
+                iconContent = {
+                    NexaShareIcon(
+                        tint = palette.inkSilver,
+                        modifier = Modifier.size(19.dp)
+                    )
+                },
+                label = "Share",
+                labelColor = palette.inkSilver,
+                iconTint = palette.inkSilver,
+                testTagName = "song_option_share",
+                onClick = { onDismiss(); onShareTrack() }
+            )
             if (onDeleteFile != null) {
                 SheetActionRow(
-                    label = "Delete File",
-                    icon = AppVectors.DeleteOutline,
+                    icon = null,
+                    iconContent = {
+                        NexaTrashIcon(
+                            tint = palette.danger,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    },
+                    label = "Delete",
+                    labelColor = palette.danger,
+                    iconTint = palette.danger,
                     testTagName = "song_option_delete",
-                    onClick = onDeleteFile
-                )
-            }
-            if (onMoveUp != null) {
-                SheetActionRow(
-                    label = "Move Up",
-                    icon = AppVectors.KeyboardArrowUp,
-                    testTagName = "song_option_move_up",
-                    onClick = onMoveUp
-                )
-            }
-            if (onMoveDown != null) {
-                SheetActionRow(
-                    label = "Move Down",
-                    icon = AppVectors.KeyboardArrowDown,
-                    testTagName = "song_option_move_down",
-                    onClick = onMoveDown
-                )
-            }
-            if (onRemoveFromList != null) {
-                SheetActionRow(
-                    label = if (isInsidePlaylist) "Remove from Playlist" else "Remove from Library",
-                    icon = AppVectors.DeleteOutline,
-                    onClick = onRemoveFromList
+                    onClick = { onDismiss(); onDeleteFile() }
                 )
             }
         }
@@ -219,36 +264,43 @@ fun SongOptionsBottomSheet(
 
 @Composable
 private fun SheetActionRow(
+    icon: ImageVector?,
     label: String,
-    icon: ImageVector,
-    accent: Boolean = false,
+    labelColor: Color,
+    iconTint: Color,
     testTagName: String? = null,
+    iconContent: (@Composable () -> Unit)? = null,
     onClick: () -> Unit
 ) {
-    val accentColors = LocalAppAccent.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .minimumInteractiveComponentSize()
-            .clip(CircleShape)
+            .heightIn(min = 50.dp)
+            .clip(RoundedCornerShape(12.dp))
             .then(if (testTagName != null) Modifier.testTag(testTagName) else Modifier)
-            .premiumClickable(pressScale = 0.97f, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (accent) accentColors.primary else TextSecondary,
-            modifier = Modifier.size(19.dp)
-        )
+        if (iconContent != null) {
+            iconContent()
+        } else if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = iconTint,
+                modifier = Modifier.size(19.dp)
+            )
+        }
         Text(
             text = label,
-            fontFamily = InterFont,
-            fontWeight = if (accent) FontWeight.Bold else FontWeight.Medium,
-            fontSize = 14.sp,
-            color = if (accent) accentColors.primary else TextPrimary
+            fontFamily = InterFamily,
+            fontSize = 14.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = labelColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

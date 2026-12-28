@@ -156,6 +156,8 @@ import com.example.ui.theme.onAccentColor
 import com.example.ui.theme.resolveIsDark
 import com.example.music.MusicHostScreen
 import com.example.music.ui.MusicPlayerViewModel
+import com.example.music.ui.screens.MiniPlayerDock
+import com.example.music.ui.theme.MusicSpeedTheme
 import com.example.utils.VideoThumbnailFetcher
 import com.example.utils.formatLockoutSeconds
 import java.io.File
@@ -1251,9 +1253,23 @@ private fun MainShell(
         }
     }
 
+    val musicBarVm = remember(settings.showMusicTab) {
+        if (settings.showMusicTab) musicViewModelProvider() else null
+    }
+    val musicBarState = musicBarVm?.uiState?.collectAsStateWithLifecycle()?.value
+    var pendingOpenMusicFullPlayer by remember { mutableStateOf(false) }
+
     val showBottomBar = (currentRoute == KinoXRoutes.HOME && selectedFolder == null && selectedPlaylist == null) ||
         (currentRoute == KinoXRoutes.MUSIC && !isMusicFullPlayerExpanded) ||
         currentRoute == KinoXRoutes.ME
+
+    val isMusicPlayingNow = musicBarState?.isPlaying == true && musicBarState.currentTrack != null
+    val showPersistentMiniPlayer = settings.showMusicTab &&
+        musicBarVm != null &&
+        musicBarState?.currentTrack != null &&
+        !isMusicFullPlayerExpanded &&
+        currentRoute != KinoXRoutes.VAULT &&
+        (currentRoute == KinoXRoutes.MUSIC || isMusicPlayingNow)
 
     LaunchedEffect(showBottomBar) {
         onBottomBarVisibilityChange(showBottomBar)
@@ -1297,37 +1313,85 @@ private fun MainShell(
         containerColor = palette.bgPlain,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            if (showBottomBar) {
-                NexaBottomBar(
-                    currentRoute = currentRoute,
-                    showMusicTab = settings.showMusicTab,
-                    accentColor = accentColor,
-                    onOpenHome = {
-                        if (currentRoute != KinoXRoutes.HOME) {
-                            navController.navigate(KinoXRoutes.HOME) {
-                                popUpTo(KinoXRoutes.HOME) { inclusive = true }
-                                launchSingleTop = true
-                            }
-                        } else {
-                            viewModel.openFolder(null)
-                            viewModel.selectQuickFilter(null)
-                        }
-                    },
-                    onOpenMusic = {
-                        if (currentRoute != KinoXRoutes.MUSIC) {
-                            navController.navigate(KinoXRoutes.MUSIC) {
-                                launchSingleTop = true
-                            }
-                        }
-                    },
-                    onOpenMe = {
-                        if (currentRoute != KinoXRoutes.ME) {
-                            navController.navigate(KinoXRoutes.ME) {
-                                launchSingleTop = true
-                            }
+            if (showPersistentMiniPlayer || showBottomBar) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(palette.bgPlain)
+                        .then(
+                            if (!showBottomBar) Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                            else Modifier
+                        )
+                ) {
+                    if (showPersistentMiniPlayer && musicBarVm != null && musicBarState != null) {
+                        MusicSpeedTheme(hostAccent = accentColor) {
+                            MiniPlayerDock(
+                                state = musicBarState,
+                                progressFlow = musicBarVm.progressState,
+                                speedChangerEnabled = settings.musicSpeedChangerEnabled,
+                                onTapExpand = {
+                                    pendingOpenMusicFullPlayer = true
+                                    if (currentRoute != KinoXRoutes.MUSIC) {
+                                        navController.navigate(KinoXRoutes.MUSIC) {
+                                            launchSingleTop = true
+                                        }
+                                    }
+                                },
+                                onDragUpDelta = {},
+                                onDragUpEnd = { shouldOpen ->
+                                    if (shouldOpen) {
+                                        pendingOpenMusicFullPlayer = true
+                                        if (currentRoute != KinoXRoutes.MUSIC) {
+                                            navController.navigate(KinoXRoutes.MUSIC) {
+                                                launchSingleTop = true
+                                            }
+                                        }
+                                    }
+                                },
+                                onTogglePlayPause = { musicBarVm.togglePlayPause() },
+                                onSwipeNext = { musicBarVm.skipToNext() },
+                                onSwipePrev = { musicBarVm.skipToPrevious() },
+                                onClose = { musicBarVm.dismissMiniPlayer() },
+                                modifier = Modifier.padding(
+                                    top = 6.dp,
+                                    bottom = if (showBottomBar) 8.dp else 10.dp
+                                )
+                            )
                         }
                     }
-                )
+                    if (showBottomBar) {
+                        NexaBottomBar(
+                            currentRoute = currentRoute,
+                            showMusicTab = settings.showMusicTab,
+                            accentColor = accentColor,
+                            onOpenHome = {
+                                if (currentRoute != KinoXRoutes.HOME) {
+                                    navController.navigate(KinoXRoutes.HOME) {
+                                        popUpTo(KinoXRoutes.HOME) { inclusive = true }
+                                        launchSingleTop = true
+                                    }
+                                } else {
+                                    viewModel.openFolder(null)
+                                    viewModel.selectQuickFilter(null)
+                                }
+                            },
+                            onOpenMusic = {
+                                if (currentRoute != KinoXRoutes.MUSIC) {
+                                    navController.navigate(KinoXRoutes.MUSIC) {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            },
+                            onOpenMe = {
+                                if (currentRoute != KinoXRoutes.ME) {
+                                    navController.navigate(KinoXRoutes.ME) {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
             }
         }
     ) { innerPadding ->
@@ -1438,6 +1502,8 @@ private fun MainShell(
                         navController.navigate(KinoXRoutes.MUSIC_SETTINGS) { launchSingleTop = true }
                     },
                     onFullPlayerExpandedChange = onMusicFullPlayerExpandedChange,
+                    openFullPlayerTrigger = pendingOpenMusicFullPlayer,
+                    onFullPlayerTriggerConsumed = { pendingOpenMusicFullPlayer = false },
                     onSuppressNextAutoLock = onSuppressNextAutoLock
                 )
             }
@@ -1695,15 +1761,12 @@ private fun NexaBottomBar(
             .windowInsetsPadding(WindowInsets.navigationBars)
     ) {
         HorizontalDivider(color = dividerColor, thickness = 1.dp)
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(60.dp)
-                .padding(horizontal = if (showMusicTab) 12.dp else 24.dp),
-            horizontalArrangement = if (showMusicTab) Arrangement.SpaceEvenly else Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 24.dp)
         ) {
-            val itemHorizontalPadding = if (showMusicTab) 20.dp else 32.dp
             val homeSelected = currentRoute == KinoXRoutes.HOME
             NexaBottomNavItem(
                 selected = homeSelected,
@@ -1711,7 +1774,8 @@ private fun NexaBottomBar(
                 accentColor = accentColor,
                 onClick = onOpenHome,
                 testTag = "nav_home",
-                horizontalPadding = itemHorizontalPadding,
+                horizontalPadding = 32.dp,
+                modifier = Modifier.align(Alignment.CenterStart),
                 icon = { tint ->
                     NexaHomeNavIcon(
                         filled = false,
@@ -1728,7 +1792,8 @@ private fun NexaBottomBar(
                     accentColor = accentColor,
                     onClick = onOpenMusic,
                     testTag = "nav_music",
-                    horizontalPadding = itemHorizontalPadding,
+                    horizontalPadding = 24.dp,
+                    modifier = Modifier.align(Alignment.Center),
                     icon = { tint ->
                         Icon(
                             imageVector = Icons.Rounded.MusicNote,
@@ -1746,7 +1811,8 @@ private fun NexaBottomBar(
                 accentColor = accentColor,
                 onClick = onOpenMe,
                 testTag = "nav_me",
-                horizontalPadding = itemHorizontalPadding,
+                horizontalPadding = 32.dp,
+                modifier = Modifier.align(Alignment.CenterEnd),
                 icon = { tint ->
                     NexaMeNavIcon(
                         filled = false,
@@ -1766,13 +1832,14 @@ private fun NexaBottomNavItem(
     accentColor: Color,
     onClick: () -> Unit,
     testTag: String,
+    modifier: Modifier = Modifier,
     horizontalPadding: androidx.compose.ui.unit.Dp = 32.dp,
     icon: @Composable (tint: Color) -> Unit
 ) {
     val palette = NexaTheme.colors
     val tint = if (selected) accentColor else palette.inkSecondary
     Column(
-        modifier = Modifier
+        modifier = modifier
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)

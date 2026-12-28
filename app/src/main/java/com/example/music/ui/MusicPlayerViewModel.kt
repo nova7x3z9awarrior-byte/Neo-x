@@ -229,7 +229,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     private var pendingSeekTimestampMs: Long = 0L
     private var isCustomQueue: Boolean = false
     private var pendingQueueAndIndex: Triple<List<AudioTrackItem>, Int, Long>? = null
-    private var pendingDeleteTrack: AudioTrackItem? = null
+    private var pendingDeleteTracks: List<AudioTrackItem> = emptyList()
     private var deviceTracksCache: List<AudioTrackItem> = emptyList()
     private var exportedTracksCache: List<AudioTrackItem> = emptyList()
     private var latestPrefs = AppPreferences()
@@ -1043,12 +1043,19 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun hideTrack(track: AudioTrackItem) {
+        hideTracks(listOf(track))
+    }
+
+    fun hideTracks(tracks: List<AudioTrackItem>) {
+        if (tracks.isEmpty()) return
         viewModelScope.launch {
-            val updated = latestPrefs.hiddenTrackIds + track.id
+            val ids = tracks.map { it.id }.toSet()
+            val updated = latestPrefs.hiddenTrackIds + ids
             repo.saveHiddenTrackIds(updated)
-            DspEngineController.removeFromShuffleHistory(track.id)
-            removeTrackFromQueueById(track.id)
-            showToast("Hidden \"${track.title}\"")
+            ids.forEach { id ->
+                DspEngineController.removeFromShuffleHistory(id)
+                removeTrackFromQueueById(id)
+            }
         }
     }
 
@@ -1189,7 +1196,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun renameTrackFile(track: AudioTrackItem, newName: String) {
-        if (!track.isExported && !track.uri.startsWith("file://")) return
+        if (!track.isExported && !track.uri.startsWith("file://") && !track.uri.startsWith("content://")) return
         viewModelScope.launch {
             val renamed = scanner.renameLocalFile(track, newName)
             if (renamed == null) {
@@ -1249,57 +1256,119 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun deleteTrackFile(track: AudioTrackItem) {
+        deleteTracksBatch(listOf(track))
+    }
+
+    fun deleteTracksBatch(tracks: List<AudioTrackItem>) {
+        if (tracks.isEmpty()) return
         viewModelScope.launch {
-            when (val result = scanner.deleteTrackFile(track)) {
-                is DeleteFileResult.Deleted -> finalizeDeletedTrack(track)
-                is DeleteFileResult.RequiresUserConsent -> {
-                    pendingDeleteTrack = track
-                    _pendingDeleteConsent.value = result.intentSender
+            val deletedNow = mutableListOf<AudioTrackItem>()
+            val pendingMediaStore = mutableListOf<AudioTrackItem>()
+            var lastError: String? = null
+
+            for (track in tracks) {
+                val uri = runCatching { Uri.parse(track.uri) }.getOrNull()
+                val isMediaStore = uri != null &&
+                    uri.scheme == "content" &&
+                    (uri.authority == android.provider.MediaStore.AUTHORITY ||
+                        track.uri.startsWith("content://media/"))
+                if (isMediaStore && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    pendingMediaStore.add(track)
+                    continue
                 }
-                is DeleteFileResult.Failed -> {
-                    showError(result.reason)
+                when (val result = scanner.deleteTrackFile(track)) {
+                    is DeleteFileResult.Deleted -> deletedNow.add(track)
+                    is DeleteFileResult.RequiresUserConsent -> {
+                        if (deletedNow.isNotEmpty()) {
+                            finalizeDeletedTracks(deletedNow)
+                            deletedNow.clear()
+                        }
+                        pendingDeleteTracks = listOf(track)
+                        _pendingDeleteConsent.value = result.intentSender
+                        return@launch
+                    }
+                    is DeleteFileResult.Failed -> {
+                        lastError = result.reason
+                    }
                 }
+            }
+
+            if (deletedNow.isNotEmpty()) {
+                finalizeDeletedTracks(deletedNow)
+            }
+
+            if (pendingMediaStore.isNotEmpty() && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                try {
+                    val uris = pendingMediaStore.mapNotNull { runCatching { Uri.parse(it.uri) }.getOrNull() }
+                    if (uris.isNotEmpty()) {
+                        val pending = android.provider.MediaStore.createDeleteRequest(
+                            getApplication<Application>().contentResolver,
+                            uris
+                        )
+                        pendingDeleteTracks = pendingMediaStore
+                        _pendingDeleteConsent.value = pending.intentSender
+                        return@launch
+                    }
+                } catch (_: Throwable) {
+                    lastError = "Permission required to delete selected audio"
+                }
+            }
+
+            if (deletedNow.isEmpty() && lastError != null) {
+                showError(lastError)
             }
         }
     }
 
     fun onDeleteConsentResult(granted: Boolean) {
         _pendingDeleteConsent.value = null
-        val target = pendingDeleteTrack
-        pendingDeleteTrack = null
-        if (target == null) return
+        val targets = pendingDeleteTracks
+        pendingDeleteTracks = emptyList()
+        if (targets.isEmpty()) return
         if (granted) {
             viewModelScope.launch {
-                finalizeDeletedTrack(target)
+                finalizeDeletedTracks(targets)
             }
         } else {
             showError("Delete permission denied")
         }
     }
 
-    private suspend fun finalizeDeletedTrack(track: AudioTrackItem) {
-        DspEngineController.removeFromShuffleHistory(track.id)
-        removeTrackFromQueueById(track.id)
+    private suspend fun finalizeDeletedTracks(tracks: List<AudioTrackItem>) {
+        if (tracks.isEmpty()) return
+        val ids = tracks.map { it.id }.toSet()
+        val uris = tracks.map { it.uri }.toSet()
+        ids.forEach { id ->
+            DspEngineController.removeFromShuffleHistory(id)
+            removeTrackFromQueueById(id)
+        }
         val cleanedPlaylists = latestPrefs.playlists.map { pl ->
-            pl.copy(trackIds = pl.trackIds.filterNot { it == track.id })
+            pl.copy(trackIds = pl.trackIds.filterNot { it in ids })
         }
         if (cleanedPlaylists != latestPrefs.playlists) {
             repo.savePlaylists(cleanedPlaylists)
         }
-        if (latestTrackPresets.remove(track.id) != null) {
+        var presetsChanged = false
+        ids.forEach { id ->
+            if (latestTrackPresets.remove(id) != null) presetsChanged = true
+        }
+        if (presetsChanged) {
             repo.saveTrackPresets(latestTrackPresets.toMap())
         }
-        if (latestPrefs.hiddenTrackIds.contains(track.id)) {
-            repo.saveHiddenTrackIds(latestPrefs.hiddenTrackIds - track.id)
+        val nextHidden = latestPrefs.hiddenTrackIds - ids
+        if (nextHidden.size != latestPrefs.hiddenTrackIds.size) {
+            repo.saveHiddenTrackIds(nextHidden)
         }
-        if (latestPrefs.importedTracks.any { it.uri == track.uri || it.id == track.id }) {
-            repo.saveImportedTracks(latestPrefs.importedTracks.filterNot { it.uri == track.uri || it.id == track.id })
+        val nextImports = latestPrefs.importedTracks.filterNot { it.uri in uris || it.id in ids }
+        if (nextImports.size != latestPrefs.importedTracks.size) {
+            repo.saveImportedTracks(nextImports)
         }
-        deviceTracksCache = deviceTracksCache.filterNot { it.id == track.id || it.uri == track.uri }
-        exportedTracksCache = exportedTracksCache.filterNot { it.id == track.id || it.uri == track.uri }
+        deviceTracksCache = deviceTracksCache.filterNot { it.id in ids || it.uri in uris }
+        exportedTracksCache = exportedTracksCache.filterNot { it.id in ids || it.uri in uris }
         rebuildAllTracksListSuspend()
         persistCurrentSessionNow()
-        showBanner("Deleted ${track.title}")
+        val msg = if (tracks.size == 1) "Deleted ${tracks.first().title}" else "Deleted ${tracks.size} songs"
+        showBanner(msg)
     }
 
     private fun removeTrackFromQueueById(trackId: String) {
@@ -2388,16 +2457,50 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun addTrackToPlaylist(playlistId: String, track: AudioTrackItem) {
+        addTrackIdsToPlaylist(playlistId, listOf(track.id))
+    }
+
+    fun addTrackIdsToPlaylist(playlistId: String, trackIds: List<String>) {
+        if (trackIds.isEmpty()) return
         viewModelScope.launch {
             val base = ensureFavoritesPlaylist(latestPrefs.playlists)
             val updated = base.map { pl ->
-                if (pl.id == playlistId && !pl.trackIds.contains(track.id)) {
-                    pl.copy(trackIds = pl.trackIds + track.id)
+                if (pl.id == playlistId) {
+                    val existing = pl.trackIds.toSet()
+                    val toAdd = trackIds.filterNot { it in existing }.distinct()
+                    if (toAdd.isEmpty()) pl else pl.copy(trackIds = pl.trackIds + toAdd)
                 } else pl
             }
             repo.savePlaylists(updated)
-            val name = updated.firstOrNull { it.id == playlistId }?.name ?: "Playlist"
-            showToast("Added to $name")
+        }
+    }
+
+    fun createPlaylistWithTrackIds(name: String, trackIds: List<String>) {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            val base = ensureFavoritesPlaylist(latestPrefs.playlists)
+            if (isDuplicatePlaylistName(base, trimmed)) {
+                showError("A playlist named \"$trimmed\" already exists")
+                return@launch
+            }
+            val newPl = PlaylistItem(
+                id = "pl_${System.currentTimeMillis()}",
+                name = trimmed,
+                trackIds = trackIds.distinct()
+            )
+            repo.savePlaylists(base + newPl)
+        }
+    }
+
+    fun removeTracksFromPlaylist(playlistId: String, trackIds: List<String>) {
+        if (trackIds.isEmpty()) return
+        viewModelScope.launch {
+            val removeSet = trackIds.toSet()
+            val updated = latestPrefs.playlists.map { pl ->
+                if (pl.id == playlistId) pl.copy(trackIds = pl.trackIds.filterNot { it in removeSet }) else pl
+            }
+            repo.savePlaylists(updated)
         }
     }
 
@@ -2736,6 +2839,33 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 sleepTimerSelectedMinutes = 0
             )
         }
+        val app = getApplication<Application>()
+        try {
+            app.stopService(Intent(app, PlaybackService::class.java))
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun dismissMiniPlayer() {
+        DspEngineController.cancelSleepTimer()
+        positionJob?.cancel()
+        mediaController?.let { controller ->
+            controller.pause()
+            controller.stop()
+            controller.clearMediaItems()
+        }
+        _uiState.update {
+            it.copy(
+                isPlaying = false,
+                currentTrack = null,
+                queue = emptyList(),
+                currentQueueIndex = -1,
+                shuffleOrderIndices = emptyList(),
+                sleepTimerRemainingSec = 0,
+                sleepTimerSelectedMinutes = 0
+            )
+        }
+        _progressState.value = PlaybackProgress()
         val app = getApplication<Application>()
         try {
             app.stopService(Intent(app, PlaybackService::class.java))

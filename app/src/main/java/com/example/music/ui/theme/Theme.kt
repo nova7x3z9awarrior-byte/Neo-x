@@ -56,7 +56,8 @@ fun MusicSpeedTheme(
             accentArgb = primary.toArgb(),
             surfaceHoverArgb = palette.surfaceHover.toArgb(),
             cardBgArgb = palette.cardBg.toArgb(),
-            lightPillArgb = palette.pillBg.toArgb()
+            lightPillArgb = palette.pillBg.toArgb(),
+            surfaceElevatedArgb = palette.surfaceElevated.toArgb()
         )
     }
 

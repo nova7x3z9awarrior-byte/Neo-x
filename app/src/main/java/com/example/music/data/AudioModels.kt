@@ -87,13 +87,13 @@ enum class LibraryTab(val label: String) {
     ARTISTS("Artists")
 }
 
-enum class SortOrder(val label: String) {
-    DATE_NEWEST("Date Added (Newest)"),
-    DATE_OLDEST("Date Added (Oldest)"),
-    TITLE_ASC("Title (A–Z)"),
-    TITLE_DESC("Title (Z–A)"),
-    ARTIST_ASC("Artist (A–Z)"),
-    DURATION_DESC("Duration (Longest)");
+enum class SortOrder(val label: String, val shortLabel: String) {
+    DATE_NEWEST("Date Added (Newest)", "Newest"),
+    DATE_OLDEST("Date Added (Oldest)", "Oldest"),
+    TITLE_ASC("Title (A–Z)", "Title A–Z"),
+    TITLE_DESC("Title (Z–A)", "Title Z–A"),
+    ARTIST_ASC("Artist (A–Z)", "Artist"),
+    DURATION_DESC("Duration (Longest)", "Duration");
 
     companion object {
         fun fromName(name: String): SortOrder =

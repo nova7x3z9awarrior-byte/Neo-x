@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
@@ -156,6 +157,7 @@ fun MiniPlayerDock(
     onTogglePlayPause: () -> Unit,
     onSwipeNext: () -> Unit,
     onSwipePrev: () -> Unit,
+    onClose: (() -> Unit)? = null,
     speedChangerEnabled: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -274,7 +276,7 @@ fun MiniPlayerDock(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 7.dp),
+                    .padding(start = 10.dp, end = if (onClose != null) 0.dp else 4.dp, top = 8.dp, bottom = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -346,6 +348,22 @@ fun MiniPlayerDock(
                                 contentDescription = null,
                                 tint = TextPrimary,
                                 modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+
+                    if (onClose != null) {
+                        SharpIconButton(
+                            onClick = onClose,
+                            contentDescriptionText = "Close and stop music",
+                            testTagName = "mini_close_button",
+                            touchSize = 48.dp
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = null,
+                                tint = TextMuted,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -1219,14 +1237,17 @@ fun FullPlayerScreen(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = if (speedChangerEnabled) {
+                    Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally)
+                } else {
+                    Arrangement.SpaceBetween
+                }
             ) {
                 // Shuffle
                 Box(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(if (state.shuffleEnabled) accent.tint else Color.Transparent)
                         .testTag("shuffle_button")
                         .semantics {
                             role = Role.Button
@@ -1235,18 +1256,26 @@ fun FullPlayerScreen(
                         .premiumClickable(pressScale = 0.90f, onClick = onToggleShuffle),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (state.shuffleEnabled) {
-                        Icon(
-                            imageVector = Icons.Rounded.Shuffle,
-                            contentDescription = null,
-                            tint = accent.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    } else {
-                        TransportShuffleOffIcon(
-                            color = palette.inkSecondary,
-                            size = 20.dp
-                        )
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(if (state.shuffleEnabled) accent.tint else Color.Transparent),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (state.shuffleEnabled) {
+                            Icon(
+                                imageVector = Icons.Rounded.Shuffle,
+                                contentDescription = null,
+                                tint = accent.primary,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        } else {
+                            TransportShuffleOffIcon(
+                                color = palette.inkSecondary,
+                                size = 19.dp
+                            )
+                        }
                     }
                 }
 
@@ -1260,7 +1289,6 @@ fun FullPlayerScreen(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(if (state.repeatMode != RepeatModeState.OFF) accent.tint else Color.Transparent)
                         .testTag("repeat_button")
                         .semantics {
                             role = Role.Button
@@ -1269,73 +1297,89 @@ fun FullPlayerScreen(
                         .premiumClickable(pressScale = 0.90f, onClick = onCycleRepeat),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = if (state.repeatMode == RepeatModeState.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                        contentDescription = null,
-                        tint = if (state.repeatMode != RepeatModeState.OFF) accent.primary else palette.inkSecondary,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(if (state.repeatMode != RepeatModeState.OFF) accent.tint else Color.Transparent),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (state.repeatMode == RepeatModeState.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                            contentDescription = null,
+                            tint = if (state.repeatMode != RepeatModeState.OFF) accent.primary else palette.inkSecondary,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
                 }
 
                 if (speedChangerEnabled) {
-                    // Central Prominent Speed & Effects Switch Pill
+                    // Central Prominent Speed & Effects Switch Pill (weighted slot prevents overlap on any width)
                     Box(
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .background(
-                                when {
-                                    showEffectsPanel -> accent.primary
-                                    effectsActive -> accent.tint
-                                    else -> pillCircleBg
-                                }
-                            )
-                            .border(
-                                width = 0.75.dp,
-                                color = when {
-                                    showEffectsPanel -> accent.primary
-                                    effectsActive -> accent.border
-                                    else -> pillCircleBorder
-                                },
-                                shape = CircleShape
-                            )
-                            .testTag("effects_toggle_button")
-                            .semantics {
-                                role = Role.Button
-                                contentDescription = if (showEffectsPanel) "Show Album Artwork" else "Show Speed and Effects"
-                            }
-                            .premiumClickable(pressScale = 0.93f) {
-                                showEffectsPanel = !showEffectsPanel
-                            }
-                            .padding(horizontal = 16.dp, vertical = 9.dp),
+                            .weight(1f)
+                            .padding(horizontal = 4.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        showEffectsPanel -> accent.primary
+                                        effectsActive -> accent.tint
+                                        else -> pillCircleBg
+                                    }
+                                )
+                                .border(
+                                    width = 0.75.dp,
+                                    color = when {
+                                        showEffectsPanel -> accent.primary
+                                        effectsActive -> accent.border
+                                        else -> pillCircleBorder
+                                    },
+                                    shape = CircleShape
+                                )
+                                .testTag("effects_toggle_button")
+                                .semantics {
+                                    role = Role.Button
+                                    contentDescription = if (showEffectsPanel) "Show Album Artwork" else "Show Speed and Effects"
+                                }
+                                .premiumClickable(pressScale = 0.93f) {
+                                    showEffectsPanel = !showEffectsPanel
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = if (showEffectsPanel) Icons.Rounded.Album else Icons.Rounded.Tune,
-                                contentDescription = null,
-                                tint = when {
-                                    showEffectsPanel -> accent.onPrimary
-                                    effectsActive -> accent.primary
-                                    else -> palette.inkPrimary
-                                },
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Text(
-                                text = if (showEffectsPanel) "Artwork" else "Speed & FX",
-                                fontFamily = InterFont,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.5.sp,
-                                color = when {
-                                    showEffectsPanel -> accent.onPrimary
-                                    effectsActive -> accent.primary
-                                    else -> palette.inkPrimary
-                                },
-                                maxLines = 1
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (showEffectsPanel) Icons.Rounded.Album else Icons.Rounded.Tune,
+                                    contentDescription = null,
+                                    tint = when {
+                                        showEffectsPanel -> accent.onPrimary
+                                        effectsActive -> accent.primary
+                                        else -> palette.inkPrimary
+                                    },
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = if (showEffectsPanel) "Artwork" else "Speed & FX",
+                                    fontFamily = InterFont,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.sp,
+                                    color = when {
+                                        showEffectsPanel -> accent.onPrimary
+                                        effectsActive -> accent.primary
+                                        else -> palette.inkPrimary
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -1345,7 +1389,6 @@ fun FullPlayerScreen(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(if (state.equalizer.enabled) accent.tint else Color.Transparent)
                         .testTag("eq_quick_button")
                         .semantics {
                             role = Role.Button
@@ -1354,12 +1397,20 @@ fun FullPlayerScreen(
                         .premiumClickable(pressScale = 0.90f, onClick = onOpenEqualizerSheet),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Equalizer,
-                        contentDescription = null,
-                        tint = if (state.equalizer.enabled) accent.primary else palette.inkSecondary,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(if (state.equalizer.enabled) accent.tint else Color.Transparent),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Equalizer,
+                            contentDescription = null,
+                            tint = if (state.equalizer.enabled) accent.primary else palette.inkSecondary,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
                 }
 
                 // Up Next Queue
@@ -1367,7 +1418,6 @@ fun FullPlayerScreen(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(Color.Transparent)
                         .testTag("playing_next_button")
                         .semantics {
                             role = Role.Button
@@ -1380,7 +1430,7 @@ fun FullPlayerScreen(
                         imageVector = Icons.Rounded.QueueMusic,
                         contentDescription = null,
                         tint = palette.inkSilver,
-                        modifier = Modifier.size(23.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }

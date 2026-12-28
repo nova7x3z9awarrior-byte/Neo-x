@@ -163,6 +163,10 @@ object DspEngineController {
         private set
 
     @Volatile
+    var placeholderSurfaceElevatedArgb: Int = 0xFF151618.toInt()
+        private set
+
+    @Volatile
     var speedEffectsBypassed: Boolean = false
         private set
 
@@ -171,25 +175,28 @@ object DspEngineController {
         accentArgb: Int,
         surfaceHoverArgb: Int,
         cardBgArgb: Int,
-        lightPillArgb: Int
+        lightPillArgb: Int,
+        surfaceElevatedArgb: Int = 0xFF151618.toInt()
     ) {
         val changed = placeholderIsDark != isDark ||
             placeholderAccentArgb != accentArgb ||
             placeholderSurfaceHoverArgb != surfaceHoverArgb ||
             placeholderCardBgArgb != cardBgArgb ||
-            placeholderLightPillArgb != lightPillArgb
+            placeholderLightPillArgb != lightPillArgb ||
+            placeholderSurfaceElevatedArgb != surfaceElevatedArgb
         placeholderIsDark = isDark
         placeholderAccentArgb = accentArgb
         placeholderSurfaceHoverArgb = surfaceHoverArgb
         placeholderCardBgArgb = cardBgArgb
         placeholderLightPillArgb = lightPillArgb
+        placeholderSurfaceElevatedArgb = surfaceElevatedArgb
         if (changed) {
             serviceInstance?.refreshNotificationPlaceholder()
         }
     }
 
     fun placeholderThemeKey(): String =
-        "$placeholderIsDark:$placeholderAccentArgb:$placeholderSurfaceHoverArgb:$placeholderCardBgArgb:$placeholderLightPillArgb"
+        "$placeholderIsDark:$placeholderAccentArgb:$placeholderSurfaceHoverArgb:$placeholderCardBgArgb:$placeholderLightPillArgb:$placeholderSurfaceElevatedArgb"
 
     const val SLEEP_TIMER_END_OF_TRACK = -1
 
@@ -513,7 +520,8 @@ internal class EmbeddedTrackBitmapLoader(context: Context) : BitmapLoader {
                         accentArgb = DspEngineController.placeholderAccentArgb,
                         surfaceHoverArgb = DspEngineController.placeholderSurfaceHoverArgb,
                         cardBgArgb = DspEngineController.placeholderCardBgArgb,
-                        lightPillArgb = DspEngineController.placeholderLightPillArgb
+                        lightPillArgb = DspEngineController.placeholderLightPillArgb,
+                        surfaceElevatedArgb = DspEngineController.placeholderSurfaceElevatedArgb
                     ).also {
                         cachedPlaceholderKey = key
                         cachedPlaceholderBitmap = it
@@ -631,26 +639,9 @@ internal class EmbeddedTrackBitmapLoader(context: Context) : BitmapLoader {
     }
 
     private fun extractEmbeddedBitmap(uri: Uri): Bitmap? {
-        val retriever = MediaMetadataRetriever()
-        return try {
-            if (uri.scheme == "file" && uri.path != null) {
-                val file = File(uri.path!!)
-                if (!file.exists() || !file.canRead()) return null
-                retriever.setDataSource(file.absolutePath)
-            } else {
-                retriever.setDataSource(appContext, uri)
-            }
-            val pic = retriever.embeddedPicture ?: return null
-            if (pic.isEmpty()) return null
-            decodeDownsampledBitmap(pic, targetMaxPx = 512)
-        } catch (_: Throwable) {
-            null
-        } finally {
-            try {
-                retriever.release()
-            } catch (_: Throwable) {
-            }
-        }
+        val pic = com.example.music.ui.components.TrackArtworkLoader
+            .extractEmbeddedPictureBytes(appContext, uri.toString()) ?: return null
+        return decodeDownsampledBitmap(pic, targetMaxPx = 512)
     }
 
     private fun decodeDownsampledBitmap(bytes: ByteArray, targetMaxPx: Int): Bitmap? {
@@ -721,7 +712,8 @@ internal class EmbeddedTrackBitmapLoader(context: Context) : BitmapLoader {
             accentArgb: Int = DspEngineController.placeholderAccentArgb,
             surfaceHoverArgb: Int = DspEngineController.placeholderSurfaceHoverArgb,
             cardBgArgb: Int = DspEngineController.placeholderCardBgArgb,
-            lightPillArgb: Int = DspEngineController.placeholderLightPillArgb
+            lightPillArgb: Int = DspEngineController.placeholderLightPillArgb,
+            surfaceElevatedArgb: Int = DspEngineController.placeholderSurfaceElevatedArgb
         ): Bitmap {
             val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bitmap)
@@ -792,11 +784,11 @@ internal class EmbeddedTrackBitmapLoader(context: Context) : BitmapLoader {
             }
             canvas.drawPath(notePath, notePaint)
 
-            // Subtle inner frame border
+            // Subtle inner frame border matching bottom sheet surface color
             val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = withAlpha(accentArgb, if (isDark) 0.28f else 0.22f)
+                color = surfaceElevatedArgb
                 style = Paint.Style.STROKE
-                strokeWidth = s * 0.012f
+                strokeWidth = s * 0.014f
             }
             canvas.drawRect(0f, 0f, s, s, borderPaint)
 

@@ -89,21 +89,8 @@ object TrackArtworkLoader {
 
         val appContext = context.applicationContext
         return withContext(Dispatchers.IO) {
-            val retriever = MediaMetadataRetriever()
             try {
-                val uri = key.toUri()
-                if (uri.scheme == "file" && uri.path != null) {
-                    val file = File(uri.path!!)
-                    if (!file.exists() || !file.canRead()) return@withContext null
-                    retriever.setDataSource(file.absolutePath)
-                } else {
-                    retriever.setDataSource(appContext, uri)
-                }
-                val pic = retriever.embeddedPicture ?: run {
-                    markMissing(key)
-                    return@withContext null
-                }
-                if (pic.isEmpty()) return@withContext null
+                val pic = extractEmbeddedPictureBytes(appContext, key) ?: return@withContext null
                 val tiny = decodeDownsampledBitmap(pic, targetMaxPx = 24) ?: return@withContext null
                 val palette = computeAmbientPalette(tiny)
                 tiny.recycle()
@@ -111,13 +98,308 @@ object TrackArtworkLoader {
                 palette
             } catch (_: Throwable) {
                 null
-            } finally {
-                try {
-                    retriever.release()
-                } catch (_: Throwable) {
-                }
             }
         }
+    }
+
+    /**
+     * Extracts embedded artwork bytes only after verifying via lightweight container/tag
+     * header inspection that an embedded image actually exists, preventing repeated native
+     * MediaMetadataRetrieverJNI error logs on artwork-less audio tracks.
+     */
+    fun extractEmbeddedPictureBytes(context: Context, uriStr: String): ByteArray? {
+        if (uriStr.isBlank() || isKnownMissing(uriStr)) return null
+        val appContext = context.applicationContext
+        val uri = uriStr.toUri()
+        if (!hasLikelyEmbeddedArtwork(appContext, uri)) {
+            markMissing(uriStr)
+            return null
+        }
+
+        val retriever = MediaMetadataRetriever()
+        return try {
+            if (uri.scheme == "file" && uri.path != null) {
+                val file = File(uri.path!!)
+                if (!file.exists() || !file.canRead()) {
+                    markMissing(uriStr)
+                    return null
+                }
+                retriever.setDataSource(file.absolutePath)
+            } else {
+                retriever.setDataSource(appContext, uri)
+            }
+            val pic = retriever.embeddedPicture
+            if (pic == null || pic.isEmpty()) {
+                markMissing(uriStr)
+                null
+            } else {
+                clearMissing(uriStr)
+                pic
+            }
+        } catch (_: Throwable) {
+            markMissing(uriStr)
+            null
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun hasLikelyEmbeddedArtwork(context: Context, uri: android.net.Uri): Boolean {
+        val stream = try {
+            if (uri.scheme == "file" && uri.path != null) {
+                val f = File(uri.path!!)
+                if (!f.exists() || !f.canRead()) return false
+                f.inputStream()
+            } else {
+                context.contentResolver.openInputStream(uri) ?: return false
+            }
+        } catch (_: Throwable) {
+            return false
+        }
+
+        return stream.use { input ->
+            try {
+                val header = ByteArray(12)
+                val n = readAtMost(input, header, 12)
+                if (n < 4) return@use false
+
+                // 1. MP3 / ID3v2
+                if (header[0] == 'I'.code.toByte() && header[1] == 'D'.code.toByte() && header[2] == '3'.code.toByte() && n >= 10) {
+                    val version = header[3].toInt() and 0xFF
+                    val tagSize = ((header[6].toInt() and 0x7F) shl 21) or
+                        ((header[7].toInt() and 0x7F) shl 14) or
+                        ((header[8].toInt() and 0x7F) shl 7) or
+                        (header[9].toInt() and 0x7F)
+                    if (tagSize <= 0) return@use false
+                    val scanLen = tagSize.coerceAtMost(1024 * 1024)
+                    val tagBuf = ByteArray(scanLen)
+                    val readTag = readAtMost(input, tagBuf, scanLen)
+                    return@use scanId3ForPicture(tagBuf, readTag, version)
+                }
+
+                // 2. Raw MPEG/ADTS sync (no ID3v2 header -> no embedded picture)
+                if ((header[0].toInt() and 0xFF) == 0xFF && (header[1].toInt() and 0xE0) == 0xE0) {
+                    return@use false
+                }
+
+                // 3. FLAC
+                if (header[0] == 'f'.code.toByte() && header[1] == 'L'.code.toByte() &&
+                    header[2] == 'a'.code.toByte() && header[3] == 'C'.code.toByte()
+                ) {
+                    var offset = 4
+                    val firstTail = header.copyOfRange(4, n)
+                    val blockBuf = ByteArray(4)
+                    var posInTail = 0
+                    fun nextBlockHeader(): Boolean {
+                        var filled = 0
+                        while (filled < 4 && posInTail < firstTail.size) {
+                            blockBuf[filled++] = firstTail[posInTail++]
+                        }
+                        while (filled < 4) {
+                            val b = input.read()
+                            if (b < 0) return false
+                            blockBuf[filled++] = b.toByte()
+                        }
+                        return true
+                    }
+                    var guard = 0
+                    while (guard++ < 128 && nextBlockHeader()) {
+                        val b0 = blockBuf[0].toInt() and 0xFF
+                        val isLast = (b0 and 0x80) != 0
+                        val blockType = b0 and 0x7F
+                        if (blockType == 6) return@use true // PICTURE block
+                        val len = ((blockBuf[1].toInt() and 0xFF) shl 16) or
+                            ((blockBuf[2].toInt() and 0xFF) shl 8) or
+                            (blockBuf[3].toInt() and 0xFF)
+                        if (isLast || len < 0) return@use false
+                        val toSkip = len.toLong()
+                        var skipped = 0L
+                        while (skipped < toSkip) {
+                            if (posInTail < firstTail.size) {
+                                val avail = (firstTail.size - posInTail).toLong().coerceAtMost(toSkip - skipped).toInt()
+                                posInTail += avail
+                                skipped += avail
+                            } else {
+                                val s = input.skip(toSkip - skipped)
+                                if (s > 0L) {
+                                    skipped += s
+                                } else {
+                                    val ch = input.read()
+                                    if (ch < 0) return@use false
+                                    skipped++
+                                }
+                            }
+                        }
+                        offset += 4 + len
+                    }
+                    return@use false
+                }
+
+                // 4. MP4 / M4A container (ftyp box)
+                if (n >= 8 && header[4] == 'f'.code.toByte() && header[5] == 't'.code.toByte() &&
+                    header[6] == 'y'.code.toByte() && header[7] == 'p'.code.toByte()
+                ) {
+                    return@use scanMp4ForCovr(header, n, input)
+                }
+
+                // 5. OGG Vorbis / Opus
+                if (header[0] == 'O'.code.toByte() && header[1] == 'g'.code.toByte() &&
+                    header[2] == 'g'.code.toByte() && header[3] == 'S'.code.toByte()
+                ) {
+                    val buf = ByteArray(65536)
+                    System.arraycopy(header, 0, buf, 0, n)
+                    val extra = readAtMost(input, buf, buf.size - n, offset = n)
+                    val total = n + extra
+                    return@use containsAscii(buf, total, "METADATA_BLOCK_PICTURE") ||
+                        containsAscii(buf, total, "COVERART")
+                }
+
+                // 6. RIFF / WAVE
+                if (n >= 12 && header[0] == 'R'.code.toByte() && header[1] == 'I'.code.toByte() &&
+                    header[2] == 'F'.code.toByte() && header[3] == 'F'.code.toByte() &&
+                    header[8] == 'W'.code.toByte() && header[9] == 'A'.code.toByte() &&
+                    header[10] == 'V'.code.toByte() && header[11] == 'E'.code.toByte()
+                ) {
+                    return@use false
+                }
+
+                true
+            } catch (_: Throwable) {
+                true
+            }
+        }
+    }
+
+    private fun readAtMost(
+        input: java.io.InputStream,
+        buf: ByteArray,
+        maxBytes: Int,
+        offset: Int = 0
+    ): Int {
+        var total = 0
+        while (total < maxBytes) {
+            val r = input.read(buf, offset + total, maxBytes - total)
+            if (r <= 0) break
+            total += r
+        }
+        return total
+    }
+
+    private fun skipBytes(input: java.io.InputStream, count: Long): Boolean {
+        var remaining = count
+        while (remaining > 0L) {
+            val s = input.skip(remaining)
+            if (s > 0L) {
+                remaining -= s
+            } else {
+                if (input.read() < 0) return false
+                remaining--
+            }
+        }
+        return true
+    }
+
+    private fun scanId3ForPicture(buf: ByteArray, len: Int, version: Int): Boolean {
+        var idx = 0
+        if (version == 2) {
+            while (idx + 6 <= len) {
+                val b0 = buf[idx].toInt() and 0xFF
+                if (b0 == 0) return false
+                if (buf[idx] == 'P'.code.toByte() && buf[idx + 1] == 'I'.code.toByte() && buf[idx + 2] == 'C'.code.toByte()) {
+                    return true
+                }
+                val frameSize = ((buf[idx + 3].toInt() and 0xFF) shl 16) or
+                    ((buf[idx + 4].toInt() and 0xFF) shl 8) or
+                    (buf[idx + 5].toInt() and 0xFF)
+                if (frameSize <= 0) return false
+                idx += 6 + frameSize
+            }
+            return false
+        }
+
+        while (idx + 10 <= len) {
+            val b0 = buf[idx].toInt() and 0xFF
+            if (b0 == 0) return false
+            if (buf[idx] == 'A'.code.toByte() && buf[idx + 1] == 'P'.code.toByte() &&
+                buf[idx + 2] == 'I'.code.toByte() && buf[idx + 3] == 'C'.code.toByte()
+            ) {
+                return true
+            }
+            val sizeBe = ((buf[idx + 4].toInt() and 0xFF) shl 24) or
+                ((buf[idx + 5].toInt() and 0xFF) shl 16) or
+                ((buf[idx + 6].toInt() and 0xFF) shl 8) or
+                (buf[idx + 7].toInt() and 0xFF)
+            val sizeSync = ((buf[idx + 4].toInt() and 0x7F) shl 21) or
+                ((buf[idx + 5].toInt() and 0x7F) shl 14) or
+                ((buf[idx + 6].toInt() and 0x7F) shl 7) or
+                (buf[idx + 7].toInt() and 0x7F)
+            val frameSize = if (version >= 4) sizeSync else sizeBe
+            if (frameSize <= 0 || idx + 10 + frameSize > len) {
+                return containsAscii(buf, len, "APIC")
+            }
+            idx += 10 + frameSize
+        }
+        return false
+    }
+
+    private fun scanMp4ForCovr(header: ByteArray, headerLen: Int, input: java.io.InputStream): Boolean {
+        val ftypSize = ((header[0].toInt() and 0xFF) shl 24) or
+            ((header[1].toInt() and 0xFF) shl 16) or
+            ((header[2].toInt() and 0xFF) shl 8) or
+            (header[3].toInt() and 0xFF)
+        if (ftypSize < 8 || ftypSize > 4096) return true
+        val remainingFtyp = ftypSize - headerLen
+        if (remainingFtyp > 0 && !skipBytes(input, remainingFtyp.toLong())) return false
+
+        val boxHdr = ByteArray(8)
+        var boxes = 0
+        while (boxes++ < 64) {
+            if (readAtMost(input, boxHdr, 8) < 8) return false
+            var boxSize = ((boxHdr[0].toLong() and 0xFFL) shl 24) or
+                ((boxHdr[1].toLong() and 0xFFL) shl 16) or
+                ((boxHdr[2].toLong() and 0xFFL) shl 8) or
+                (boxHdr[3].toLong() and 0xFFL)
+            val isMoov = boxHdr[4] == 'm'.code.toByte() && boxHdr[5] == 'o'.code.toByte() &&
+                boxHdr[6] == 'o'.code.toByte() && boxHdr[7] == 'v'.code.toByte()
+            var hdrBytes = 8L
+            if (boxSize == 1L) {
+                val ext = ByteArray(8)
+                if (readAtMost(input, ext, 8) < 8) return false
+                boxSize = 0L
+                for (i in 0 until 8) {
+                    boxSize = (boxSize shl 8) or (ext[i].toLong() and 0xFFL)
+                }
+                hdrBytes = 16L
+            } else if (boxSize == 0L) {
+                return false
+            }
+            val payloadSize = boxSize - hdrBytes
+            if (payloadSize < 0L) return false
+            if (isMoov) {
+                if (payloadSize > 4L * 1024L * 1024L) return true
+                val moovBuf = ByteArray(payloadSize.toInt())
+                val got = readAtMost(input, moovBuf, moovBuf.size)
+                return containsAscii(moovBuf, got, "covr")
+            }
+            if (!skipBytes(input, payloadSize)) return false
+        }
+        return false
+    }
+
+    private fun containsAscii(buf: ByteArray, len: Int, needle: String): Boolean {
+        val target = needle.toByteArray(Charsets.US_ASCII)
+        if (target.isEmpty() || len < target.size) return false
+        val limit = len - target.size
+        outer@ for (i in 0..limit) {
+            for (j in target.indices) {
+                if (buf[i + j] != target[j]) continue@outer
+            }
+            return true
+        }
+        return false
     }
 
     private fun computeAmbientPalette(bitmap: Bitmap): ArtworkAmbientPalette {
@@ -238,40 +520,14 @@ private class TrackArtworkFetcher(
     override suspend fun fetch(): FetchResult? {
         val trackUriStr = data.trackUri?.takeIf { it.isNotBlank() } ?: return null
         if (TrackArtworkLoader.isKnownMissing(trackUriStr)) return null
-        val bitmap = extractEmbeddedBitmap(trackUriStr, data.maxSizePx) ?: run {
-            TrackArtworkLoader.markMissing(trackUriStr)
-            return null
-        }
-        TrackArtworkLoader.clearMissing(trackUriStr)
+        val pic = TrackArtworkLoader.extractEmbeddedPictureBytes(context, trackUriStr) ?: return null
+        val bitmap = TrackArtworkLoader.decodeDownsampledBitmap(pic, targetMaxPx = data.maxSizePx)
+            ?: return null
         return DrawableResult(
             drawable = bitmap.toDrawable(context.resources),
             isSampled = true,
             dataSource = DataSource.DISK
         )
-    }
-
-    private fun extractEmbeddedBitmap(uriStr: String, targetMaxPx: Int): Bitmap? {
-        val retriever = MediaMetadataRetriever()
-        return try {
-            val uri = uriStr.toUri()
-            if (uri.scheme == "file" && uri.path != null) {
-                val file = File(uri.path!!)
-                if (!file.exists() || !file.canRead()) return null
-                retriever.setDataSource(file.absolutePath)
-            } else {
-                retriever.setDataSource(context, uri)
-            }
-            val pic = retriever.embeddedPicture ?: return null
-            if (pic.isEmpty()) return null
-            TrackArtworkLoader.decodeDownsampledBitmap(pic, targetMaxPx = targetMaxPx)
-        } catch (_: Throwable) {
-            null
-        } finally {
-            try {
-                retriever.release()
-            } catch (_: Throwable) {
-            }
-        }
     }
 
     class Factory(private val context: Context) : Fetcher.Factory<TrackArtworkRequest> {

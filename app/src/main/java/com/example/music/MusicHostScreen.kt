@@ -85,6 +85,8 @@ fun MusicHostScreen(
     isActiveTab: Boolean,
     onOpenMusicSettings: () -> Unit,
     onFullPlayerExpandedChange: (Boolean) -> Unit,
+    openFullPlayerTrigger: Boolean = false,
+    onFullPlayerTriggerConsumed: () -> Unit = {},
     onSuppressNextAutoLock: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -105,6 +107,18 @@ fun MusicHostScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 viewModel.persistCurrentSessionNow()
+            } else if (event == Lifecycle.Event.ON_RESUME) {
+                val hasRuntimeAudio = ContextCompat.checkSelfPermission(
+                    context,
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        Manifest.permission.READ_MEDIA_AUDIO
+                    } else {
+                        Manifest.permission.READ_EXTERNAL_STORAGE
+                    }
+                ) == PackageManager.PERMISSION_GRANTED
+                val hasAllFiles = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                    android.os.Environment.isExternalStorageManager()
+                viewModel.onPermissionStatusUpdated(hasRuntimeAudio || hasAllFiles)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -120,8 +134,11 @@ fun MusicHostScreen(
     }
 
     fun hasAudioPermission(): Boolean {
-        return ContextCompat.checkSelfPermission(context, audioReadPermission) ==
+        val hasRuntimeAudio = ContextCompat.checkSelfPermission(context, audioReadPermission) ==
             PackageManager.PERMISSION_GRANTED
+        val hasAllFiles = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            android.os.Environment.isExternalStorageManager()
+        return hasRuntimeAudio || hasAllFiles
     }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -146,9 +163,12 @@ fun MusicHostScreen(
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        viewModel.onPermissionStatusUpdated(granted)
-        if (!granted) {
-            viewModel.showError("Audio access denied. Use Audio Picker or Add Folder.")
+        val effectiveGranted = granted || hasAudioPermission()
+        viewModel.onPermissionStatusUpdated(effectiveGranted)
+        if (effectiveGranted) {
+            viewModel.refreshLibrary(hasPermission = true, showScanBar = true, announceCount = true)
+        } else {
+            viewModel.showError("Audio access denied. Allow Audio permission in Settings or use Add Folder.")
         }
         requestNotificationIfNeeded()
     }
@@ -279,6 +299,7 @@ fun MusicHostScreen(
     var optionsSourceList by remember { mutableStateOf<List<AudioTrackItem>>(emptyList()) }
     var infoTrackId by rememberSaveable { mutableStateOf<String?>(null) }
     var playlistDialogTrackId by rememberSaveable { mutableStateOf<String?>(null) }
+    var batchPlaylistTargetIds by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var exportTargetTrackId by rememberSaveable { mutableStateOf<String?>(null) }
     var renameTargetTrackId by rememberSaveable { mutableStateOf<String?>(null) }
     var renamePlaylistTargetId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -315,8 +336,8 @@ fun MusicHostScreen(
     val showMiniDock by remember { derivedStateOf { playerExpansion.value < 0.99f } }
     val showFullPlayer by remember { derivedStateOf { playerExpansion.value > 0.005f || isPlayerExpandedState } }
 
-    LaunchedEffect(showFullPlayer) {
-        onFullPlayerExpandedChange(showFullPlayer)
+    LaunchedEffect(isPlayerExpandedState) {
+        onFullPlayerExpandedChange(isPlayerExpandedState)
     }
 
     DisposableEffect(Unit) {
@@ -340,6 +361,15 @@ fun MusicHostScreen(
                 targetValue = 0f,
                 animationSpec = tween(durationMillis = 260, easing = smoothEaseOut)
             )
+        }
+    }
+
+    LaunchedEffect(openFullPlayerTrigger) {
+        if (openFullPlayerTrigger) {
+            onFullPlayerTriggerConsumed()
+            if (state.currentTrack != null || state.allTracks.isNotEmpty()) {
+                openPlayerAnimated()
+            }
         }
     }
 
@@ -400,14 +430,13 @@ fun MusicHostScreen(
             ) {
                 val density = LocalDensity.current
                 val containerHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
-                val miniDockHeightDp = 72.dp
 
                 // Layer 1: Music Library Screen
                 Box(modifier = Modifier.fillMaxSize()) {
                     LibraryScreen(
                         state = state,
                         displayState = displayState,
-                        bottomInsetPadding = PaddingValues(bottom = miniDockHeightDp + 12.dp),
+                        bottomInsetPadding = PaddingValues(bottom = 12.dp),
                         onToggleSearch = { viewModel.toggleSearchVisible() },
                         onSearchQueryChange = { viewModel.updateSearchQuery(it) },
                         onSelectTab = { viewModel.selectTab(it) },
@@ -450,51 +479,24 @@ fun MusicHostScreen(
                         onDeletePlaylistClick = { deletePlaylistConfirmId = it.id },
                         onBackupPlaylists = launchBackupAllPlaylists,
                         onRestorePlaylists = launchRestorePlaylists,
-                        onExportPlaylist = launchExportSinglePlaylist
+                        onExportPlaylist = launchExportSinglePlaylist,
+                        onHideTracksBatch = { tracks -> viewModel.hideTracks(tracks) },
+                        onDeleteTracksBatch = { tracks -> viewModel.deleteTracksBatch(tracks) },
+                        onRemoveTracksFromPlaylistBatch = { plId, tracks ->
+                            viewModel.removeTracksFromPlaylist(plId, tracks.map { it.id })
+                        },
+                        onAddTracksToPlaylistBatch = { tracks ->
+                            if (tracks.isNotEmpty()) {
+                                batchPlaylistTargetIds = tracks.map { it.id }
+                            }
+                        },
+                        onShareSingleTrack = { track ->
+                            val launched = shareAudioTrack(context, track)
+                            if (!launched) {
+                                viewModel.showError("Unable to share this audio file")
+                            }
+                        }
                     )
-
-                    if (showMiniDock) {
-                        MiniPlayerDock(
-                            state = state,
-                            progressFlow = viewModel.progressState,
-                            speedChangerEnabled = speedChangerEnabled,
-                            onTapExpand = {
-                                if (state.currentTrack != null || state.allTracks.isNotEmpty()) {
-                                    openPlayerAnimated()
-                                } else {
-                                    viewModel.showError("No track loaded yet. Pick audio or scan library.")
-                                }
-                            },
-                            onDragUpDelta = { dragUpPx ->
-                                if (state.currentTrack != null || state.allTracks.isNotEmpty()) {
-                                    scope.launch {
-                                        val next = (dragUpPx / containerHeightPx).coerceIn(0f, 1f)
-                                        playerExpansion.snapTo(next)
-                                    }
-                                }
-                            },
-                            onDragUpEnd = { shouldOpen ->
-                                if ((shouldOpen || playerExpansion.value > 0.18f) &&
-                                    (state.currentTrack != null || state.allTracks.isNotEmpty())
-                                ) {
-                                    openPlayerAnimated()
-                                } else {
-                                    closePlayerAnimated()
-                                }
-                            },
-                            onTogglePlayPause = { viewModel.togglePlayPause() },
-                            onSwipeNext = { viewModel.skipToNext() },
-                            onSwipePrev = { viewModel.skipToPrevious() },
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 8.dp)
-                                .graphicsLayer {
-                                    val t = (playerExpansion.value * 2.5f).coerceIn(0f, 1f)
-                                    alpha = 1f - t
-                                    translationY = t * 24f
-                                }
-                        )
-                    }
                 }
 
                 // Layer 2: Full Music Player Sheet (Artwork default; Speed & FX gated by speedChangerEnabled)
@@ -639,7 +641,9 @@ fun MusicHostScreen(
                 if (currentOptionsTrack != null) {
                     val activePlaylistId = if (state.activeTab == LibraryTab.PLAYLISTS) state.selectedPlaylistId else null
                     val canRemoveFromList = activePlaylistId != null || currentOptionsTrack.isImported
-                    val canRenameFile = currentOptionsTrack.isExported || currentOptionsTrack.uri.startsWith("file://")
+                    val canRenameFile = currentOptionsTrack.isExported ||
+                        currentOptionsTrack.uri.startsWith("file://") ||
+                        currentOptionsTrack.uri.startsWith("content://")
                     SongOptionsBottomSheet(
                         track = currentOptionsTrack,
                         isInsidePlaylist = activePlaylistId != null,
@@ -729,20 +733,30 @@ fun MusicHostScreen(
                 }
 
                 val dialogTrack = playlistDialogTrack
-                if (dialogTrack != null || createPlaylistDialogOpen) {
+                val hasBatchPlaylistTargets = batchPlaylistTargetIds.isNotEmpty()
+                if (dialogTrack != null || createPlaylistDialogOpen || hasBatchPlaylistTargets) {
                     CreateOrPickPlaylistDialog(
                         playlistSummaries = displayState.playlistSummaries,
                         targetTrack = dialogTrack,
                         onSelectPlaylist = { pl ->
-                            if (dialogTrack != null) {
+                            if (hasBatchPlaylistTargets) {
+                                viewModel.addTrackIdsToPlaylist(pl.id, batchPlaylistTargetIds)
+                                batchPlaylistTargetIds = emptyList()
+                            } else if (dialogTrack != null) {
                                 viewModel.toggleTrackInPlaylist(pl.id, dialogTrack)
                             }
                         },
                         onCreatePlaylist = { name ->
-                            viewModel.createPlaylist(name, dialogTrack)
+                            if (hasBatchPlaylistTargets) {
+                                viewModel.createPlaylistWithTrackIds(name, batchPlaylistTargetIds)
+                                batchPlaylistTargetIds = emptyList()
+                            } else {
+                                viewModel.createPlaylist(name, dialogTrack)
+                            }
                         },
                         onDismiss = {
                             playlistDialogTrackId = null
+                            batchPlaylistTargetIds = emptyList()
                             createPlaylistDialogOpen = false
                         }
                     )
