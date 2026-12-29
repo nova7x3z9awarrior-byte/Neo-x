@@ -42,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -100,15 +101,25 @@ internal fun VaultFolderPickerScreen(
 ) {
     val palette = NexaTheme.colors
     val context = LocalContext.current
-    val resolvedImageLoader = imageLoader ?: remember(context) {
-        ImageLoader.Builder(context.applicationContext)
-            .components {
-                add(VideoThumbnailFetcher.Factory(context.applicationContext))
-                add(VideoFrameDecoder.Factory())
-            }
-            .allowHardware(false)
-            .build()
+    val fallbackImageLoader = remember(context, imageLoader) {
+        if (imageLoader != null) {
+            null
+        } else {
+            ImageLoader.Builder(context.applicationContext)
+                .components {
+                    add(VideoThumbnailFetcher.Factory(context.applicationContext))
+                    add(VideoFrameDecoder.Factory())
+                }
+                .allowHardware(false)
+                .build()
+        }
     }
+    DisposableEffect(fallbackImageLoader) {
+        onDispose {
+            fallbackImageLoader?.shutdown()
+        }
+    }
+    val resolvedImageLoader = imageLoader ?: fallbackImageLoader!!
 
     var searchExpanded by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }

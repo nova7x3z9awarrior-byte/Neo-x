@@ -48,6 +48,7 @@ import com.example.music.data.ParsedPlaylistBackup
 import com.example.music.data.PlaybackProgress
 import com.example.music.data.PlaylistBackupManager
 import com.example.music.data.PlaylistItem
+import com.example.music.data.RenameFileResult
 import com.example.music.data.RepeatModeState
 import com.example.music.data.SmartPlaylistKind
 import com.example.music.data.SortOrder
@@ -219,6 +220,9 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     private val _pendingDeleteConsent = MutableStateFlow<IntentSender?>(null)
     val pendingDeleteConsent: StateFlow<IntentSender?> = _pendingDeleteConsent.asStateFlow()
 
+    private val _pendingRenameConsent = MutableStateFlow<IntentSender?>(null)
+    val pendingRenameConsent: StateFlow<IntentSender?> = _pendingRenameConsent.asStateFlow()
+
     val libraryDisplayState: StateFlow<LibraryDisplayState> = _uiState
         .map { state ->
             LibraryFilterKey(
@@ -257,6 +261,9 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     private var isCustomQueue: Boolean = false
     private var pendingQueueAndIndex: Triple<List<AudioTrackItem>, Int, Long>? = null
     private var pendingDeleteTracks: List<AudioTrackItem> = emptyList()
+    private var pendingDeleteAutoDeletedBySystem: Boolean = false
+    private var remainingDeleteQueue: List<AudioTrackItem> = emptyList()
+    private var pendingRenameTarget: Pair<AudioTrackItem, String>? = null
     private var deviceTracksCache: List<AudioTrackItem> = emptyList()
     private var exportedTracksCache: List<AudioTrackItem> = emptyList()
     private var latestPrefs = AppPreferences()
@@ -1397,13 +1404,24 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun renameTrackFile(track: AudioTrackItem, newName: String) {
+    fun renameTrackFile(
+        track: AudioTrackItem,
+        newName: String,
+        allowConsentPrompt: Boolean = true
+    ) {
         if (!track.isExported && !track.uri.startsWith("file://") && !track.uri.startsWith("content://")) return
         viewModelScope.launch {
-            val renamed = scanner.renameLocalFile(track, newName)
-            if (renamed == null) {
-                showError("Could not rename file")
-                return@launch
+            val renamed = when (val result = scanner.renameLocalFileDetailed(track, newName, allowConsentPrompt)) {
+                is RenameFileResult.Success -> result.track
+                is RenameFileResult.RequiresUserConsent -> {
+                    pendingRenameTarget = track to newName
+                    _pendingRenameConsent.value = result.intentSender
+                    return@launch
+                }
+                is RenameFileResult.Failed -> {
+                    showError(result.reason)
+                    return@launch
+                }
             }
             TrackLyricsRepository.invalidateTrackCache(track.id)
             var importedChanged = false
@@ -1487,6 +1505,18 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun onRenameConsentResult(granted: Boolean) {
+        _pendingRenameConsent.value = null
+        val target = pendingRenameTarget
+        pendingRenameTarget = null
+        if (target == null) return
+        if (granted) {
+            renameTrackFile(target.first, target.second, allowConsentPrompt = false)
+        } else {
+            showError("Rename permission denied")
+        }
+    }
+
     fun deleteTrackFile(track: AudioTrackItem) {
         deleteTracksBatch(listOf(track))
     }
@@ -1494,75 +1524,123 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun deleteTracksBatch(tracks: List<AudioTrackItem>) {
         if (tracks.isEmpty()) return
         viewModelScope.launch {
-            val deletedNow = mutableListOf<AudioTrackItem>()
-            val pendingMediaStore = mutableListOf<AudioTrackItem>()
-            var lastError: String? = null
+            processBatchDelete(tracks)
+        }
+    }
 
-            for (track in tracks) {
-                val uri = runCatching { Uri.parse(track.uri) }.getOrNull()
-                val isMediaStore = uri != null &&
-                    uri.scheme == "content" &&
-                    (uri.authority == android.provider.MediaStore.AUTHORITY ||
-                        track.uri.startsWith("content://media/"))
-                if (isMediaStore && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                    pendingMediaStore.add(track)
-                    continue
-                }
-                when (val result = scanner.deleteTrackFile(track)) {
-                    is DeleteFileResult.Deleted -> deletedNow.add(track)
-                    is DeleteFileResult.RequiresUserConsent -> {
-                        if (deletedNow.isNotEmpty()) {
-                            finalizeDeletedTracks(deletedNow)
-                            deletedNow.clear()
-                        }
-                        pendingDeleteTracks = listOf(track)
-                        _pendingDeleteConsent.value = result.intentSender
-                        return@launch
-                    }
-                    is DeleteFileResult.Failed -> {
-                        lastError = result.reason
-                    }
-                }
+    private suspend fun processBatchDelete(tracks: List<AudioTrackItem>) {
+        if (tracks.isEmpty()) return
+        val deletedNow = mutableListOf<AudioTrackItem>()
+        val pendingMediaStore = mutableListOf<AudioTrackItem>()
+        val immediateTargets = mutableListOf<AudioTrackItem>()
+        var lastError: String? = null
+
+        for (track in tracks) {
+            val uri = runCatching { Uri.parse(track.uri) }.getOrNull()
+            val isMediaStore = uri != null &&
+                uri.scheme == "content" &&
+                (uri.authority == android.provider.MediaStore.AUTHORITY ||
+                    track.uri.startsWith("content://media/"))
+            if (isMediaStore && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                pendingMediaStore.add(track)
+            } else {
+                immediateTargets.add(track)
             }
+        }
 
-            if (deletedNow.isNotEmpty()) {
-                finalizeDeletedTracks(deletedNow)
-            }
-
-            if (pendingMediaStore.isNotEmpty() && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                try {
-                    val uris = pendingMediaStore.mapNotNull { runCatching { Uri.parse(it.uri) }.getOrNull() }
-                    if (uris.isNotEmpty()) {
-                        val pending = android.provider.MediaStore.createDeleteRequest(
-                            getApplication<Application>().contentResolver,
-                            uris
-                        )
-                        pendingDeleteTracks = pendingMediaStore
-                        _pendingDeleteConsent.value = pending.intentSender
-                        return@launch
+        for (index in immediateTargets.indices) {
+            val track = immediateTargets[index]
+            when (val result = scanner.deleteTrackFile(track)) {
+                is DeleteFileResult.Deleted -> deletedNow.add(track)
+                is DeleteFileResult.RequiresUserConsent -> {
+                    if (deletedNow.isNotEmpty()) {
+                        finalizeDeletedTracks(deletedNow)
+                        deletedNow.clear()
                     }
-                } catch (_: Throwable) {
-                    lastError = "Permission required to delete selected audio"
+                    val remainingImmediate = if (index + 1 < immediateTargets.size) {
+                        immediateTargets.subList(index + 1, immediateTargets.size).toList()
+                    } else emptyList()
+                    remainingDeleteQueue = remainingImmediate + pendingMediaStore
+                    pendingDeleteTracks = listOf(track)
+                    pendingDeleteAutoDeletedBySystem = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R
+                    _pendingDeleteConsent.value = result.intentSender
+                    return
+                }
+                is DeleteFileResult.Failed -> {
+                    lastError = result.reason
                 }
             }
+        }
 
-            if (deletedNow.isEmpty() && lastError != null) {
-                showError(lastError)
+        if (deletedNow.isNotEmpty()) {
+            finalizeDeletedTracks(deletedNow)
+        }
+
+        if (pendingMediaStore.isNotEmpty() && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            try {
+                val uris = pendingMediaStore.mapNotNull { runCatching { Uri.parse(it.uri) }.getOrNull() }
+                if (uris.isNotEmpty()) {
+                    val pending = android.provider.MediaStore.createDeleteRequest(
+                        getApplication<Application>().contentResolver,
+                        uris
+                    )
+                    remainingDeleteQueue = emptyList()
+                    pendingDeleteTracks = pendingMediaStore
+                    pendingDeleteAutoDeletedBySystem = true
+                    _pendingDeleteConsent.value = pending.intentSender
+                    return
+                }
+            } catch (_: Throwable) {
+                lastError = "Permission required to delete selected audio"
             }
+        }
+
+        if (deletedNow.isEmpty() && lastError != null) {
+            showError(lastError)
         }
     }
 
     fun onDeleteConsentResult(granted: Boolean) {
         _pendingDeleteConsent.value = null
         val targets = pendingDeleteTracks
+        val autoDeletedBySystem = pendingDeleteAutoDeletedBySystem
+        val remaining = remainingDeleteQueue
         pendingDeleteTracks = emptyList()
-        if (targets.isEmpty()) return
-        if (granted) {
-            viewModelScope.launch {
-                finalizeDeletedTracks(targets)
+        pendingDeleteAutoDeletedBySystem = false
+        remainingDeleteQueue = emptyList()
+        if (targets.isEmpty()) {
+            if (remaining.isNotEmpty()) {
+                viewModelScope.launch { processBatchDelete(remaining) }
             }
-        } else {
-            showError("Delete permission denied")
+            return
+        }
+        viewModelScope.launch {
+            if (granted) {
+                if (autoDeletedBySystem) {
+                    finalizeDeletedTracks(targets)
+                } else {
+                    // Android 10 RecoverableSecurityException only grants permission; retry actual deletion
+                    val confirmedDeleted = mutableListOf<AudioTrackItem>()
+                    var lastError: String? = null
+                    for (track in targets) {
+                        when (val retry = scanner.deleteTrackFile(track)) {
+                            is DeleteFileResult.Deleted -> confirmedDeleted.add(track)
+                            is DeleteFileResult.Failed -> lastError = retry.reason
+                            is DeleteFileResult.RequiresUserConsent -> lastError = "Delete permission denied"
+                        }
+                    }
+                    if (confirmedDeleted.isNotEmpty()) {
+                        finalizeDeletedTracks(confirmedDeleted)
+                    } else if (lastError != null && remaining.isEmpty()) {
+                        showError(lastError)
+                    }
+                }
+            } else if (remaining.isEmpty()) {
+                showError("Delete permission denied")
+            }
+            if (remaining.isNotEmpty()) {
+                processBatchDelete(remaining)
+            }
         }
     }
 
@@ -3427,6 +3505,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                             persistScope.launch { runCatching { repo.addMusicListeningSeconds(wholeSec) } }
                         }
                     }
+                } else {
+                    lastListeningTickWallMs = 0L
                 }
                 if (p != null) {
                     val pos = p.currentPosition.coerceAtLeast(0L)

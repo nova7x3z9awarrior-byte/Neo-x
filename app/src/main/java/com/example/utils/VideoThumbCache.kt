@@ -77,6 +77,20 @@ object VideoThumbCache {
     fun getCachedFile(context: Context, uri: Uri): File =
         File(cacheDir(context), "${hashKey(uri.toString())}.jpg")
 
+    fun removeCached(context: Context, uri: Uri) {
+        val file = getCachedFile(context, uri)
+        if (file.exists()) {
+            runCatching { file.delete() }
+        }
+        val tmp = File(file.parentFile, "${file.name}.tmp")
+        if (tmp.exists()) {
+            runCatching { tmp.delete() }
+        }
+        clearFailed(uri)
+        val key = uri.toString()
+        _updatedUris.update { current -> current - key }
+    }
+
     fun hasCached(context: Context, uri: Uri): Boolean {
         if (VaultContentProvider.isVaultUri(uri, context.packageName)) return false
         val file = getCachedFile(context, uri)
@@ -218,10 +232,12 @@ object VideoThumbCache {
         context: Context,
         uri: Uri,
         maxWidth: Int,
-        maxHeight: Int
+        maxHeight: Int,
+        allowCache: Boolean = true
     ): Bitmap? = ffmpegExtractSemaphore.withPermit {
         val isVault = VaultContentProvider.isVaultUri(uri, context.packageName)
-        if (!isVault) {
+        val shouldUseCache = allowCache && !isVault
+        if (shouldUseCache) {
             readCached(context, uri)?.let { return@withPermit it }
         }
         if (isFailed(uri)) return@withPermit null
@@ -278,9 +294,9 @@ object VideoThumbCache {
             }
 
             val result = brightFrame
-            if (result != null && !isVault) {
+            if (result != null && shouldUseCache) {
                 saveCached(appCtx, uri, result, notifyUi = false)
-            } else if (result == null) {
+            } else if (result == null && allowCache) {
                 markFailed(uri)
             }
             result

@@ -8,6 +8,7 @@ import android.content.IntentSender
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -20,16 +21,25 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.security.MessageDigest
+import kotlin.coroutines.resume
 
 sealed class DeleteFileResult {
     data object Deleted : DeleteFileResult()
     data class RequiresUserConsent(val intentSender: IntentSender) : DeleteFileResult()
     data class Failed(val reason: String) : DeleteFileResult()
+}
+
+sealed class RenameFileResult {
+    data class Success(val track: AudioTrackItem) : RenameFileResult()
+    data class RequiresUserConsent(val intentSender: IntentSender) : RenameFileResult()
+    data class Failed(val reason: String) : RenameFileResult()
 }
 
 class MediaLibraryScanner(private val context: Context) {
@@ -398,115 +408,217 @@ class MediaLibraryScanner(private val context: Context) {
         }
 
     suspend fun renameLocalFile(track: AudioTrackItem, rawNewName: String): AudioTrackItem? =
-        withContext(Dispatchers.IO) {
-            val uri = Uri.parse(track.uri)
-            val sanitized = sanitizeTrackFileName(rawNewName) ?: return@withContext null
+        (renameLocalFileDetailed(track, rawNewName) as? RenameFileResult.Success)?.track
 
-            if (uri.scheme == "content") {
-                return@withContext try {
-                    val existingName = runCatching {
-                        context.contentResolver.query(
-                            uri,
-                            arrayOf(android.provider.MediaStore.Audio.Media.DISPLAY_NAME),
-                            null,
-                            null,
-                            null
-                        )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-                    }.getOrNull()
-                    val extFromName = existingName?.substringAfterLast('.', "")?.takeIf { it.isNotBlank() }
-                    val ext = extFromName ?: when {
-                        track.mimeType.contains("wav", ignoreCase = true) -> "wav"
-                        track.mimeType.contains("flac", ignoreCase = true) -> "flac"
-                        track.mimeType.contains("mpeg", ignoreCase = true) -> "mp3"
-                        track.mimeType.contains("ogg", ignoreCase = true) -> "ogg"
-                        else -> "m4a"
-                    }
-                    val values = ContentValues().apply {
-                        put(MediaStore.Audio.Media.DISPLAY_NAME, "$sanitized.$ext")
-                        put(MediaStore.Audio.Media.TITLE, sanitized)
-                    }
-                    val updatedRows = runCatching {
-                        context.contentResolver.update(uri, values, null, null)
-                    }.getOrDefault(0)
+    suspend fun renameLocalFileDetailed(
+        track: AudioTrackItem,
+        rawNewName: String,
+        allowConsentPrompt: Boolean = true
+    ): RenameFileResult = withContext(Dispatchers.IO) {
+        val uri = runCatching { Uri.parse(track.uri) }.getOrNull()
+            ?: return@withContext RenameFileResult.Failed("Invalid file URI")
+        val sanitized = sanitizeTrackFileName(rawNewName)
+            ?: return@withContext RenameFileResult.Failed("Invalid file name")
+
+        if (uri.scheme == "content") {
+            val resolver = context.contentResolver
+            val isMediaStoreUri = uri.authority == MediaStore.AUTHORITY ||
+                track.uri.startsWith("content://media/")
+            if (isMediaStoreUri) {
+                val existingName = runCatching {
+                    resolver.query(
+                        uri,
+                        arrayOf(MediaStore.Audio.Media.DISPLAY_NAME),
+                        null,
+                        null,
+                        null
+                    )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                }.getOrNull()
+                val extFromName = existingName?.substringAfterLast('.', "")?.takeIf { it.isNotBlank() }
+                val ext = extFromName ?: when {
+                    track.mimeType.contains("wav", ignoreCase = true) -> "wav"
+                    track.mimeType.contains("flac", ignoreCase = true) -> "flac"
+                    track.mimeType.contains("mpeg", ignoreCase = true) -> "mp3"
+                    track.mimeType.contains("ogg", ignoreCase = true) -> "ogg"
+                    else -> "m4a"
+                }
+                val values = ContentValues().apply {
+                    put(MediaStore.Audio.Media.DISPLAY_NAME, "$sanitized.$ext")
+                    put(MediaStore.Audio.Media.TITLE, sanitized)
+                }
+                try {
+                    val updatedRows = resolver.update(uri, values, null, null)
                     if (updatedRows > 0) {
-                        track.copy(title = sanitized)
-                    } else {
-                        // Direct file fallback when All Files Access or direct path write is available
-                        @Suppress("DEPRECATION")
-                        val filePath = runCatching {
-                            context.contentResolver.query(
-                                uri,
-                                arrayOf(MediaStore.Audio.Media.DATA),
-                                null,
-                                null,
-                                null
-                            )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
-                        }.getOrNull()
-                        val srcFile = filePath?.let { File(it) }
-                        if (srcFile != null && srcFile.exists() && srcFile.parentFile != null) {
-                            val fileExt = srcFile.extension.ifBlank { ext }
-                            val dstFile = File(srcFile.parentFile!!, "$sanitized.$fileExt")
-                            if (!dstFile.exists() && srcFile.renameTo(dstFile)) {
-                                android.media.MediaScannerConnection.scanFile(
-                                    context,
-                                    arrayOf(srcFile.absolutePath, dstFile.absolutePath),
-                                    null,
-                                    null
-                                )
-                                track.copy(title = sanitized)
-                            } else null
-                        } else null
+                        return@withContext RenameFileResult.Success(track.copy(title = sanitized))
                     }
                 } catch (sec: SecurityException) {
+                    if (allowConsentPrompt) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            return@withContext try {
+                                val pending = MediaStore.createWriteRequest(resolver, listOf(uri))
+                                RenameFileResult.RequiresUserConsent(pending.intentSender)
+                            } catch (_: Throwable) {
+                                RenameFileResult.Failed("Permission required to rename audio file")
+                            }
+                        } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q && sec is RecoverableSecurityException) {
+                            return@withContext RenameFileResult.RequiresUserConsent(
+                                sec.userAction.actionIntent.intentSender
+                            )
+                        }
+                    }
                     Log.w("MediaLibraryScanner", "Rename denied by scoped storage for ${track.uri}", sec)
-                    null
-                } catch (_: Throwable) {
-                    null
+                } catch (t: Throwable) {
+                    Log.w("MediaLibraryScanner", "Rename failed for ${track.uri}", t)
                 }
+
+                // Direct file fallback when All Files Access or direct path write is available
+                @Suppress("DEPRECATION")
+                val filePath = runCatching {
+                    resolver.query(
+                        uri,
+                        arrayOf(MediaStore.Audio.Media.DATA),
+                        null,
+                        null,
+                        null
+                    )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                }.getOrNull()
+                val srcFile = filePath?.let { File(it) }
+                if (srcFile != null && srcFile.exists() && srcFile.parentFile != null) {
+                    val fileExt = srcFile.extension.ifBlank { ext }
+                    val dstFile = File(srcFile.parentFile!!, "$sanitized.$fileExt")
+                    if (dstFile.absolutePath == srcFile.absolutePath) {
+                        return@withContext RenameFileResult.Success(track.copy(title = sanitized))
+                    }
+                    if (!dstFile.exists() && runCatching { srcFile.renameTo(dstFile) }.getOrDefault(false)) {
+                        val scannedUri = scanAndGetMediaUri(srcFile.absolutePath, dstFile.absolutePath)
+                        val updatedTrack = if (scannedUri != null) {
+                            val newMediaId = runCatching { ContentUris.parseId(scannedUri) }.getOrNull()
+                            track.copy(
+                                id = if (newMediaId != null && newMediaId > 0L) "ms_$newMediaId" else track.id,
+                                title = sanitized,
+                                uri = scannedUri.toString(),
+                                dateAddedSec = dstFile.lastModified() / 1000L
+                            )
+                        } else {
+                            track.copy(
+                                id = stableUriId(Uri.fromFile(dstFile)),
+                                title = sanitized,
+                                uri = Uri.fromFile(dstFile).toString(),
+                                dateAddedSec = dstFile.lastModified() / 1000L
+                            )
+                        }
+                        return@withContext RenameFileResult.Success(updatedTrack)
+                    }
+                }
+
+                if (allowConsentPrompt && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    return@withContext try {
+                        val pending = MediaStore.createWriteRequest(resolver, listOf(uri))
+                        RenameFileResult.RequiresUserConsent(pending.intentSender)
+                    } catch (_: Throwable) {
+                        RenameFileResult.Failed("Could not rename file")
+                    }
+                }
+                return@withContext RenameFileResult.Failed("Could not rename file")
             }
 
-            if (uri.scheme != "file" || uri.path == null) return@withContext null
-            val currentFile = File(uri.path!!)
-            if (!currentFile.exists()) return@withContext null
-
-            val ext = currentFile.extension.ifBlank { "m4a" }
-            val parent = currentFile.parentFile ?: return@withContext null
-            val parentCanonical = try {
-                parent.canonicalPath
+            // Non-MediaStore document / SAF URI
+            return@withContext try {
+                if (DocumentsContract.isDocumentUri(context, uri)) {
+                    val existingName = runCatching {
+                        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                    }.getOrNull()
+                    val ext = existingName?.substringAfterLast('.', "")?.takeIf { it.isNotBlank() }
+                    val targetDisplayName = if (ext != null) "$sanitized.$ext" else sanitized
+                    val renamedUri = DocumentsContract.renameDocument(resolver, uri, targetDisplayName)
+                    if (renamedUri != null) {
+                        RenameFileResult.Success(
+                            track.copy(
+                                id = stableUriId(renamedUri),
+                                title = sanitized,
+                                uri = renamedUri.toString()
+                            )
+                        )
+                    } else {
+                        RenameFileResult.Failed("Could not rename document")
+                    }
+                } else {
+                    RenameFileResult.Failed("Cannot rename this file")
+                }
             } catch (_: Throwable) {
-                return@withContext null
+                RenameFileResult.Failed("Could not rename file")
             }
-            var targetFile = File(parent, "$sanitized.$ext")
-            val initialCanonical = try {
+        }
+
+        if (uri.scheme != "file" || uri.path == null) {
+            return@withContext RenameFileResult.Failed("Unsupported file URI")
+        }
+        val currentFile = File(uri.path!!)
+        if (!currentFile.exists()) return@withContext RenameFileResult.Failed("File not found")
+
+        val ext = currentFile.extension.ifBlank { "m4a" }
+        val parent = currentFile.parentFile ?: return@withContext RenameFileResult.Failed("Invalid folder")
+        val parentCanonical = try {
+            parent.canonicalPath
+        } catch (_: Throwable) {
+            return@withContext RenameFileResult.Failed("Invalid folder")
+        }
+        var targetFile = File(parent, "$sanitized.$ext")
+        val initialCanonical = try {
+            targetFile.canonicalPath
+        } catch (_: Throwable) {
+            return@withContext RenameFileResult.Failed("Invalid file name")
+        }
+        if (!initialCanonical.startsWith(parentCanonical + File.separator)) {
+            return@withContext RenameFileResult.Failed("Invalid file name")
+        }
+        if (initialCanonical == currentFile.canonicalPath) return@withContext RenameFileResult.Success(track)
+        if (targetFile.exists()) {
+            targetFile = File(parent, "${sanitized}_${System.currentTimeMillis() % 10000}.$ext")
+            val collisionCanonical = try {
                 targetFile.canonicalPath
             } catch (_: Throwable) {
-                return@withContext null
+                return@withContext RenameFileResult.Failed("Invalid file name")
             }
-            if (!initialCanonical.startsWith(parentCanonical + File.separator)) {
-                return@withContext null
+            if (!collisionCanonical.startsWith(parentCanonical + File.separator)) {
+                return@withContext RenameFileResult.Failed("Invalid file name")
             }
-            if (initialCanonical == currentFile.canonicalPath) return@withContext track
-            if (targetFile.exists()) {
-                targetFile = File(parent, "${sanitized}_${System.currentTimeMillis() % 10000}.$ext")
-                val collisionCanonical = try {
-                    targetFile.canonicalPath
-                } catch (_: Throwable) {
-                    return@withContext null
-                }
-                if (!collisionCanonical.startsWith(parentCanonical + File.separator)) {
-                    return@withContext null
-                }
-            }
+        }
 
-            if (!currentFile.renameTo(targetFile)) return@withContext null
-            val newUri = Uri.fromFile(targetFile)
+        if (!currentFile.renameTo(targetFile)) return@withContext RenameFileResult.Failed("Could not rename file")
+        val newUri = Uri.fromFile(targetFile)
+        RenameFileResult.Success(
             track.copy(
                 id = if (track.isExported) "exp_${targetFile.name}" else stableUriId(newUri),
                 title = targetFile.nameWithoutExtension,
                 uri = newUri.toString(),
                 dateAddedSec = targetFile.lastModified() / 1000L
             )
+        )
+    }
+
+    private suspend fun scanAndGetMediaUri(oldPath: String, newPath: String): Uri? {
+        return withTimeoutOrNull(3500L) {
+            suspendCancellableCoroutine { cont ->
+                var resolved = false
+                val remaining = java.util.concurrent.atomic.AtomicInteger(2)
+                MediaScannerConnection.scanFile(
+                    context,
+                    arrayOf(oldPath, newPath),
+                    null
+                ) { path, scannedUri ->
+                    if (!resolved && path == newPath && scannedUri != null) {
+                        resolved = true
+                        if (cont.isActive) cont.resume(scannedUri)
+                    } else if (remaining.decrementAndGet() <= 0 && !resolved) {
+                        resolved = true
+                        if (cont.isActive) cont.resume(null)
+                    }
+                }
+            }
         }
+    }
 
     suspend fun deleteTrackFile(track: AudioTrackItem): DeleteFileResult = withContext(Dispatchers.IO) {
         val uri = try {

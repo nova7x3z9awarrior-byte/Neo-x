@@ -854,6 +854,9 @@ class PrivateVaultManager(
             }
         }
 
+        // Remove any previously cached plaintext preview image for the locked source video
+        VideoThumbCache.removeCached(context, sourceUri)
+
         val actualSize = if (plaintextWritten > 0L) plaintextWritten else if (sizeBytes > 0L) sizeBytes else encVideoFile.length()
 
         val entity = VaultVideoEntity(
@@ -1398,25 +1401,29 @@ class PrivateVaultManager(
         ) {
             val tempFile = decryptNxc2ToTempFile(encFile, item.id)
             if (tempFile != null) {
-                val ffmpegTempBmp = toSoftwareBitmap(
-                    VideoThumbCache.extractViaFfmpegFileNoCache(tempFile.absolutePath, 480, 270)
-                )
-                if (ffmpegTempBmp != null) {
-                    if (rawFrame != null && rawFrame !== ffmpegTempBmp) runCatching { rawFrame.recycle() }
-                    rawFrame = ffmpegTempBmp
-                } else if (rawFrame == null) {
-                    val retriever = MediaMetadataRetriever()
-                    val tempRet = try {
-                        retriever.setDataSource(tempFile.absolutePath)
-                        extractBestFrame(retriever)
-                    } catch (_: Exception) {
-                        null
-                    } finally {
-                        runCatching { retriever.release() }
+                try {
+                    val ffmpegTempBmp = toSoftwareBitmap(
+                        VideoThumbCache.extractViaFfmpegFileNoCache(tempFile.absolutePath, 480, 270)
+                    )
+                    if (ffmpegTempBmp != null) {
+                        if (rawFrame != null && rawFrame !== ffmpegTempBmp) runCatching { rawFrame.recycle() }
+                        rawFrame = ffmpegTempBmp
+                    } else if (rawFrame == null) {
+                        val retriever = MediaMetadataRetriever()
+                        val tempRet = try {
+                            retriever.setDataSource(tempFile.absolutePath)
+                            extractBestFrame(retriever)
+                        } catch (_: Exception) {
+                            null
+                        } finally {
+                            runCatching { retriever.release() }
+                        }
+                        val softTemp = toSoftwareBitmap(tempRet)
+                        if (tempRet != null && softTemp !== tempRet) runCatching { tempRet.recycle() }
+                        if (softTemp != null) rawFrame = softTemp
                     }
-                    val softTemp = toSoftwareBitmap(tempRet)
-                    if (tempRet != null && softTemp !== tempRet) runCatching { tempRet.recycle() }
-                    if (softTemp != null) rawFrame = softTemp
+                } finally {
+                    runCatching { tempFile.delete() }
                 }
             }
         }
@@ -1445,6 +1452,9 @@ class PrivateVaultManager(
                 return@runCatching null
             }
             frame to encThumbFile.absolutePath
+        }.onFailure {
+            runCatching { encThumbPart.delete() }
+            runCatching { frame.recycle() }
         }.getOrNull()
     }
 
@@ -1526,7 +1536,9 @@ class PrivateVaultManager(
 
         if (bmp == null || VideoThumbCache.isMostlyDarkFrame(bmp)) {
             VideoThumbCache.clearFailed(sourceUri)
-            val ffmpegBmp = toSoftwareBitmap(VideoThumbCache.extractViaFfmpeg(context, sourceUri, 480, 270))
+            val ffmpegBmp = toSoftwareBitmap(
+                VideoThumbCache.extractViaFfmpeg(context, sourceUri, 480, 270, allowCache = false)
+            )
             if (ffmpegBmp != null) {
                 if (bmp != null && bmp !== ffmpegBmp) runCatching { bmp.recycle() }
                 bmp = ffmpegBmp

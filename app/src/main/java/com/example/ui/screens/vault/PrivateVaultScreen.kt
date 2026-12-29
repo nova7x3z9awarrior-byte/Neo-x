@@ -187,6 +187,20 @@ fun PrivateVaultScreen(
     var autoPromptedBio by remember { mutableStateOf(false) }
     var isExiting by remember { mutableStateOf(false) }
 
+    LaunchedEffect(isVaultLocked, vaultVideos) {
+        if (isVaultLocked) {
+            selectedIds = emptySet()
+            confirmBulkDelete = false
+        } else if (selectedIds.isNotEmpty()) {
+            val validIds = vaultVideos.map { it.id }.toSet()
+            val pruned = selectedIds.intersect(validIds)
+            if (pruned.size != selectedIds.size) {
+                selectedIds = pruned
+                if (pruned.isEmpty()) confirmBulkDelete = false
+            }
+        }
+    }
+
     val exitVault: () -> Unit = {
         if (!isExiting) {
             isExiting = true
@@ -300,7 +314,7 @@ fun PrivateVaultScreen(
                         val allSelected = vaultVideos.isNotEmpty() && selectedIds.size == vaultVideos.size
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy((-6).dp)
+                            horizontalArrangement = Arrangement.spacedBy(0.dp)
                         ) {
                             IconButton(
                                 onClick = {

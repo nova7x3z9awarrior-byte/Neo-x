@@ -43,6 +43,7 @@ import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaFolderLockIcon
 import com.example.ui.theme.NexaSettingsGearIcon
 import com.example.ui.theme.NexaTheme
+import com.example.ui.theme.onAccentColor
 import com.example.utils.formatFileSize
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -456,6 +457,7 @@ fun MeScreen(
                     ) {
                         if (showWeeklyWatchTime && showMusicStats) {
                             val unselectedChipBg = if (palette.isDark) Color(0xFF1A1D21) else palette.pillBg
+                            val activeChipTextColor = onAccentColor(accentColor)
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -465,7 +467,7 @@ fun MeScreen(
                                     selected = !showingMusic,
                                     accentColor = accentColor,
                                     unselectedBg = unselectedChipBg,
-                                    selectedTextColor = if (palette.isDark) Color.Black else Color.White,
+                                    selectedTextColor = activeChipTextColor,
                                     unselectedTextColor = palette.inkSecondary,
                                     onClick = { selectedStatMode = 0 },
                                     testTag = "me_stats_mode_watch"
@@ -475,7 +477,7 @@ fun MeScreen(
                                     selected = showingMusic,
                                     accentColor = accentColor,
                                     unselectedBg = unselectedChipBg,
-                                    selectedTextColor = if (palette.isDark) Color.Black else Color.White,
+                                    selectedTextColor = activeChipTextColor,
                                     unselectedTextColor = palette.inkSecondary,
                                     onClick = { selectedStatMode = 1 },
                                     testTag = "me_stats_mode_music"

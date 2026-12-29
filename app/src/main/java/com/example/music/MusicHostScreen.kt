@@ -93,6 +93,7 @@ fun MusicHostScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val displayState by viewModel.libraryDisplayState.collectAsStateWithLifecycle()
     val pendingDeleteConsent by viewModel.pendingDeleteConsent.collectAsStateWithLifecycle()
+    val pendingRenameConsent by viewModel.pendingRenameConsent.collectAsStateWithLifecycle()
     var permissionsPrompted by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(speedChangerEnabled) {
@@ -182,6 +183,22 @@ fun MusicHostScreen(
             deleteConsentLauncher.launch(IntentSenderRequest.Builder(sender).build())
         } catch (_: Throwable) {
             viewModel.onDeleteConsentResult(false)
+        }
+    }
+
+    val renameConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onRenameConsentResult(result.resultCode == Activity.RESULT_OK)
+    }
+
+    LaunchedEffect(pendingRenameConsent) {
+        val sender = pendingRenameConsent ?: return@LaunchedEffect
+        onSuppressNextAutoLock()
+        try {
+            renameConsentLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        } catch (_: Throwable) {
+            viewModel.onRenameConsentResult(false)
         }
     }
 
