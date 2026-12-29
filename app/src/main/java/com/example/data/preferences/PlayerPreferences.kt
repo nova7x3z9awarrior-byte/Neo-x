@@ -129,7 +129,8 @@ data class PlayerSettings(
     val picSharpness: Int = 0,
     val showMusicTab: Boolean = false,
     val musicSpeedChangerEnabled: Boolean = false,
-    val musicPlayOverOtherMedia: Boolean = false
+    val musicPlayOverOtherMedia: Boolean = false,
+    val musicCrossfadeSeconds: Int = 0
 )
 
 class PlayerPreferencesRepository(private val context: Context) {
@@ -246,6 +247,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         val SHOW_MUSIC_TAB = booleanPreferencesKey("show_music_tab")
         val MUSIC_SPEED_CHANGER_ENABLED = booleanPreferencesKey("music_speed_changer_enabled")
         val MUSIC_PLAY_OVER_OTHER_MEDIA = booleanPreferencesKey("music_play_over_other_media")
+        val MUSIC_CROSSFADE_SECONDS = intPreferencesKey("music_crossfade_seconds")
     }
 
     val settingsFlow: Flow<PlayerSettings> = context.dataStore.data.map { prefs ->
@@ -366,7 +368,8 @@ class PlayerPreferencesRepository(private val context: Context) {
             picSharpness = (prefs[Keys.PIC_SHARPNESS] ?: 0).coerceIn(0, 100),
             showMusicTab = prefs[Keys.SHOW_MUSIC_TAB] ?: false,
             musicSpeedChangerEnabled = prefs[Keys.MUSIC_SPEED_CHANGER_ENABLED] ?: false,
-            musicPlayOverOtherMedia = prefs[Keys.MUSIC_PLAY_OVER_OTHER_MEDIA] ?: false
+            musicPlayOverOtherMedia = prefs[Keys.MUSIC_PLAY_OVER_OTHER_MEDIA] ?: false,
+            musicCrossfadeSeconds = (prefs[Keys.MUSIC_CROSSFADE_SECONDS] ?: 0).coerceIn(0, 10)
         )
     }
 
@@ -497,6 +500,7 @@ class PlayerPreferencesRepository(private val context: Context) {
     suspend fun setShowMusicTab(enabled: Boolean) = update { it[Keys.SHOW_MUSIC_TAB] = enabled }
     suspend fun setMusicSpeedChangerEnabled(enabled: Boolean) = update { it[Keys.MUSIC_SPEED_CHANGER_ENABLED] = enabled }
     suspend fun setMusicPlayOverOtherMedia(enabled: Boolean) = update { it[Keys.MUSIC_PLAY_OVER_OTHER_MEDIA] = enabled }
+    suspend fun setMusicCrossfadeSeconds(seconds: Int) = update { it[Keys.MUSIC_CROSSFADE_SECONDS] = seconds.coerceIn(0, 10) }
     suspend fun setDeinterlaceMode(mode: String) = update { it[Keys.DEINTERLACE_MODE] = mode }
     suspend fun setPictureFilters(
         brightness: Int,
@@ -723,6 +727,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         it[Keys.PIC_SHARPNESS] = 0
         it[Keys.SHOW_MUSIC_TAB] = false
         it[Keys.MUSIC_SPEED_CHANGER_ENABLED] = false
+        it[Keys.MUSIC_CROSSFADE_SECONDS] = 0
     }
 
     suspend fun getVaultCredentials(): Triple<String, String, Pair<String, String>> {

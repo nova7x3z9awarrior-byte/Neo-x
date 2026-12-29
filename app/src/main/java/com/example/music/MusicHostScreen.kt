@@ -12,44 +12,32 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -65,6 +53,7 @@ import com.example.music.data.AudioTrackItem
 import com.example.music.data.LibraryTab
 import com.example.music.data.PlaylistBackupManager
 import com.example.music.data.PlaylistItem
+import com.example.music.data.SmartPlaylistKind
 import com.example.music.ui.MusicPlayerViewModel
 import com.example.music.ui.screens.CreateOrPickPlaylistDialog
 import com.example.music.ui.screens.DeleteConfirmDialog
@@ -86,7 +75,6 @@ import com.example.music.ui.screens.fractionToPitch
 import com.example.music.ui.screens.fractionToTempo
 import com.example.music.ui.theme.BgMain
 import com.example.music.ui.theme.MusicSpeedTheme
-import kotlinx.coroutines.launch
 import java.io.File
 
 @Composable
@@ -95,10 +83,8 @@ fun MusicHostScreen(
     hostAccent: Color,
     speedChangerEnabled: Boolean,
     isActiveTab: Boolean,
+    isFullPlayerOpen: Boolean = false,
     onOpenMusicSettings: () -> Unit,
-    onFullPlayerExpandedChange: (Boolean) -> Unit,
-    openFullPlayerTrigger: Boolean = false,
-    onFullPlayerTriggerConsumed: () -> Unit = {},
     onSuppressNextAutoLock: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -107,8 +93,6 @@ fun MusicHostScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val displayState by viewModel.libraryDisplayState.collectAsStateWithLifecycle()
     val pendingDeleteConsent by viewModel.pendingDeleteConsent.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-    val smoothEaseOut = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
     var permissionsPrompted by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(speedChangerEnabled) {
@@ -301,12 +285,9 @@ fun MusicHostScreen(
         }
     }
 
-    var queueSheetOpen by rememberSaveable { mutableStateOf(false) }
     var equalizerSheetOpen by rememberSaveable { mutableStateOf(false) }
-    var sleepTimerDialogOpen by rememberSaveable { mutableStateOf(false) }
     var hiddenTracksDialogOpen by rememberSaveable { mutableStateOf(false) }
     var createPlaylistDialogOpen by rememberSaveable { mutableStateOf(false) }
-    var saveQueueDialogOpen by rememberSaveable { mutableStateOf(false) }
     var optionsTrackId by rememberSaveable { mutableStateOf<String?>(null) }
     var optionsSourceList by remember { mutableStateOf<List<AudioTrackItem>>(emptyList()) }
     var infoTrackId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -317,7 +298,6 @@ fun MusicHostScreen(
     var renamePlaylistTargetId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteTrackConfirmId by rememberSaveable { mutableStateOf<String?>(null) }
     var deletePlaylistConfirmId by rememberSaveable { mutableStateOf<String?>(null) }
-    var numericInputModeName by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun findTrackById(id: String?): AudioTrackItem? {
         if (id.isNullOrBlank()) return null
@@ -339,87 +319,37 @@ fun MusicHostScreen(
     val renamePlaylistTarget = findPlaylistById(renamePlaylistTargetId)
     val deleteTrackConfirm = findTrackById(deleteTrackConfirmId)
     val deletePlaylistConfirm = findPlaylistById(deletePlaylistConfirmId)
-    val numericInputMode = numericInputModeName?.let { name ->
-        runCatching { NumericDspInputMode.valueOf(name) }.getOrNull()
-    }
 
-    var isPlayerExpandedState by rememberSaveable { mutableStateOf(false) }
-    val playerExpansion = remember { Animatable(if (isPlayerExpandedState) 1f else 0f) }
-    val showFullPlayer by remember { derivedStateOf { playerExpansion.value > 0.005f || isPlayerExpandedState } }
-
-    LaunchedEffect(showFullPlayer) {
-        onFullPlayerExpandedChange(showFullPlayer)
-    }
-
-    DisposableEffect(Unit) {
-        onDispose { onFullPlayerExpandedChange(false) }
-    }
-
-    fun openPlayerAnimated() {
-        isPlayerExpandedState = true
-        scope.launch {
-            playerExpansion.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 320, easing = smoothEaseOut)
-            )
-        }
-    }
-
-    fun closePlayerAnimated() {
-        isPlayerExpandedState = false
-        scope.launch {
-            playerExpansion.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(durationMillis = 270, easing = smoothEaseOut)
-            )
-        }
-    }
-
-    LaunchedEffect(openFullPlayerTrigger) {
-        if (openFullPlayerTrigger) {
-            onFullPlayerTriggerConsumed()
-            if (state.currentTrack != null || state.allTracks.isNotEmpty()) {
-                openPlayerAnimated()
-            }
-        }
-    }
-
-    val hasAnyOverlay = queueSheetOpen || equalizerSheetOpen ||
-        sleepTimerDialogOpen || hiddenTracksDialogOpen ||
+    val hasAnyOverlay = equalizerSheetOpen ||
+        hiddenTracksDialogOpen ||
         optionsTrack != null || infoTrack != null ||
-        playlistDialogTrack != null || createPlaylistDialogOpen || saveQueueDialogOpen ||
+        playlistDialogTrack != null || createPlaylistDialogOpen || batchPlaylistTargetIds.isNotEmpty() ||
         exportTargetTrack != null || renameTargetTrack != null ||
         renamePlaylistTarget != null ||
         deleteTrackConfirm != null || deletePlaylistConfirm != null ||
-        numericInputMode != null ||
-        isPlayerExpandedState ||
         state.searchVisible ||
         state.selectedGroupFilter != null ||
         state.selectedPlaylistId != null
 
-    BackHandler(enabled = isActiveTab && hasAnyOverlay) {
+    BackHandler(enabled = isActiveTab && !isFullPlayerOpen && hasAnyOverlay) {
         when {
             exportTargetTrack != null -> {
                 if (state.isExporting) viewModel.cancelExport()
                 exportTargetTrackId = null
             }
-            numericInputMode != null -> numericInputModeName = null
             renamePlaylistTarget != null -> renamePlaylistTargetId = null
             renameTargetTrack != null -> renameTargetTrackId = null
             deleteTrackConfirm != null -> deleteTrackConfirmId = null
             deletePlaylistConfirm != null -> deletePlaylistConfirmId = null
             infoTrack != null -> infoTrackId = null
             hiddenTracksDialogOpen -> hiddenTracksDialogOpen = false
-            sleepTimerDialogOpen -> sleepTimerDialogOpen = false
             equalizerSheetOpen -> equalizerSheetOpen = false
-            saveQueueDialogOpen -> saveQueueDialogOpen = false
-            playlistDialogTrack != null || createPlaylistDialogOpen -> {
+            playlistDialogTrack != null || createPlaylistDialogOpen || batchPlaylistTargetIds.isNotEmpty() -> {
                 playlistDialogTrackId = null
+                batchPlaylistTargetIds = emptyList()
                 createPlaylistDialogOpen = false
             }
             optionsTrack != null -> optionsTrackId = null
-            queueSheetOpen -> queueSheetOpen = false
-            isPlayerExpandedState -> closePlayerAnimated()
             state.searchVisible -> viewModel.toggleSearchVisible()
             state.selectedPlaylistId != null -> viewModel.selectPlaylist(null)
             state.selectedGroupFilter != null -> viewModel.selectGroupFilter(null)
@@ -439,8 +369,6 @@ fun MusicHostScreen(
                     .widthIn(max = 600.dp)
                     .background(BgMain)
             ) {
-                val density = LocalDensity.current
-                val containerHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
 
                 // Layer 1: Music Library Screen
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -506,169 +434,13 @@ fun MusicHostScreen(
                             if (!launched) {
                                 viewModel.showError("Unable to share this audio file")
                             }
-                        }
-                    )
-                }
-
-                // Layer 2: Full Music Player Sheet (Bidirectional split expand/collapse from mini player bounds)
-                if (showFullPlayer) {
-                    val navBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
-                    val bottomBarReservePx = with(density) { (61.dp + 8.dp).toPx() } + navBottomPx
-                    val miniHeightPx = with(density) { 68.dp.toPx() }
-                    val anchorBottomPx = (containerHeightPx - bottomBarReservePx).coerceIn(miniHeightPx, containerHeightPx)
-                    val anchorTopPx = (anchorBottomPx - miniHeightPx).coerceAtLeast(0f)
-                    val sideInsetPx = with(density) { 10.dp.toPx() }
-                    val capsuleRadiusPx = with(density) { 16.dp.toPx() }
-                    val anchorCenterFrac = (((anchorTopPx + anchorBottomPx) * 0.5f) / containerHeightPx).coerceIn(0.1f, 0.95f)
-                    val popoverBorderColor = com.example.ui.theme.NexaTheme.colors.borderPopover
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                val progress = playerExpansion.value.coerceIn(0f, 1f)
-                                val top = lerp(anchorTopPx, 0f, progress)
-                                val bottom = lerp(anchorBottomPx, size.height, progress)
-                                val insetX = lerp(sideInsetPx, 0f, progress)
-                                val corner = lerp(capsuleRadiusPx, 0f, progress)
-                                clip = true
-                                shape = GenericShape { layerSize, _ ->
-                                    addRoundRect(
-                                        RoundRect(
-                                            left = insetX,
-                                            top = top,
-                                            right = (layerSize.width - insetX).coerceAtLeast(insetX + 1f),
-                                            bottom = bottom.coerceAtLeast(top + 1f),
-                                            cornerRadius = CornerRadius(corner, corner)
-                                        )
-                                    )
-                                }
-                                transformOrigin = TransformOrigin(0.5f, anchorCenterFrac)
-                                scaleX = lerp(0.95f, 1f, progress)
-                                scaleY = lerp(0.92f, 1f, progress)
-                                alpha = (progress * 3.4f).coerceIn(0f, 1f)
-                            }
-                            .drawWithContent {
-                                drawContent()
-                                val progress = playerExpansion.value.coerceIn(0f, 1f)
-                                val borderAlpha = ((1f - progress) * 0.9f).coerceIn(0f, 1f)
-                                if (borderAlpha > 0.02f) {
-                                    val top = lerp(anchorTopPx, 0f, progress)
-                                    val bottom = lerp(anchorBottomPx, size.height, progress)
-                                    val insetX = lerp(sideInsetPx, 0f, progress)
-                                    val corner = lerp(capsuleRadiusPx, 0f, progress)
-                                    val rectW = (size.width - insetX * 2f).coerceAtLeast(1f)
-                                    val rectH = (bottom - top).coerceAtLeast(1f)
-                                    drawRoundRect(
-                                        color = popoverBorderColor.copy(alpha = borderAlpha),
-                                        topLeft = Offset(insetX, top),
-                                        size = Size(rectW, rectH),
-                                        cornerRadius = CornerRadius(corner, corner),
-                                        style = Stroke(width = 0.75.dp.toPx())
-                                    )
-                                }
-                            }
-                    ) {
-                        FullPlayerScreen(
-                            state = state,
-                            progressFlow = viewModel.progressState,
-                            speedChangerEnabled = speedChangerEnabled,
-                            onCollapseClick = { closePlayerAnimated() },
-                            onHeaderDragDownDelta = { dragDownPx ->
-                                scope.launch {
-                                    val dragRange = anchorTopPx.coerceAtLeast(containerHeightPx * 0.45f)
-                                    val next = (1f - (dragDownPx / dragRange)).coerceIn(0f, 1f)
-                                    playerExpansion.snapTo(next)
-                                }
-                            },
-                            onHeaderDragDownEnd = { shouldCollapse ->
-                                if (shouldCollapse || playerExpansion.value < 0.82f) {
-                                    closePlayerAnimated()
-                                } else {
-                                    openPlayerAnimated()
-                                }
-                            },
-                            onLoadAudioClick = {
-                                onSuppressNextAutoLock()
-                                audioPickerLauncher.launch(arrayOf("audio/*"))
-                            },
-                            onExportCurrentTrack = {
-                                state.currentTrack?.let { exportTargetTrackId = it.id }
-                            },
-                            onOpenQueueSheet = { queueSheetOpen = true },
-                            onOpenEqualizerSheet = { equalizerSheetOpen = true },
-                            onOpenSleepTimerDialog = { sleepTimerDialogOpen = true },
-                            onOpenSettingsSheet = onOpenMusicSettings,
-                            onToggleLinkTempoPitch = { viewModel.toggleLinkTempoAndPitch() },
-                            onTempoFractionChange = { frac ->
-                                viewModel.setTempoPercent(fractionToTempo(frac))
-                            },
-                            onTempoStep = { delta -> viewModel.stepTempo(delta) },
-                            onTempoReset = { viewModel.resetTempo() },
-                            onOpenTempoInput = { numericInputModeName = NumericDspInputMode.TEMPO.name },
-                            onPitchFractionChange = { frac ->
-                                viewModel.setPitchSemitones(fractionToPitch(frac))
-                            },
-                            onPitchStep = { sign -> viewModel.stepPitch(sign) },
-                            onPitchReset = { viewModel.resetPitch() },
-                            onOpenPitchInput = { numericInputModeName = NumericDspInputMode.PITCH.name },
-                            onToggleReverb = { viewModel.toggleReverb() },
-                            onSelectReverbPreset = { preset -> viewModel.selectReverbPreset(preset) },
-                            onReverbWetMixChange = { wet -> viewModel.setReverbWetMix(wet) },
-                            onReverbDryMixChange = { dry -> viewModel.setReverbDryMix(dry) },
-                            onReverbRoomSizeChange = { room -> viewModel.setReverbRoomSize(room) },
-                            onApplyQuickPreset = { preset -> viewModel.applyQuickEffectPreset(preset) },
-                            onResetReverb = { viewModel.resetReverb() },
-                            onResetAllEffects = { viewModel.resetAllEffects() },
-                            onShareCurrentTrack = {
-                                state.currentTrack?.let { current ->
-                                    val launched = shareAudioTrack(context, current)
-                                    if (!launched) {
-                                        viewModel.showError("Unable to share this audio file")
-                                    }
-                                }
-                            },
-                            onShowCurrentInfo = {
-                                state.currentTrack?.let { infoTrackId = it.id }
-                            },
-                            onSeekToMs = { viewModel.seekTo(it) },
-                            onTogglePlayPause = { viewModel.togglePlayPause() },
-                            onCycleRepeat = { viewModel.cycleRepeatMode() },
-                            onPreviousTrack = { viewModel.skipToPrevious() },
-                            onNextTrack = { viewModel.skipToNext() },
-                            onRewindStep = { viewModel.seekRelative(-state.seekStepSeconds) },
-                            onForwardStep = { viewModel.seekRelative(state.seekStepSeconds) },
-                            onToggleShuffle = { viewModel.toggleShuffle() },
-                            isCurrentFavorite = state.currentTrack?.let { state.isFavorite(it.id) } == true,
-                            onToggleFavoriteCurrent = {
-                                state.currentTrack?.let { viewModel.toggleFavorite(it) }
-                            },
-                            onAddCurrentToPlaylist = {
-                                state.currentTrack?.let { playlistDialogTrackId = it.id }
-                            }
-                        )
-                    }
-                }
-
-                // Layer 3: Bottom Sheets & Dialogs
-                if (queueSheetOpen) {
-                    QueueBottomSheet(
-                        state = state,
-                        onSelectQueueIndex = { idx -> viewModel.jumpToQueueIndex(idx) },
-                        onMoveQueueItem = { from, to -> viewModel.moveQueueItem(from, to) },
-                        onMoveShuffleItem = { fromDisplay, toDisplay -> viewModel.moveShuffleQueueItem(fromDisplay, toDisplay) },
-                        onRemoveQueueIndex = { idx -> viewModel.removeFromQueue(idx) },
-                        onClearQueue = { viewModel.clearQueue() },
-                        onSaveAsPlaylist = { saveQueueDialogOpen = true },
-                        onLoadAudioClick = {
-                            queueSheetOpen = false
-                            onSuppressNextAutoLock()
-                            audioPickerLauncher.launch(arrayOf("audio/*"))
                         },
-                        onDismiss = { queueSheetOpen = false }
+                        onShowTrackInfoSingle = { track -> infoTrackId = track.id },
+                        onPlayNextSingle = { track -> viewModel.enqueuePlayNext(track) }
                     )
                 }
 
+                // Layer 2: Library Bottom Sheets & Dialogs
                 if (equalizerSheetOpen) {
                     EqualizerBottomSheet(
                         settings = state.equalizer,
@@ -677,15 +449,6 @@ fun MusicHostScreen(
                         onSelectPreset = { viewModel.selectEqPreset(it) },
                         onReset = { viewModel.resetEqualizer() },
                         onDismiss = { equalizerSheetOpen = false }
-                    )
-                }
-
-                if (sleepTimerDialogOpen) {
-                    SleepTimerDialog(
-                        remainingSec = state.sleepTimerRemainingSec,
-                        selectedMinutes = state.sleepTimerSelectedMinutes,
-                        onSelectMinutes = { viewModel.setSleepTimerMinutes(it) },
-                        onDismiss = { sleepTimerDialogOpen = false }
                     )
                 }
 
@@ -700,7 +463,10 @@ fun MusicHostScreen(
 
                 val currentOptionsTrack = optionsTrack
                 if (currentOptionsTrack != null) {
-                    val activePlaylistId = if (state.activeTab == LibraryTab.PLAYLISTS) state.selectedPlaylistId else null
+                    val isSmartPlaylistActive = SmartPlaylistKind.fromId(state.selectedPlaylistId) != null
+                    val activePlaylistId = if (state.activeTab == LibraryTab.PLAYLISTS && !isSmartPlaylistActive) {
+                        state.selectedPlaylistId
+                    } else null
                     val canRemoveFromList = activePlaylistId != null || currentOptionsTrack.isImported
                     val canRenameFile = currentOptionsTrack.isExported ||
                         currentOptionsTrack.uri.startsWith("file://") ||
@@ -823,16 +589,6 @@ fun MusicHostScreen(
                     )
                 }
 
-                if (saveQueueDialogOpen) {
-                    RenameTrackDialog(
-                        title = "Save Queue as Playlist",
-                        currentTitle = "",
-                        placeholder = "Playlist name...",
-                        onConfirmRename = { name -> viewModel.saveQueueAsPlaylist(name) },
-                        onDismiss = { saveQueueDialogOpen = false }
-                    )
-                }
-
                 val currentInfoTrack = infoTrack
                 if (currentInfoTrack != null) {
                     TrackInfoDialog(
@@ -915,49 +671,15 @@ fun MusicHostScreen(
                     )
                 }
 
-                val activeNumericMode = numericInputMode
-                if (activeNumericMode != null) {
-                    NumericDspInputDialog(
-                        mode = activeNumericMode,
-                        currentValue = if (activeNumericMode == NumericDspInputMode.TEMPO) {
-                            state.tempoPercent
-                        } else {
-                            state.pitchSemitones
-                        },
-                        onApply = { entered ->
-                            if (activeNumericMode == NumericDspInputMode.TEMPO) {
-                                viewModel.setTempoPercent(entered)
-                            } else {
-                                viewModel.setPitchSemitones(entered)
-                            }
-                        },
-                        onReset = {
-                            if (activeNumericMode == NumericDspInputMode.TEMPO) {
-                                viewModel.resetTempo()
-                            } else {
-                                viewModel.resetPitch()
-                            }
-                        },
-                        onDismiss = { numericInputModeName = null }
-                    )
-                }
-
-                val bannerMsg = state.toastMessage
+                val bannerMsg = if (!isFullPlayerOpen) state.toastMessage else null
                 AnimatedVisibility(
                     visible = bannerMsg != null,
                     enter = fadeIn(animationSpec = tween(durationMillis = 160)),
                     exit = fadeOut(animationSpec = tween(durationMillis = 160)),
-                    modifier = if (showFullPlayer) {
-                        Modifier
-                            .align(Alignment.TopCenter)
-                            .statusBarsPadding()
-                            .padding(top = 56.dp)
-                    } else {
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .navigationBarsPadding()
-                            .padding(bottom = 86.dp)
-                    }
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 16.dp)
                 ) {
                     if (bannerMsg != null) {
                         FloatingToastBanner(
@@ -966,6 +688,357 @@ fun MusicHostScreen(
                             onDismiss = { viewModel.dismissToast() }
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MusicFullPlayerOverlay(
+    viewModel: MusicPlayerViewModel,
+    hostAccent: Color,
+    speedChangerEnabled: Boolean,
+    expansionProgress: Float,
+    isExpanded: Boolean,
+    onDragProgress: (Float) -> Unit,
+    onDragEnd: (Boolean) -> Unit,
+    onCollapseRequested: () -> Unit,
+    onOpenMusicSettings: () -> Unit,
+    onSuppressNextAutoLock: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val displayState by viewModel.libraryDisplayState.collectAsStateWithLifecycle()
+
+    var queueSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var equalizerSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var sleepTimerDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var saveQueueDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var saveCustomMixDialogOpen by rememberSaveable { mutableStateOf(false) }
+    var infoTrackId by rememberSaveable { mutableStateOf<String?>(null) }
+    var playlistDialogTrackId by rememberSaveable { mutableStateOf<String?>(null) }
+    var exportTargetTrackId by rememberSaveable { mutableStateOf<String?>(null) }
+    var numericInputModeName by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val audioPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.importAudioUris(uris)
+        }
+    }
+
+    fun findTrackById(id: String?): AudioTrackItem? {
+        if (id.isNullOrBlank()) return null
+        return state.allTracks.firstOrNull { it.id == id }
+            ?: state.queue.firstOrNull { it.id == id }
+            ?: if (state.currentTrack?.id == id) state.currentTrack else null
+    }
+
+    val infoTrack = findTrackById(infoTrackId)
+    val playlistDialogTrack = findTrackById(playlistDialogTrackId)
+    val exportTargetTrack = findTrackById(exportTargetTrackId)
+    val numericInputMode = numericInputModeName?.let { name ->
+        runCatching { NumericDspInputMode.valueOf(name) }.getOrNull()
+    }
+
+    val clampedProgress = expansionProgress.coerceIn(0f, 1f)
+    val isOverlayVisible = isExpanded || clampedProgress > 0.005f
+
+    LaunchedEffect(state.currentTrack, isExpanded) {
+        if (state.currentTrack == null && isExpanded) {
+            onCollapseRequested()
+        }
+    }
+
+    val hasAnySubOverlay = queueSheetOpen || equalizerSheetOpen || sleepTimerDialogOpen ||
+        saveQueueDialogOpen || saveCustomMixDialogOpen || infoTrack != null || playlistDialogTrack != null ||
+        exportTargetTrack != null || numericInputMode != null
+
+    BackHandler(enabled = isOverlayVisible || hasAnySubOverlay) {
+        when {
+            exportTargetTrack != null -> {
+                if (state.isExporting) viewModel.cancelExport()
+                exportTargetTrackId = null
+            }
+            numericInputMode != null -> numericInputModeName = null
+            saveCustomMixDialogOpen -> saveCustomMixDialogOpen = false
+            saveQueueDialogOpen -> saveQueueDialogOpen = false
+            infoTrack != null -> infoTrackId = null
+            sleepTimerDialogOpen -> sleepTimerDialogOpen = false
+            equalizerSheetOpen -> equalizerSheetOpen = false
+            playlistDialogTrack != null -> playlistDialogTrackId = null
+            queueSheetOpen -> queueSheetOpen = false
+            else -> onCollapseRequested()
+        }
+    }
+
+    if (!isOverlayVisible && !hasAnySubOverlay) return
+
+    MusicSpeedTheme(hostAccent = hostAccent) {
+        BoxWithConstraints(
+            modifier = modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            val density = LocalDensity.current
+            val containerHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
+
+            if (clampedProgress > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.42f * clampedProgress))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {}
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 600.dp)
+                        .graphicsLayer {
+                            translationY = (1f - clampedProgress) * size.height
+                            val topRadius = lerp(24.dp.toPx(), 0f, clampedProgress)
+                            if (topRadius > 0.5f) {
+                                clip = true
+                                shape = RoundedCornerShape(topStart = topRadius, topEnd = topRadius)
+                            }
+                        }
+                ) {
+                    FullPlayerScreen(
+                        state = state,
+                        progressFlow = viewModel.progressState,
+                        speedChangerEnabled = speedChangerEnabled,
+                        onCollapseClick = onCollapseRequested,
+                        onHeaderDragDownDelta = { dragDownPx ->
+                            val dragRange = (containerHeightPx * 0.55f).coerceAtLeast(1f)
+                            onDragProgress((1f - (dragDownPx / dragRange)).coerceIn(0f, 1f))
+                        },
+                        onHeaderDragDownEnd = { shouldCollapse ->
+                            onDragEnd(shouldCollapse || clampedProgress < 0.80f)
+                        },
+                        onLoadAudioClick = {
+                            onSuppressNextAutoLock()
+                            audioPickerLauncher.launch(arrayOf("audio/*"))
+                        },
+                        onExportCurrentTrack = {
+                            state.currentTrack?.let { exportTargetTrackId = it.id }
+                        },
+                        onOpenQueueSheet = { queueSheetOpen = true },
+                        onOpenEqualizerSheet = { equalizerSheetOpen = true },
+                        onOpenSleepTimerDialog = { sleepTimerDialogOpen = true },
+                        onOpenSettingsSheet = onOpenMusicSettings,
+                        onToggleLinkTempoPitch = { viewModel.toggleLinkTempoAndPitch() },
+                        onTempoFractionChange = { frac ->
+                            viewModel.setTempoPercent(fractionToTempo(frac))
+                        },
+                        onTempoStep = { delta -> viewModel.stepTempo(delta) },
+                        onTempoReset = { viewModel.resetTempo() },
+                        onOpenTempoInput = { numericInputModeName = NumericDspInputMode.TEMPO.name },
+                        onPitchFractionChange = { frac ->
+                            viewModel.setPitchSemitones(fractionToPitch(frac))
+                        },
+                        onPitchStep = { sign -> viewModel.stepPitch(sign) },
+                        onPitchReset = { viewModel.resetPitch() },
+                        onOpenPitchInput = { numericInputModeName = NumericDspInputMode.PITCH.name },
+                        onToggleReverb = { viewModel.toggleReverb() },
+                        onSelectReverbPreset = { preset -> viewModel.selectReverbPreset(preset) },
+                        onReverbWetMixChange = { wet -> viewModel.setReverbWetMix(wet) },
+                        onReverbDryMixChange = { dry -> viewModel.setReverbDryMix(dry) },
+                        onReverbRoomSizeChange = { room -> viewModel.setReverbRoomSize(room) },
+                        onApplyQuickPreset = { preset -> viewModel.applyQuickEffectPreset(preset) },
+                        onResetReverb = { viewModel.resetReverb() },
+                        onResetAllEffects = { viewModel.resetAllEffects() },
+                        onSaveCustomMixClick = { saveCustomMixDialogOpen = true },
+                        onApplyCustomMixPreset = { viewModel.applyCustomMixPreset(it) },
+                        onDeleteCustomMixPreset = { viewModel.deleteCustomMixPreset(it) },
+                        onShareCurrentTrack = {
+                            state.currentTrack?.let { current ->
+                                val launched = shareAudioTrack(context, current)
+                                if (!launched) {
+                                    viewModel.showError("Unable to share this audio file")
+                                }
+                            }
+                        },
+                        onShowCurrentInfo = {
+                            state.currentTrack?.let { infoTrackId = it.id }
+                        },
+                        onSeekToMs = { viewModel.seekTo(it) },
+                        onTogglePlayPause = { viewModel.togglePlayPause() },
+                        onCycleRepeat = { viewModel.cycleRepeatMode() },
+                        onPreviousTrack = { viewModel.skipToPrevious() },
+                        onNextTrack = { viewModel.skipToNext() },
+                        onRewindStep = { viewModel.seekRelative(-state.seekStepSeconds) },
+                        onForwardStep = { viewModel.seekRelative(state.seekStepSeconds) },
+                        onToggleShuffle = { viewModel.toggleShuffle() },
+                        isCurrentFavorite = state.currentTrack?.let { state.isFavorite(it.id) } == true,
+                        onToggleFavoriteCurrent = {
+                            state.currentTrack?.let { viewModel.toggleFavorite(it) }
+                        },
+                        onAddCurrentToPlaylist = {
+                            state.currentTrack?.let { playlistDialogTrackId = it.id }
+                        }
+                    )
+                }
+            }
+
+            if (queueSheetOpen) {
+                QueueBottomSheet(
+                    state = state,
+                    onSelectQueueIndex = { idx -> viewModel.jumpToQueueIndex(idx) },
+                    onMoveQueueItem = { from, to -> viewModel.moveQueueItem(from, to) },
+                    onMoveShuffleItem = { fromDisplay, toDisplay -> viewModel.moveShuffleQueueItem(fromDisplay, toDisplay) },
+                    onRemoveQueueIndex = { idx -> viewModel.removeFromQueue(idx) },
+                    onClearQueue = { viewModel.clearQueue() },
+                    onSaveAsPlaylist = { saveQueueDialogOpen = true },
+                    onLoadAudioClick = {
+                        queueSheetOpen = false
+                        onSuppressNextAutoLock()
+                        audioPickerLauncher.launch(arrayOf("audio/*"))
+                    },
+                    onDismiss = { queueSheetOpen = false }
+                )
+            }
+
+            if (equalizerSheetOpen) {
+                EqualizerBottomSheet(
+                    settings = state.equalizer,
+                    trackThicknessDp = state.sliderThicknessDp,
+                    onUpdateSettings = { viewModel.updateEqualizer(it) },
+                    onSelectPreset = { viewModel.selectEqPreset(it) },
+                    onReset = { viewModel.resetEqualizer() },
+                    onDismiss = { equalizerSheetOpen = false }
+                )
+            }
+
+            if (sleepTimerDialogOpen) {
+                SleepTimerDialog(
+                    remainingSec = state.sleepTimerRemainingSec,
+                    selectedMinutes = state.sleepTimerSelectedMinutes,
+                    onSelectMinutes = { viewModel.setSleepTimerMinutes(it) },
+                    onDismiss = { sleepTimerDialogOpen = false }
+                )
+            }
+
+            val dialogTrack = playlistDialogTrack
+            if (dialogTrack != null) {
+                CreateOrPickPlaylistDialog(
+                    playlistSummaries = displayState.playlistSummaries,
+                    targetTrack = dialogTrack,
+                    onSelectPlaylist = { pl -> viewModel.toggleTrackInPlaylist(pl.id, dialogTrack) },
+                    onCreatePlaylist = { name -> viewModel.createPlaylist(name, dialogTrack) },
+                    onDismiss = { playlistDialogTrackId = null }
+                )
+            }
+
+            if (saveQueueDialogOpen) {
+                RenameTrackDialog(
+                    title = "Save Queue as Playlist",
+                    currentTitle = "",
+                    placeholder = "Playlist name...",
+                    onConfirmRename = { name -> viewModel.saveQueueAsPlaylist(name) },
+                    onDismiss = { saveQueueDialogOpen = false }
+                )
+            }
+
+            if (saveCustomMixDialogOpen) {
+                RenameTrackDialog(
+                    title = "Save Sound Mix",
+                    currentTitle = "",
+                    placeholder = "e.g. Night Bass, Slowed Warm...",
+                    onConfirmRename = { name -> viewModel.saveCustomMixPreset(name) },
+                    onDismiss = { saveCustomMixDialogOpen = false }
+                )
+            }
+
+            val currentInfoTrack = infoTrack
+            if (currentInfoTrack != null) {
+                TrackInfoDialog(
+                    track = currentInfoTrack,
+                    onDismiss = { infoTrackId = null }
+                )
+            }
+
+            val activeExportTrack = exportTargetTrack
+            if (activeExportTrack != null) {
+                val exportDsp = remember(
+                    activeExportTrack.id,
+                    state.currentTrack?.id,
+                    state.rememberPerTrackEffects,
+                    state.tempoPercent,
+                    state.pitchSemitones,
+                    state.reverbEnabled,
+                    state.reverbPreset,
+                    state.reverbWetMix,
+                    state.reverbDryMix,
+                    state.reverbRoomSize,
+                    state.preserveFormants,
+                    state.equalizer
+                ) {
+                    viewModel.resolveEffectiveDspForTrack(activeExportTrack)
+                }
+                ExportAudioDialog(
+                    track = activeExportTrack,
+                    tempoPercent = exportDsp.tempoPercent,
+                    pitchSemitones = exportDsp.pitchSemitones,
+                    reverbEnabled = exportDsp.reverbEnabled,
+                    reverbPreset = exportDsp.reverbPreset,
+                    equalizerEnabled = exportDsp.equalizer.enabled,
+                    isExporting = state.isExporting,
+                    exportProgress = state.exportProgress,
+                    onStartExport = { fmt -> viewModel.startExport(activeExportTrack, fmt) },
+                    onCancelExport = { viewModel.cancelExport() },
+                    onDismiss = { exportTargetTrackId = null }
+                )
+            }
+
+            val activeNumericMode = numericInputMode
+            if (activeNumericMode != null) {
+                NumericDspInputDialog(
+                    mode = activeNumericMode,
+                    currentValue = if (activeNumericMode == NumericDspInputMode.TEMPO) {
+                        state.tempoPercent
+                    } else {
+                        state.pitchSemitones
+                    },
+                    onApply = { entered ->
+                        if (activeNumericMode == NumericDspInputMode.TEMPO) {
+                            viewModel.setTempoPercent(entered)
+                        } else {
+                            viewModel.setPitchSemitones(entered)
+                        }
+                    },
+                    onReset = {
+                        if (activeNumericMode == NumericDspInputMode.TEMPO) {
+                            viewModel.resetTempo()
+                        } else {
+                            viewModel.resetPitch()
+                        }
+                    },
+                    onDismiss = { numericInputModeName = null }
+                )
+            }
+
+            val bannerMsg = state.toastMessage
+            AnimatedVisibility(
+                visible = bannerMsg != null,
+                enter = fadeIn(animationSpec = tween(durationMillis = 160)),
+                exit = fadeOut(animationSpec = tween(durationMillis = 160)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 56.dp)
+            ) {
+                if (bannerMsg != null) {
+                    FloatingToastBanner(
+                        message = bannerMsg,
+                        isError = state.toastIsError,
+                        onDismiss = { viewModel.dismissToast() }
+                    )
                 }
             }
         }

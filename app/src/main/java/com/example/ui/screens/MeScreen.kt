@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.VideoEntity
+import com.example.music.data.AudioTrackItem
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaFolderLockIcon
 import com.example.ui.theme.NexaSettingsGearIcon
@@ -83,10 +83,12 @@ fun MeScreen(
     accentColor: Color,
     onOpenVault: () -> Unit,
     onOpenSettings: () -> Unit,
+    musicTracks: List<AudioTrackItem> = emptyList(),
+    dailyMusicMinutes: Map<String, Int> = emptyMap(),
+    showMusicStats: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val palette = NexaTheme.colors
-    val cardBorderColor = if (palette.isDark) Color(0xFF23262C) else palette.borderPopover
     val labelMuted = if (palette.isDark) Color(0xFF8E959E) else palette.inkSecondary
     val legendMuted = if (palette.isDark) Color(0xFF9EA6B0) else palette.inkSecondary
 
@@ -169,13 +171,49 @@ fun MeScreen(
     val maxDayMinutes = remember(weekDays) {
         weekDays.maxOfOrNull { it.minutes }?.coerceAtLeast(1) ?: 1
     }
-    val deltaText = remember(activeDay, weekAverageMinutes) {
+        val deltaText = remember(activeDay, weekAverageMinutes) {
         if (weekAverageMinutes <= 0.0) {
             if (selectedDayIndex == 6) "Today" else "0m"
         } else {
             val pct = (((activeDay.minutes - weekAverageMinutes) / weekAverageMinutes) * 100.0).roundToInt()
             if (pct >= 0) "+$pct%" else "$pct%"
         }
+    }
+
+    val musicWeekDays = remember(dailyMusicMinutes) {
+        val keyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val dayFmt = SimpleDateFormat("EEEEE", Locale.US)
+        val cal = Calendar.getInstance()
+        cal.add(Calendar.DAY_OF_YEAR, -6)
+        (0..6).map {
+            val key = keyFmt.format(cal.time)
+            val initial = dayFmt.format(cal.time).uppercase(Locale.US)
+            val mins = dailyMusicMinutes[key] ?: 0
+            cal.add(Calendar.DAY_OF_YEAR, 1)
+            WatchDayStat(key, initial, mins)
+        }
+    }
+    var selectedMusicDayIndex by remember { mutableIntStateOf(6) }
+    val activeMusicDay = musicWeekDays.getOrElse(selectedMusicDayIndex) { musicWeekDays.last() }
+    val musicWeekAverageMinutes = remember(musicWeekDays) {
+        musicWeekDays.sumOf { it.minutes } / 7.0
+    }
+    val maxMusicDayMinutes = remember(musicWeekDays) {
+        musicWeekDays.maxOfOrNull { it.minutes }?.coerceAtLeast(1) ?: 1
+    }
+    val musicDeltaText = remember(activeMusicDay, musicWeekAverageMinutes, selectedMusicDayIndex) {
+        if (musicWeekAverageMinutes <= 0.0) {
+            if (selectedMusicDayIndex == 6) "Today" else "0m"
+        } else {
+            val pct = (((activeMusicDay.minutes - musicWeekAverageMinutes) / musicWeekAverageMinutes) * 100.0).roundToInt()
+            if (pct >= 0) "+$pct%" else "$pct%"
+        }
+    }
+    val totalMusicDurationMs = remember(musicTracks) {
+        musicTracks.sumOf { it.durationMs.coerceAtLeast(0L) }
+    }
+    val totalMusicBytes = remember(musicTracks) {
+        musicTracks.sumOf { it.sizeBytes.coerceAtLeast(0L) }
     }
 
     Column(
@@ -203,7 +241,6 @@ fun MeScreen(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
                 .background(palette.cardBg)
-                .border(1.dp, cardBorderColor, RoundedCornerShape(20.dp))
                 .padding(14.dp)
         ) {
             Row(
@@ -234,7 +271,6 @@ fun MeScreen(
                         .padding(top = 3.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (palette.isDark) Color(0xFF1A1D21) else palette.pillBg)
-                        .border(1.dp, if (palette.isDark) Color(0xFF272B31) else cardBorderColor, RoundedCornerShape(8.dp))
                         .padding(horizontal = 10.dp, vertical = 3.dp)
                 ) {
                     Text(
@@ -257,7 +293,6 @@ fun MeScreen(
                     .height(14.dp)
                     .clip(CircleShape)
                     .background(if (palette.isDark) Color(0xFF0E1013) else palette.thumbBg)
-                    .border(1.dp, if (palette.isDark) Color(0xFF262930) else cardBorderColor, CircleShape)
                     .padding(2.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -373,7 +408,6 @@ fun MeScreen(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
                 .background(palette.cardBg)
-                .border(1.dp, cardBorderColor, RoundedCornerShape(20.dp))
                 .padding(14.dp)
         ) {
             Row(
@@ -465,7 +499,135 @@ fun MeScreen(
             }
         }
 
-        // 3. Quick Access Tiles (Private Vault & Settings only)
+        // 3. Music Listening Time & Audio Library Card
+        if (showMusicStats) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(palette.cardBg)
+                    .padding(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column {
+                        Text(
+                            text = "MUSIC LISTENING TIME",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 10.5.sp,
+                            letterSpacing = 1.2.sp,
+                            color = labelMuted
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = formatWatchMinutes(activeMusicDay.minutes),
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 23.sp,
+                            color = palette.inkPrimary
+                        )
+                    }
+                    Text(
+                        text = musicDeltaText,
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        color = accentColor,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(88.dp)
+                        .padding(horizontal = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    musicWeekDays.forEachIndexed { idx, stat ->
+                        val isActive = idx == selectedMusicDayIndex
+                        val barFraction = if (stat.minutes <= 0) {
+                            0.04f
+                        } else {
+                            (stat.minutes.toFloat() / maxMusicDayMinutes.toFloat()).coerceIn(0.12f, 1f)
+                        }
+                        val inactiveBarColor = if (palette.isDark) Color(0xFF26282E) else palette.pillBg
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { selectedMusicDayIndex = idx }
+                                .testTag("me_music_day_$idx"),
+                            verticalArrangement = Arrangement.Bottom,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                contentAlignment = Alignment.BottomCenter
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .widthIn(max = 38.dp)
+                                        .fillMaxWidth(0.88f)
+                                        .fillMaxHeight(barFraction)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(if (isActive) accentColor else inactiveBarColor)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = stat.dayInitial,
+                                fontFamily = InterFamily,
+                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 11.sp,
+                                color = if (isActive) palette.inkPrimary else palette.inkSecondary
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                HorizontalDivider(color = palette.lineSubtle, thickness = 0.8.dp)
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Audio Library",
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.5.sp,
+                        color = palette.inkPrimary
+                    )
+                    val audioSizeText = if (totalMusicBytes <= 0L) "0 MB" else formatFileSize(totalMusicBytes)
+                    val audioDurText = formatAudioHoursMinutes(totalMusicDurationMs)
+                    Text(
+                        text = "${musicTracks.size} songs  ·  $audioDurText  ·  $audioSizeText",
+                        fontFamily = InterFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        color = palette.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        // 4. Quick Access Tiles (Private Vault & Settings only)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -481,7 +643,6 @@ fun MeScreen(
                 title = "Private Vault",
                 subtitle = vaultSubtitle,
                 containerColor = VaultViolet,
-                borderColor = VaultViolet,
                 titleColor = Color.White,
                 subtitleColor = Color.White.copy(alpha = 0.82f),
                 onClick = onOpenVault,
@@ -498,7 +659,6 @@ fun MeScreen(
                 title = "Settings",
                 subtitle = "Preferences",
                 containerColor = palette.cardBg,
-                borderColor = cardBorderColor,
                 titleColor = palette.inkPrimary,
                 subtitleColor = palette.inkSecondary,
                 onClick = onOpenSettings,
@@ -571,7 +731,6 @@ private fun QuickAccessTile(
     title: String,
     subtitle: String,
     containerColor: Color,
-    borderColor: Color,
     titleColor: Color,
     subtitleColor: Color,
     onClick: () -> Unit,
@@ -583,7 +742,6 @@ private fun QuickAccessTile(
             .heightIn(min = 94.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(containerColor)
-            .border(1.dp, borderColor, RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
             .padding(14.dp)
             .testTag(testTag),
@@ -619,4 +777,12 @@ private fun formatWatchMinutes(minutes: Int): String {
     val h = minutes / 60
     val m = minutes % 60
     return if (h > 0) "${h}h ${m.toString().padStart(2, '0')}m" else "${m}m"
+}
+
+private fun formatAudioHoursMinutes(durationMs: Long): String {
+    val totalMinutes = (durationMs.coerceAtLeast(0L) / 60_000L).toInt()
+    if (totalMinutes <= 0) return if (durationMs > 0L) "<1m" else "0m"
+    val h = totalMinutes / 60
+    val m = totalMinutes % 60
+    return if (h > 0) "${h}h ${m}m" else "${m}m"
 }

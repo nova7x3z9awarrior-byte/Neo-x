@@ -97,8 +97,7 @@ internal fun SettingsIconBox(icon: ImageVector, contentDescription: String) {
         modifier = Modifier
             .size(42.dp)
             .clip(RoundedCornerShape(13.dp))
-            .background(palette.pillBg)
-            .border(1.dp, palette.borderPopover, RoundedCornerShape(13.dp)),
+            .background(palette.pillBg),
         contentAlignment = Alignment.Center
     ) {
         Icon(

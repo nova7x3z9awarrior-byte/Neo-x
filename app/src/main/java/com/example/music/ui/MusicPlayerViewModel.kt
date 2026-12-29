@@ -1,11 +1,15 @@
 package com.example.music.ui
 
+import android.Manifest
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentSender
+import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -35,6 +39,7 @@ import com.example.music.data.AppAccentTheme
 import com.example.music.data.AppPreferences
 import com.example.music.data.AppSettingsRepository
 import com.example.music.data.AudioTrackItem
+import com.example.music.data.CustomEffectMixPreset
 import com.example.music.data.DeleteFileResult
 import com.example.music.data.ExportFormat
 import com.example.music.data.LibraryTab
@@ -44,8 +49,12 @@ import com.example.music.data.PlaybackProgress
 import com.example.music.data.PlaylistBackupManager
 import com.example.music.data.PlaylistItem
 import com.example.music.data.RepeatModeState
+import com.example.music.data.SmartPlaylistKind
 import com.example.music.data.SortOrder
 import com.example.music.data.TrackDspPreset
+import com.example.music.data.TrackLyrics
+import com.example.music.data.TrackLyricsRepository
+import com.example.music.data.TrackPlayStat
 import com.example.music.ui.components.TrackArtworkLoader
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CancellationException
@@ -80,25 +89,35 @@ import kotlin.random.Random
 @Immutable
 data class PlaylistSummary(
     val playlist: PlaylistItem,
-    val validTrackCount: Int
+    val validTrackCount: Int,
+    val smartKind: SmartPlaylistKind? = null,
+    val previewTrackUris: List<String> = emptyList()
 )
 
 @Immutable
 data class LibraryDisplayState(
     val searchedTracks: List<AudioTrackItem> = emptyList(),
     val playlistSummaries: List<PlaylistSummary> = emptyList(),
+    val smartPlaylistSummaries: List<PlaylistSummary> = emptyList(),
     val allPlaylistSummaries: List<PlaylistSummary> = emptyList(),
     val activePlaylistTracks: List<AudioTrackItem> = emptyList(),
+    val unfilteredActivePlaylistTracks: List<AudioTrackItem> = emptyList(),
     val albums: Map<String, List<AudioTrackItem>> = emptyMap(),
     val artists: Map<String, List<AudioTrackItem>> = emptyMap(),
-    val folders: Map<String, List<AudioTrackItem>> = emptyMap()
+    val folders: Map<String, List<AudioTrackItem>> = emptyMap(),
+    val unfilteredAlbums: Map<String, List<AudioTrackItem>> = emptyMap(),
+    val unfilteredArtists: Map<String, List<AudioTrackItem>> = emptyMap(),
+    val unfilteredFolders: Map<String, List<AudioTrackItem>> = emptyMap(),
+    val folderDisplayNames: Map<String, String> = emptyMap(),
+    val folderSubtitles: Map<String, String> = emptyMap()
 )
 
 private data class LibraryFilterKey(
     val allTracks: List<AudioTrackItem>,
     val searchQuery: String,
     val playlists: List<PlaylistItem>,
-    val selectedPlaylistId: String?
+    val selectedPlaylistId: String?,
+    val trackPlayStats: Map<String, TrackPlayStat>
 )
 
 @Immutable
@@ -109,6 +128,8 @@ data class MusicPlayerUiState(
     val currentQueueIndex: Int = -1,
     val currentTrack: AudioTrackItem? = null,
     val isPlaying: Boolean = false,
+    val miniPlayerDismissed: Boolean = false,
+    val currentTrackLyrics: TrackLyrics? = null,
     val tempoPercent: Float = 100f,
     val pitchSemitones: Float = 0f,
     val linkTempoAndPitch: Boolean = false,
@@ -120,6 +141,10 @@ data class MusicPlayerUiState(
     val equalizer: EqualizerSettings = EqualizerSettings(),
     val preserveFormants: Boolean = true,
     val activeQuickPreset: QuickEffectPreset? = QuickEffectPreset.DEFAULT,
+    val customMixPresets: List<CustomEffectMixPreset> = emptyList(),
+    val crossfadeSeconds: Int = 0,
+    val trackPlayStats: Map<String, TrackPlayStat> = emptyMap(),
+    val dailyMusicMinutes: Map<String, Int> = emptyMap(),
     val repeatMode: RepeatModeState = RepeatModeState.OFF,
     val shuffleEnabled: Boolean = false,
     val shuffleOrderIndices: List<Int> = emptyList(),
@@ -200,7 +225,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 allTracks = state.allTracks,
                 searchQuery = state.searchQuery,
                 playlists = state.playlists,
-                selectedPlaylistId = state.selectedPlaylistId
+                selectedPlaylistId = state.selectedPlaylistId,
+                trackPlayStats = state.trackPlayStats
             )
         }
         .distinctUntilChanged()
@@ -216,6 +242,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     private var mediaController: MediaController? = null
 
     private var positionJob: Job? = null
+    private var lyricsJob: Job? = null
     private var toastJob: Job? = null
     private var saveDspJob: Job? = null
     private var exportJob: Job? = null
@@ -240,12 +267,32 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     @Volatile
     private var hasRestoredInitialSession = false
     @Volatile
+    private var hasCompletedDeviceScan = false
+    @Volatile
     private var userInitiatedPlaybackOrSelection = false
     @Volatile
     private var lastPersistedSessionAtMs = 0L
     @Volatile
     private var suppressNextTransitionPresetSync = false
+    @Volatile
+    private var lastRecordedPlayTrackId: String? = null
+    @Volatile
+    private var accumulatedListeningMs = 0L
+    @Volatile
+    private var lastListeningTickWallMs = 0L
     private var consecutivePlaybackErrors = 0
+
+    private fun checkAudioPermissionGranted(): Boolean {
+        val app = getApplication<Application>()
+        val audioPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        val hasRuntimeAudio = ContextCompat.checkSelfPermission(app, audioPerm) == PackageManager.PERMISSION_GRANTED
+        val hasAllFiles = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()
+        return hasRuntimeAudio || hasAllFiles
+    }
 
     private fun resolveKnownDurationMs(controller: Player? = mediaController): Long {
         val controllerDur = controller?.duration?.takeIf { it > 0L } ?: 0L
@@ -281,11 +328,17 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            _uiState.update { it.copy(isPlaying = isPlaying) }
+            _uiState.update {
+                if (isPlaying) it.copy(isPlaying = true, miniPlayerDismissed = false)
+                else it.copy(isPlaying = false)
+            }
             if (isPlaying) {
                 consecutivePlaybackErrors = 0
+                lastListeningTickWallMs = android.os.SystemClock.elapsedRealtime()
+                recordActiveTrackPlayIfNeeded(_uiState.value.currentTrack)
                 startPositionPolling()
             } else {
+                flushAccumulatedListeningTime(useDetachedScope = false)
                 stopPositionPolling()
                 mediaController?.let { p ->
                     val dur = resolveKnownDurationMs(p)
@@ -399,9 +452,12 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             DspEngineController.updateBackgroundPlaybackEnabled(initial.backgroundPlaybackEnabled)
             DspEngineController.updatePauseOnHeadsetUnplug(initial.pauseOnHeadsetUnplug)
             DspEngineController.updateIgnoreAudioFocus(initial.ignoreAudioFocus)
+            DspEngineController.updateCrossfadeSeconds(initial.crossfadeSeconds)
 
+            val initialPermission = checkAudioPermissionGranted()
             _uiState.update {
                 it.copy(
+                    hasAudioPermission = initialPermission,
                     tempoPercent = initial.globalTempoPercent,
                     pitchSemitones = initial.globalPitchSemitones,
                     linkTempoAndPitch = initial.linkTempoAndPitch,
@@ -421,6 +477,10 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                         dryMix = initial.globalReverbDryMix,
                         roomSize = initial.globalReverbRoomSize
                     ),
+                    customMixPresets = initial.customMixPresets,
+                    crossfadeSeconds = initial.crossfadeSeconds,
+                    trackPlayStats = initial.trackPlayStats,
+                    dailyMusicMinutes = initial.dailyMusicMinutes,
                     repeatMode = initial.lastRepeatMode,
                     shuffleEnabled = initial.lastShuffleEnabled,
                     sliderThicknessDp = initial.sliderThicknessDp,
@@ -441,11 +501,20 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                         .firstOrNull { it.isFavorites }?.trackIds?.toSet().orEmpty()
                 )
             }
+            updateMediaStoreObserver()
             val seededDemo = seedDemoTrackOnceIfNeeded()
             if (seededDemo) {
                 latestPrefs = repo.preferencesFlow.first()
             }
-            refreshLibrary(hasPermission = _uiState.value.hasAudioPermission, showScanBar = true)
+            exportedTracksCache = scanner.scanAppExports()
+            if (initialPermission) {
+                deviceTracksCache = repo.loadCachedDeviceTracks()
+            }
+            rebuildAllTracksListSuspend()
+            refreshLibrary(
+                hasPermission = initialPermission,
+                showScanBar = initialPermission && deviceTracksCache.isEmpty()
+            )
 
             repo.preferencesFlow.collect { prefs ->
                 val minDurChanged = prefs.minTrackDurationSec != latestPrefs.minTrackDurationSec
@@ -459,6 +528,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 DspEngineController.updateBackgroundPlaybackEnabled(prefs.backgroundPlaybackEnabled)
                 DspEngineController.updatePauseOnHeadsetUnplug(prefs.pauseOnHeadsetUnplug)
                 DspEngineController.updateIgnoreAudioFocus(prefs.ignoreAudioFocus)
+                DspEngineController.updateCrossfadeSeconds(prefs.crossfadeSeconds)
 
                 _uiState.update {
                     it.copy(
@@ -477,6 +547,10 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                         minTrackDurationSec = prefs.minTrackDurationSec,
                         sortOrder = prefs.sortOrder,
                         accentTheme = prefs.accentTheme,
+                        customMixPresets = prefs.customMixPresets,
+                        crossfadeSeconds = prefs.crossfadeSeconds,
+                        trackPlayStats = prefs.trackPlayStats,
+                        dailyMusicMinutes = prefs.dailyMusicMinutes,
                         playlists = ensureFavoritesPlaylist(prefs.playlists),
                         favoriteTrackIds = ensureFavoritesPlaylist(prefs.playlists)
                             .firstOrNull { it.isFavorites }?.trackIds?.toSet().orEmpty()
@@ -486,7 +560,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                     updateMediaStoreObserver()
                 }
                 if ((minDurChanged || musicOnlyChanged) && _uiState.value.hasAudioPermission) {
-                    refreshLibrary(hasPermission = true, showScanBar = true)
+                    refreshLibrary(hasPermission = true, showScanBar = false)
                 } else if (libraryAffectingChanged) {
                     rebuildAllTracksList()
                 }
@@ -565,8 +639,27 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
         val orderedPlaylists = ensureFavoritesPlaylist(key.playlists)
         val allSummaries = orderedPlaylists.map { pl ->
-            val validCount = pl.trackIds.count { tracksById.containsKey(it) }
-            PlaylistSummary(playlist = pl, validTrackCount = validCount)
+            val validTracks = pl.trackIds.mapNotNull { tracksById[it] }
+            PlaylistSummary(
+                playlist = pl,
+                validTrackCount = validTracks.size,
+                previewTrackUris = validTracks.take(4).map { it.uri }
+            )
+        }
+
+        val allSmartSummaries = SmartPlaylistKind.entries.mapNotNull { kind ->
+            val resolvedTracks = resolveSmartPlaylistTracks(kind, key.allTracks, key.trackPlayStats)
+            if (resolvedTracks.isEmpty()) null
+            else PlaylistSummary(
+                playlist = PlaylistItem(
+                    id = kind.id,
+                    name = kind.title,
+                    trackIds = resolvedTracks.map { it.id }
+                ),
+                validTrackCount = resolvedTracks.size,
+                smartKind = kind,
+                previewTrackUris = resolvedTracks.take(4).map { it.uri }
+            )
         }
 
         val summaries = if (query.isEmpty()) {
@@ -574,26 +667,111 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         } else {
             allSummaries.filter { it.playlist.name.lowercase().contains(query) }
         }
+        val smartSummaries = if (query.isEmpty()) {
+            allSmartSummaries
+        } else {
+            allSmartSummaries.filter { it.playlist.name.lowercase().contains(query) }
+        }
 
-        val activePlaylist = key.playlists.firstOrNull { it.id == key.selectedPlaylistId }
-        val activePlaylistTracks = if (activePlaylist != null) {
-            val raw = activePlaylist.trackIds.mapNotNull { tracksById[it] }
-            if (query.isEmpty()) raw else raw.filter {
+        val smartKindSelected = SmartPlaylistKind.fromId(key.selectedPlaylistId)
+        val unfilteredActivePlaylistTracks = when {
+            smartKindSelected != null -> resolveSmartPlaylistTracks(smartKindSelected, key.allTracks, key.trackPlayStats)
+            key.selectedPlaylistId != null -> {
+                val activePlaylist = orderedPlaylists.firstOrNull { it.id == key.selectedPlaylistId }
+                activePlaylist?.trackIds?.mapNotNull { tracksById[it] }.orEmpty()
+            }
+            else -> emptyList()
+        }
+        val activePlaylistTracks = if (query.isEmpty()) {
+            unfilteredActivePlaylistTracks
+        } else {
+            unfilteredActivePlaylistTracks.filter {
                 it.title.lowercase().contains(query) ||
                     it.artist.lowercase().contains(query) ||
                     it.album.lowercase().contains(query)
             }
-        } else emptyList()
+        }
+
+        val unfilteredAlbums = key.allTracks.groupBy { it.album }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+        val unfilteredArtists = key.allTracks.groupBy { it.artist }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+
+        // Group folders cleanly by unique folderPath (falling back to folderName) so identically
+        // named folders at different paths are never merged together.
+        val rawFolderKeyed = key.allTracks.groupBy { it.folderPath.ifBlank { it.folderName } }
+        val filteredFolderKeyed = searched.groupBy { it.folderPath.ifBlank { it.folderName } }
+        val nameByKey = rawFolderKeyed.mapValues { (folderKey, list) ->
+            list.firstOrNull()?.folderName?.ifBlank { null }
+                ?: folderKey.substringAfterLast('/').ifBlank { folderKey }
+        }
+        val countByLowerName = nameByKey.values.groupingBy { it.lowercase() }.eachCount()
+        val subtitleByKey = LinkedHashMap<String, String>(rawFolderKeyed.size)
+        nameByKey.forEach { (folderKey, displayName) ->
+            if ((countByLowerName[displayName.lowercase()] ?: 0) > 1) {
+                val cleanHint = folderKey
+                    .removePrefix("app://")
+                    .removePrefix("imported://")
+                    .removePrefix("saf://")
+                    .trim('/')
+                if (cleanHint.isNotBlank() && !cleanHint.equals(displayName, ignoreCase = true)) {
+                    subtitleByKey[folderKey] = cleanHint
+                }
+            }
+        }
+
+        val folderComparator = Comparator<String> { a, b ->
+            val na = nameByKey[a].orEmpty()
+            val nb = nameByKey[b].orEmpty()
+            val cmp = na.compareTo(nb, ignoreCase = true)
+            if (cmp != 0) cmp else a.compareTo(b, ignoreCase = true)
+        }
 
         return LibraryDisplayState(
             searchedTracks = searched,
             playlistSummaries = summaries,
+            smartPlaylistSummaries = smartSummaries,
             allPlaylistSummaries = allSummaries,
             activePlaylistTracks = activePlaylistTracks,
+            unfilteredActivePlaylistTracks = unfilteredActivePlaylistTracks,
             albums = searched.groupBy { it.album }.toSortedMap(String.CASE_INSENSITIVE_ORDER),
             artists = searched.groupBy { it.artist }.toSortedMap(String.CASE_INSENSITIVE_ORDER),
-            folders = searched.groupBy { it.folderName }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+            folders = filteredFolderKeyed.toSortedMap(folderComparator),
+            unfilteredAlbums = unfilteredAlbums,
+            unfilteredArtists = unfilteredArtists,
+            unfilteredFolders = rawFolderKeyed.toSortedMap(folderComparator),
+            folderDisplayNames = nameByKey,
+            folderSubtitles = subtitleByKey
         )
+    }
+
+    private fun resolveSmartPlaylistTracks(
+        kind: SmartPlaylistKind,
+        allTracks: List<AudioTrackItem>,
+        stats: Map<String, TrackPlayStat>
+    ): List<AudioTrackItem> {
+        return when (kind) {
+            SmartPlaylistKind.MOST_PLAYED -> allTracks
+                .mapNotNull { t ->
+                    val stat = stats[t.id]
+                    if (stat != null && stat.playCount > 0) t to stat else null
+                }
+                .sortedWith(
+                    compareByDescending<Pair<AudioTrackItem, TrackPlayStat>> { it.second.playCount }
+                        .thenByDescending { it.second.lastPlayedAtMs }
+                )
+                .take(50)
+                .map { it.first }
+            SmartPlaylistKind.RECENTLY_PLAYED -> allTracks
+                .mapNotNull { t ->
+                    val stat = stats[t.id]
+                    if (stat != null && stat.lastPlayedAtMs > 0L) t to stat else null
+                }
+                .sortedByDescending { it.second.lastPlayedAtMs }
+                .take(50)
+                .map { it.first }
+            SmartPlaylistKind.RECENTLY_ADDED -> allTracks
+                .sortedByDescending { it.dateAddedSec }
+                .take(50)
+        }
     }
 
     private fun connectMediaController() {
@@ -759,8 +937,11 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         val changed = _uiState.value.hasAudioPermission != hasAudioPermission
         _uiState.update { it.copy(hasAudioPermission = hasAudioPermission) }
         updateMediaStoreObserver()
-        if (hasAudioPermission && (changed || deviceTracksCache.isEmpty())) {
-            refreshLibrary(hasPermission = true, showScanBar = true)
+        if (hasAudioPermission && (changed || !hasCompletedDeviceScan)) {
+            refreshLibrary(
+                hasPermission = true,
+                showScanBar = deviceTracksCache.isEmpty() && _uiState.value.allTracks.isEmpty()
+            )
         }
     }
 
@@ -852,6 +1033,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             if (announceCount) {
                 TrackArtworkLoader.clearAllCaches()
             }
+            val previousDeviceCache = deviceTracksCache
+            val previousExportedCache = exportedTracksCache
             val newDeviceTracks = if (hasPermission) {
                 val minMs = (latestPrefs.minTrackDurationSec.coerceAtLeast(1)) * 1000L
                 scanner.scanDeviceMediaStore(
@@ -871,9 +1054,21 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 hasPrunedDeadImports = true
             }
             val newExportedTracks = scanner.scanAppExports()
+            hasCompletedDeviceScan = true
             deviceTracksCache = newDeviceTracks
             exportedTracksCache = newExportedTracks
-            rebuildAllTracksListSuspend()
+            if (hasPermission && newDeviceTracks != previousDeviceCache) {
+                persistScope.launch {
+                    repo.saveCachedDeviceTracks(newDeviceTracks)
+                }
+            }
+            val libraryChanged = newDeviceTracks != previousDeviceCache ||
+                newExportedTracks != previousExportedCache ||
+                _uiState.value.allTracks.isEmpty() ||
+                !hasRestoredInitialSession
+            if (libraryChanged) {
+                rebuildAllTracksListSuspend()
+            }
             _uiState.update { it.copy(isScanning = false) }
             if (announceCount) {
                 showBanner("Scanned ${_uiState.value.allTracks.size} tracks")
@@ -975,11 +1170,15 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 wantsSessionRestore -> {
                     // Wait until device scan finishes before giving up on finding lastTrackId
-                    val waitingOnDevice = state.hasAudioPermission && deviceSnapshot.isEmpty()
-                    if (!waitingOnDevice && sortedVisible.isNotEmpty()) {
-                        markSessionRestored = true
+                    val waitingOnDevice = state.hasAudioPermission && !hasCompletedDeviceScan
+                    if (waitingOnDevice) {
+                        state.currentTrack
+                    } else {
+                        if (sortedVisible.isNotEmpty()) {
+                            markSessionRestored = true
+                        }
+                        updatedQueue.firstOrNull()
                     }
-                    updatedQueue.firstOrNull()
                 }
                 else -> (state.currentTrack?.let { sortedById[it.id] ?: it }) ?: updatedQueue.firstOrNull()
             }
@@ -1027,6 +1226,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         val restored = newlyRestoredTrack
         if (restored != null) {
             restoreTrackPresetIfNeeded(restored)
+            loadLyricsForTrackAsync(restored)
             val controller = mediaController
             if (controller != null && controller.mediaItemCount == 0 && !userInitiatedPlaybackOrSelection &&
                 restoredIdx in restoredQueue.indices
@@ -1039,6 +1239,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                     savedShuffleOrderIds = prefsSnapshot.lastShuffleOrderIds
                 )
             }
+        } else {
+            loadLyricsForTrackAsync(_uiState.value.currentTrack)
         }
     }
 
@@ -1143,7 +1345,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                             DspEngineController.placeIndexNextInShuffle(
                                 targetIndex = insertAt,
                                 currentIndex = _uiState.value.currentQueueIndex.coerceAtLeast(0),
-                                itemCount = controller.mediaItemCount
+                                itemCount = updatedQueue.size
                             )
                         }
                         controller.seekToDefaultPosition(insertAt)
@@ -1203,11 +1405,41 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 showError("Could not rename file")
                 return@launch
             }
+            TrackLyricsRepository.invalidateTrackCache(track.id)
+            var importedChanged = false
+            if (latestPrefs.importedTracks.any { it.id == track.id || it.uri == track.uri }) {
+                val updatedImports = latestPrefs.importedTracks.map {
+                    if (it.id == track.id || it.uri == track.uri) renamed else it
+                }
+                repo.saveImportedTracks(updatedImports)
+                importedChanged = true
+            }
             if (track.isExported) {
                 exportedTracksCache = exportedTracksCache.map { if (it.id == track.id) renamed else it }
             }
+            var deviceChanged = false
             if (track.uri.startsWith("content://") && _uiState.value.hasAudioPermission) {
-                deviceTracksCache = deviceTracksCache.map { if (it.id == track.id) renamed else it }
+                val updatedDevice = deviceTracksCache.map {
+                    if (it.id == track.id) {
+                        deviceChanged = true
+                        renamed
+                    } else it
+                }
+                if (deviceChanged) {
+                    deviceTracksCache = updatedDevice
+                    repo.saveCachedDeviceTracks(updatedDevice)
+                }
+            } else if (!importedChanged && !track.isExported) {
+                val updatedDevice = deviceTracksCache.map {
+                    if (it.id == track.id || it.uri == track.uri) {
+                        deviceChanged = true
+                        renamed
+                    } else it
+                }
+                if (deviceChanged) {
+                    deviceTracksCache = updatedDevice
+                    repo.saveCachedDeviceTracks(updatedDevice)
+                }
             }
 
             if (track.id != renamed.id) {
@@ -1363,7 +1595,13 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         if (nextImports.size != latestPrefs.importedTracks.size) {
             repo.saveImportedTracks(nextImports)
         }
-        deviceTracksCache = deviceTracksCache.filterNot { it.id in ids || it.uri in uris }
+        tracks.forEach { TrackLyricsRepository.invalidateTrackCache(it.id) }
+        val filteredDeviceCache = deviceTracksCache.filterNot { it.id in ids || it.uri in uris }
+        val deviceCacheChanged = filteredDeviceCache.size != deviceTracksCache.size
+        deviceTracksCache = filteredDeviceCache
+        if (deviceCacheChanged) {
+            repo.saveCachedDeviceTracks(filteredDeviceCache)
+        }
         exportedTracksCache = exportedTracksCache.filterNot { it.id in ids || it.uri in uris }
         rebuildAllTracksListSuspend()
         persistCurrentSessionNow()
@@ -1428,9 +1666,12 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             it.copy(
                 queue = queueList,
                 currentQueueIndex = startIndex,
-                currentTrack = targetTrack
+                currentTrack = targetTrack,
+                miniPlayerDismissed = false
             )
         }
+        loadLyricsForTrackAsync(targetTrack)
+        recordActiveTrackPlayIfNeeded(targetTrack)
 
         if (controller != null) {
             pendingQueueAndIndex = null
@@ -1470,6 +1711,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
         userInitiatedPlaybackOrSelection = true
         hasRestoredInitialSession = true
+        _uiState.update { it.copy(miniPlayerDismissed = false) }
 
         if (controller.mediaItemCount == 0 && state.queue.isNotEmpty()) {
             val idx = state.currentQueueIndex.coerceAtLeast(0)
@@ -1523,13 +1765,42 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun skipToNext() {
         val controller = mediaController ?: return
         val s = _uiState.value
+        if (s.shuffleEnabled && s.shuffleOrderIndices.size == s.queue.size && s.queue.isNotEmpty()) {
+            val pos = s.shuffleOrderIndices.indexOf(s.currentQueueIndex)
+            val nextPos = pos + 1
+            if (pos >= 0 && nextPos < s.shuffleOrderIndices.size) {
+                val targetIdx = s.shuffleOrderIndices[nextPos].coerceIn(0, s.queue.lastIndex)
+                if (controller.mediaItemCount == s.queue.size) {
+                    controller.seekToDefaultPosition(targetIdx)
+                    if (controller.playbackState == Player.STATE_IDLE) controller.prepare()
+                    controller.play()
+                    return
+                }
+            } else if (s.repeatMode == RepeatModeState.ALL) {
+                val wrapIdx = s.shuffleOrderIndices.first().coerceIn(0, s.queue.lastIndex)
+                if (controller.mediaItemCount == s.queue.size) {
+                    controller.seekToDefaultPosition(wrapIdx)
+                    if (controller.playbackState == Player.STATE_IDLE) controller.prepare()
+                    controller.play()
+                } else {
+                    setQueueAndPlay(s.queue, wrapIdx)
+                }
+                return
+            }
+        }
         if (controller.hasNextMediaItem()) {
             controller.seekToNextMediaItem()
         } else if (s.repeatMode == RepeatModeState.ALL && s.queue.isNotEmpty()) {
             val wrapIdx = if (s.shuffleEnabled && s.shuffleOrderIndices.isNotEmpty()) {
                 s.shuffleOrderIndices.first().coerceIn(0, s.queue.lastIndex)
             } else 0
-            setQueueAndPlay(s.queue, wrapIdx)
+            if (controller.mediaItemCount == s.queue.size) {
+                controller.seekToDefaultPosition(wrapIdx)
+                if (controller.playbackState == Player.STATE_IDLE) controller.prepare()
+                controller.play()
+            } else {
+                setQueueAndPlay(s.queue, wrapIdx)
+            }
         } else {
             showToast("End of queue")
         }
@@ -1595,9 +1866,11 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 it.copy(
                     queue = singleQueue,
                     currentQueueIndex = 0,
-                    currentTrack = track
+                    currentTrack = track,
+                    miniPlayerDismissed = false
                 )
             }
+            loadLyricsForTrackAsync(track)
             mediaController?.let { controller ->
                 stageQueuePaused(controller, singleQueue, 0, 0L)
             }
@@ -1608,7 +1881,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         val mutable = state.queue.toMutableList()
         val insertAt = (state.currentQueueIndex + 1).coerceIn(0, mutable.size)
         mutable.add(insertAt, track)
-        _uiState.update { it.copy(queue = mutable) }
+        _uiState.update { it.copy(queue = mutable, miniPlayerDismissed = false) }
         val controller = mediaController
         if (controller != null && controller.mediaItemCount > 0) {
             val safeInsert = insertAt.coerceAtMost(controller.mediaItemCount)
@@ -1617,10 +1890,17 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 DspEngineController.placeIndexNextInShuffle(
                     targetIndex = safeInsert,
                     currentIndex = state.currentQueueIndex.coerceAtLeast(0),
-                    itemCount = controller.mediaItemCount
+                    itemCount = mutable.size
                 )
             }
+        } else if (state.shuffleEnabled) {
+            DspEngineController.placeIndexNextInShuffle(
+                targetIndex = insertAt,
+                currentIndex = state.currentQueueIndex.coerceAtLeast(0),
+                itemCount = mutable.size
+            )
         }
+        persistCurrentSessionNow()
         showToast("Playing next: ${track.title}")
     }
 
@@ -1634,9 +1914,11 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 it.copy(
                     queue = singleQueue,
                     currentQueueIndex = 0,
-                    currentTrack = track
+                    currentTrack = track,
+                    miniPlayerDismissed = false
                 )
             }
+            loadLyricsForTrackAsync(track)
             mediaController?.let { controller ->
                 stageQueuePaused(controller, singleQueue, 0, 0L)
             }
@@ -1647,7 +1929,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         val mutable = state.queue.toMutableList()
         val insertAt = mutable.size
         mutable.add(track)
-        _uiState.update { it.copy(queue = mutable) }
+        _uiState.update { it.copy(queue = mutable, miniPlayerDismissed = false) }
         val controller = mediaController
         if (controller != null && controller.mediaItemCount > 0) {
             controller.addMediaItem(track.toMediaItem())
@@ -1655,10 +1937,17 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 DspEngineController.syncShuffleOrderOnAdd(
                     insertAt = insertAt,
                     currentIndex = state.currentQueueIndex.coerceAtLeast(0),
-                    newCount = controller.mediaItemCount
+                    newCount = mutable.size
                 )
             }
+        } else if (state.shuffleEnabled) {
+            DspEngineController.syncShuffleOrderOnAdd(
+                insertAt = insertAt,
+                currentIndex = state.currentQueueIndex.coerceAtLeast(0),
+                newCount = mutable.size
+            )
         }
+        persistCurrentSessionNow()
         showToast("Added to queue")
     }
 
@@ -1676,7 +1965,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 it.copy(
                     queue = emptyList(),
                     currentQueueIndex = -1,
-                    currentTrack = null
+                    currentTrack = null,
+                    currentTrackLyrics = null
                 )
             }
             _progressState.value = PlaybackProgress()
@@ -1703,6 +1993,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             persistCurrentTrackPresetIfNeeded()
             restoreTrackPresetIfNeeded(newTrack)
             applyDspToPlayer()
+            loadLyricsForTrackAsync(newTrack)
         }
 
         _uiState.update {
@@ -1718,10 +2009,10 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             if (controller.shuffleModeEnabled || state.shuffleEnabled) {
                 DspEngineController.syncShuffleOrderOnRemove(index, mutable.size)
             }
+        } else if (state.shuffleEnabled) {
+            DspEngineController.syncShuffleOrderOnRemove(index, mutable.size)
         }
-        if (removingCurrent) {
-            persistCurrentSessionNow()
-        }
+        persistCurrentSessionNow()
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
@@ -1738,6 +2029,8 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             if (controller.shuffleModeEnabled || state.shuffleEnabled) {
                 DspEngineController.syncShuffleOrderOnMove(fromIndex, toIndex)
             }
+        } else if (state.shuffleEnabled) {
+            DspEngineController.syncShuffleOrderOnMove(fromIndex, toIndex)
         }
 
         val currentIdx = state.currentQueueIndex
@@ -1755,11 +2048,13 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 currentTrack = mutable.getOrNull(newIdx)
             )
         }
+        persistCurrentSessionNow()
     }
 
     fun moveShuffleQueueItem(fromDisplayIdx: Int, toDisplayIdx: Int) {
         if (fromDisplayIdx == toDisplayIdx) return
         DspEngineController.moveShuffleOrderDisplayItem(fromDisplayIdx, toDisplayIdx)
+        persistCurrentSessionNow()
     }
 
     fun clearQueue() {
@@ -2148,6 +2443,88 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setSpeedChangerEnabled(enabled: Boolean) {
         DspEngineController.setSpeedEffectsBypassed(!enabled)
+    }
+
+    fun saveCustomMixPreset(rawName: String) {
+        val trimmed = rawName.trim().take(32)
+        if (trimmed.isBlank()) return
+        val s = _uiState.value
+        val existing = s.customMixPresets.toMutableList()
+        val existingIdx = existing.indexOfFirst { it.name.equals(trimmed, ignoreCase = true) }
+        val entry = CustomEffectMixPreset(
+            id = if (existingIdx >= 0) existing[existingIdx].id else "mix_${UUID.randomUUID()}",
+            name = trimmed,
+            tempoPercent = s.tempoPercent,
+            pitchSemitones = s.pitchSemitones,
+            linkTempoAndPitch = s.linkTempoAndPitch,
+            reverbEnabled = s.reverbEnabled,
+            reverbPreset = s.reverbPreset,
+            reverbWetMix = s.reverbWetMix,
+            reverbDryMix = s.reverbDryMix,
+            reverbRoomSize = s.reverbRoomSize,
+            preserveFormants = s.preserveFormants,
+            equalizer = s.equalizer
+        )
+        if (existingIdx >= 0) {
+            existing[existingIdx] = entry
+        } else {
+            existing.add(0, entry)
+        }
+        val bounded = existing.take(24)
+        _uiState.update { it.copy(customMixPresets = bounded) }
+        viewModelScope.launch {
+            repo.saveCustomMixPresets(bounded)
+        }
+        showBanner("Saved sound mix \"$trimmed\"")
+    }
+
+    fun applyCustomMixPreset(preset: CustomEffectMixPreset) {
+        _uiState.update {
+            it.copy(
+                tempoPercent = preset.tempoPercent,
+                pitchSemitones = preset.pitchSemitones,
+                linkTempoAndPitch = preset.linkTempoAndPitch,
+                reverbEnabled = preset.reverbEnabled,
+                reverbPreset = preset.reverbPreset,
+                reverbWetMix = preset.reverbWetMix,
+                reverbDryMix = preset.reverbDryMix,
+                reverbRoomSize = preset.reverbRoomSize,
+                preserveFormants = preset.preserveFormants,
+                equalizer = preset.equalizer,
+                activeQuickPreset = resolveMatchingQuickPreset(
+                    tempo = preset.tempoPercent,
+                    pitch = preset.pitchSemitones,
+                    reverbEnabled = preset.reverbEnabled,
+                    reverbPreset = preset.reverbPreset,
+                    wetMix = preset.reverbWetMix,
+                    dryMix = preset.reverbDryMix,
+                    roomSize = preset.reverbRoomSize
+                )
+            )
+        }
+        viewModelScope.launch {
+            repo.setLinkTempoAndPitch(preset.linkTempoAndPitch)
+            repo.setPreserveFormants(preset.preserveFormants)
+        }
+        applyDspToPlayer()
+        schedulePersistDsp()
+    }
+
+    fun deleteCustomMixPreset(presetId: String) {
+        val next = _uiState.value.customMixPresets.filterNot { it.id == presetId }
+        _uiState.update { it.copy(customMixPresets = next) }
+        viewModelScope.launch {
+            repo.saveCustomMixPresets(next)
+        }
+    }
+
+    fun setCrossfadeSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(0, 10)
+        DspEngineController.updateCrossfadeSeconds(clamped)
+        _uiState.update { it.copy(crossfadeSeconds = clamped) }
+        viewModelScope.launch {
+            repo.setCrossfadeSeconds(clamped)
+        }
     }
 
     private fun applyDspToPlayer() {
@@ -2826,6 +3203,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun stopPlaybackCompletely() {
+        flushAccumulatedListeningTime(useDetachedScope = true)
         DspEngineController.cancelSleepTimer()
         positionJob?.cancel()
         mediaController?.let { controller ->
@@ -2847,6 +3225,10 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun dismissMiniPlayer() {
+        // Persist last played track, position, and queue BEFORE stopping/clearing ExoPlayer
+        // so closing the mini bar never forgets the user's last song or resume position.
+        persistCurrentSessionNow(useDetachedScope = true)
+        flushAccumulatedListeningTime(useDetachedScope = true)
         DspEngineController.cancelSleepTimer()
         positionJob?.cancel()
         mediaController?.let { controller ->
@@ -2857,7 +3239,9 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update {
             it.copy(
                 isPlaying = false,
+                miniPlayerDismissed = true,
                 currentTrack = null,
+                currentTrackLyrics = null,
                 queue = emptyList(),
                 currentQueueIndex = -1,
                 shuffleOrderIndices = emptyList(),
@@ -2973,16 +3357,77 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 )
             }
             if (prev?.id != track.id) {
+                loadLyricsForTrackAsync(track)
+                if (controller.isPlaying || controller.playWhenReady) {
+                    recordActiveTrackPlayIfNeeded(track)
+                }
                 persistCurrentSessionNow()
             }
         }
     }
 
+    private fun loadLyricsForTrackAsync(track: AudioTrackItem?) {
+        lyricsJob?.cancel()
+        if (track == null) {
+            _uiState.update { it.copy(currentTrackLyrics = null) }
+            return
+        }
+        val targetId = track.id
+        lyricsJob = viewModelScope.launch {
+            val loaded = TrackLyricsRepository.loadLyricsForTrack(getApplication(), track)
+            if (_uiState.value.currentTrack?.id == targetId) {
+                _uiState.update { it.copy(currentTrackLyrics = loaded) }
+            }
+        }
+    }
+
+    private fun recordActiveTrackPlayIfNeeded(track: AudioTrackItem?) {
+        if (track == null || track.id.isBlank()) return
+        if (lastRecordedPlayTrackId == track.id) return
+        lastRecordedPlayTrackId = track.id
+        val trackId = track.id
+        persistScope.launch {
+            runCatching { repo.recordTrackPlay(trackId) }
+        }
+    }
+
+    private fun flushAccumulatedListeningTime(useDetachedScope: Boolean) {
+        val wholeSeconds = (accumulatedListeningMs / 1000L).toInt()
+        if (wholeSeconds <= 0) {
+            lastListeningTickWallMs = 0L
+            return
+        }
+        accumulatedListeningMs %= 1000L
+        lastListeningTickWallMs = 0L
+        val targetScope = if (useDetachedScope) persistScope else viewModelScope
+        targetScope.launch {
+            runCatching { repo.addMusicListeningSeconds(wholeSeconds) }
+        }
+    }
+
     private fun startPositionPolling() {
         positionJob?.cancel()
+        lastListeningTickWallMs = android.os.SystemClock.elapsedRealtime()
         positionJob = viewModelScope.launch {
+            var lastStatsFlushMs = android.os.SystemClock.elapsedRealtime()
             while (isActive) {
                 val p = mediaController
+                val wallNow = android.os.SystemClock.elapsedRealtime()
+                if (p != null && p.isPlaying) {
+                    if (lastListeningTickWallMs > 0L) {
+                        val delta = (wallNow - lastListeningTickWallMs).coerceIn(0L, 2000L)
+                        accumulatedListeningMs += delta
+                    }
+                    lastListeningTickWallMs = wallNow
+                    if (wallNow - lastStatsFlushMs >= 5000L && accumulatedListeningMs >= 5000L) {
+                        val wholeSec = (accumulatedListeningMs / 1000L).toInt()
+                        accumulatedListeningMs %= 1000L
+                        lastStatsFlushMs = wallNow
+                        if (wholeSec > 0) {
+                            persistScope.launch { runCatching { repo.addMusicListeningSeconds(wholeSec) } }
+                        }
+                    }
+                }
                 if (p != null) {
                     val pos = p.currentPosition.coerceAtLeast(0L)
                     val dur = resolveKnownDurationMs(p)
@@ -3023,9 +3468,11 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     override fun onCleared() {
+        flushAccumulatedListeningTime(useDetachedScope = true)
         persistCurrentSessionNow(useDetachedScope = true)
         super.onCleared()
         positionJob?.cancel()
+        lyricsJob?.cancel()
         exportJob?.cancel()
         rebuildJob?.cancel()
         refreshJob?.cancel()

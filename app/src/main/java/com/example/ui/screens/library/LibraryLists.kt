@@ -360,8 +360,7 @@ internal fun PlaylistsContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(palette.surfaceElevated)
-                    .border(1.dp, palette.borderPopover, RoundedCornerShape(14.dp))
+                    .background(palette.pillBg)
                     .clickable(onClick = onCreateNewClick)
                     .padding(horizontal = 14.dp, vertical = 14.dp)
                     .testTag("create_playlist_button"),
@@ -423,8 +422,7 @@ internal fun PlaylistsContent(
                         modifier = Modifier
                             .size(46.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(palette.pillBg)
-                            .border(1.dp, palette.borderPopover, RoundedCornerShape(12.dp)),
+                            .background(palette.pillBg),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -666,7 +664,6 @@ internal fun VideoFlatRow(
                 .height(66.dp)
                 .clip(VideoThumbShape)
                 .background(palette.thumbBg)
-                .border(1.dp, palette.borderPopover, VideoThumbShape)
         ) {
             if (!thumbLoaded) {
                 Icon(

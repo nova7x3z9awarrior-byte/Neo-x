@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -31,10 +30,16 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -46,14 +51,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,26 +70,17 @@ import androidx.compose.ui.window.Dialog
 import com.example.music.audio.ReverbPreset
 import com.example.music.data.AudioTrackItem
 import com.example.music.data.ExportFormat
-import com.example.music.ui.components.AppVectors
-import com.example.music.ui.components.TrackArtworkBox
 import com.example.music.ui.components.premiumClickable
-import com.example.music.ui.theme.AccentAppleRed
-import com.example.music.ui.theme.BorderSheet
 import com.example.music.ui.theme.InterFont
 import com.example.music.ui.theme.LocalAppAccent
 import com.example.music.ui.theme.OutfitFont
-import com.example.music.ui.theme.SurfaceIcon
-import com.example.music.ui.theme.SurfaceInput
-import com.example.music.ui.theme.SurfaceSheet
-import com.example.music.ui.theme.TextMuted
-import com.example.music.ui.theme.TextPrimary
-import com.example.music.ui.theme.TextSecondary
 import com.example.music.ui.theme.TrackBg
 import com.example.ui.components.NexaBottomSheetDialog
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaShareIcon
 import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.NexaTrashIcon
+import com.example.ui.theme.onAccentColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -218,6 +217,24 @@ fun SongOptionsBottomSheet(
                 testTagName = "song_option_add_playlist",
                 onClick = { onDismiss(); onAddToPlaylist() }
             )
+            SheetActionRow(
+                icon = Icons.Rounded.QueueMusic,
+                label = "Add to Queue",
+                labelColor = palette.inkSilver,
+                iconTint = palette.inkSilver,
+                testTagName = "song_option_add_queue",
+                onClick = { onDismiss(); onAddToQueue() }
+            )
+            if (speedChangerEnabled) {
+                SheetActionRow(
+                    icon = Icons.Rounded.SaveAlt,
+                    label = "Export with Effects",
+                    labelColor = palette.inkSilver,
+                    iconTint = palette.inkSilver,
+                    testTagName = "song_option_export",
+                    onClick = { onDismiss(); onExportTrack() }
+                )
+            }
             if (onRenameFile != null) {
                 SheetActionRow(
                     icon = Icons.Rounded.DriveFileRenameOutline,
@@ -228,6 +245,14 @@ fun SongOptionsBottomSheet(
                     onClick = { onDismiss(); onRenameFile() }
                 )
             }
+            SheetActionRow(
+                icon = Icons.Rounded.Info,
+                label = "Properties",
+                labelColor = palette.inkSilver,
+                iconTint = palette.inkSilver,
+                testTagName = "song_option_properties",
+                onClick = { onDismiss(); onShowInfo() }
+            )
             SheetActionRow(
                 icon = null,
                 iconContent = {
@@ -242,6 +267,32 @@ fun SongOptionsBottomSheet(
                 testTagName = "song_option_share",
                 onClick = { onDismiss(); onShareTrack() }
             )
+            if (isInsidePlaylist && onRemoveFromList != null) {
+                SheetActionRow(
+                    icon = null,
+                    iconContent = {
+                        NexaTrashIcon(
+                            tint = palette.inkSilver,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    },
+                    label = "Remove from Playlist",
+                    labelColor = palette.inkSilver,
+                    iconTint = palette.inkSilver,
+                    testTagName = "song_option_remove_playlist",
+                    onClick = { onDismiss(); onRemoveFromList() }
+                )
+            }
+            if (onHideTrack != null) {
+                SheetActionRow(
+                    icon = Icons.Rounded.VisibilityOff,
+                    label = "Hide song",
+                    labelColor = palette.inkSilver,
+                    iconTint = palette.inkSecondary,
+                    testTagName = "song_option_hide",
+                    onClick = { onDismiss(); onHideTrack() }
+                )
+            }
             if (onDeleteFile != null) {
                 SheetActionRow(
                     icon = null,
@@ -306,6 +357,38 @@ private fun SheetActionRow(
 }
 
 @Composable
+internal fun MusicDialogPillButton(
+    label: String,
+    backgroundColor: Color,
+    textColor: Color,
+    borderColor: Color,
+    testTagName: String? = null,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier = Modifier
+            .heightIn(min = 42.dp)
+            .clip(shape)
+            .background(backgroundColor)
+            .then(if (testTagName != null) Modifier.testTag(testTagName) else Modifier)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontFamily = InterFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.5.sp,
+            color = textColor,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
 fun ExportAudioDialog(
     track: AudioTrackItem,
     tempoPercent: Float,
@@ -319,31 +402,33 @@ fun ExportAudioDialog(
     onCancelExport: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = NexaTheme.colors
     val accent = LocalAppAccent.current
     var selectedFormat by remember { mutableStateOf(ExportFormat.M4A_AAC) }
+    val dialogShape = RoundedCornerShape(24.dp)
 
     Dialog(onDismissRequest = { if (!isExporting) onDismiss() }) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(SurfaceSheet)
-                .padding(20.dp),
+                .clip(dialogShape)
+                .background(palette.surfaceElevated)
+                .padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
                 text = "Export with Effects",
-                fontFamily = OutfitFont,
+                fontFamily = InterFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 17.sp,
-                color = accent.primary
+                fontSize = 19.sp,
+                color = palette.inkPrimary
             )
             Text(
                 text = track.title,
-                fontFamily = OutfitFont,
+                fontFamily = InterFamily,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 14.sp,
-                color = TextPrimary,
+                color = palette.inkPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -354,10 +439,10 @@ fun ExportAudioDialog(
             }
             Text(
                 text = fxSummary,
-                fontFamily = InterFont,
+                fontFamily = InterFamily,
                 fontWeight = FontWeight.Medium,
                 fontSize = 12.sp,
-                color = TextMuted
+                color = palette.inkSecondary
             )
 
             if (isExporting) {
@@ -373,27 +458,21 @@ fun ExportAudioDialog(
                     )
                     Text(
                         text = "Rendering audio ${(exportProgress * 100f).roundToInt()}%...",
-                        fontFamily = InterFont,
+                        fontFamily = InterFamily,
                         fontSize = 12.5.sp,
-                        color = TextSecondary
+                        color = palette.inkSilver
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .clip(CircleShape)
-                        .background(SurfaceIcon)
-                        .premiumClickable(pressScale = 0.97f, onClick = onCancelExport)
-                        .padding(vertical = 11.dp),
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
                 ) {
-                    Text(
-                        text = "Cancel Export",
-                        fontFamily = InterFont,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.5.sp,
-                        color = TextPrimary
+                    MusicDialogPillButton(
+                        label = "Cancel Export",
+                        backgroundColor = palette.pillBg,
+                        textColor = palette.inkSilver,
+                        borderColor = Color.Transparent,
+                        onClick = onCancelExport
                     )
                 }
             } else {
@@ -405,12 +484,13 @@ fun ExportAudioDialog(
                             ExportFormat.WAV_PCM -> "WAV" to "Lossless"
                             ExportFormat.FLAC_LOSSLESS -> "FLAC" to "Lossless"
                         }
+                        val cardShape = RoundedCornerShape(12.dp)
                         Column(
                             modifier = Modifier
                                 .weight(1f)
                                 .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(if (active) accent.primary else SurfaceIcon)
+                                .clip(cardShape)
+                                .background(if (active) accent.primary else palette.pillBg)
                                 .testTag("export_format_${fmt.extension}")
                                 .premiumClickable(pressScale = 0.95f) {
                                     selectedFormat = fmt
@@ -421,19 +501,19 @@ fun ExportAudioDialog(
                         ) {
                             Text(
                                 text = shortTitle,
-                                fontFamily = OutfitFont,
+                                fontFamily = InterFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
-                                color = if (active) accent.onPrimary else TextPrimary,
+                                color = if (active) accent.onPrimary else palette.inkPrimary,
                                 maxLines = 1,
                                 textAlign = TextAlign.Center
                             )
                             Text(
                                 text = subtitle,
-                                fontFamily = InterFont,
+                                fontFamily = InterFamily,
                                 fontWeight = FontWeight.Medium,
                                 fontSize = 10.5.sp,
-                                color = if (active) accent.onPrimary.copy(alpha = 0.85f) else TextMuted,
+                                color = if (active) accent.onPrimary.copy(alpha = 0.85f) else palette.inkSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center
@@ -441,47 +521,27 @@ fun ExportAudioDialog(
                         }
                     }
                 }
+                Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .premiumClickable(pressScale = 0.95f, onClick = onDismiss)
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Cancel",
-                            fontFamily = InterFont,
-                            fontSize = 13.5.sp,
-                            color = TextMuted
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .background(accent.primary)
-                            .testTag("confirm_export_button")
-                            .premiumClickable(pressScale = 0.95f) {
-                                onStartExport(selectedFormat)
-                            }
-                            .padding(horizontal = 18.dp, vertical = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Export",
-                            fontFamily = InterFont,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.5.sp,
-                            color = accent.onPrimary
-                        )
-                    }
+                    MusicDialogPillButton(
+                        label = "Cancel",
+                        backgroundColor = palette.pillBg,
+                        textColor = palette.inkSilver,
+                        borderColor = Color.Transparent,
+                        onClick = onDismiss
+                    )
+                    MusicDialogPillButton(
+                        label = "Export",
+                        backgroundColor = accent.primary,
+                        textColor = onAccentColor(accent.primary),
+                        borderColor = Color.Transparent,
+                        testTagName = "confirm_export_button",
+                        onClick = { onStartExport(selectedFormat) }
+                    )
                 }
             }
         }
@@ -490,111 +550,117 @@ fun ExportAudioDialog(
 
 @Composable
 fun RenameTrackDialog(
-    title: String = "Rename Audio File",
+    title: String = "Rename",
     currentTitle: String,
     placeholder: String = "",
     onConfirmRename: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = NexaTheme.colors
     val accent = LocalAppAccent.current
-    var nameInput by remember(currentTitle) { mutableStateOf(currentTitle) }
+    val focusRequester = remember { FocusRequester() }
+    var nameInput by remember(currentTitle) {
+        mutableStateOf(
+            TextFieldValue(
+                text = currentTitle,
+                selection = TextRange(0, currentTitle.length)
+            )
+        )
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    val fieldLabel = remember(title) {
+        if (title.contains("Playlist", ignoreCase = true)) "Playlist name" else "Name"
+    }
+    val dialogShape = RoundedCornerShape(24.dp)
 
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(SurfaceSheet)
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .clip(dialogShape)
+                .background(palette.surfaceElevated)
+                .padding(22.dp)
         ) {
             Text(
                 text = title,
-                fontFamily = OutfitFont,
+                fontFamily = InterFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 17.sp,
-                color = TextPrimary
+                fontSize = 19.sp,
+                color = palette.inkPrimary
             )
-            Box(
+            Spacer(modifier = Modifier.height(14.dp))
+            OutlinedTextField(
+                value = nameInput,
+                onValueChange = { nameInput = it },
+                singleLine = false,
+                minLines = 1,
+                maxLines = 4,
+                label = { Text(fieldLabel, fontFamily = InterFamily) },
+                placeholder = if (placeholder.isNotBlank()) {
+                    { Text(placeholder, fontFamily = InterFamily, color = palette.inkSecondary) }
+                } else null,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        val cleaned = nameInput.text.replace("\n", " ").trim()
+                        if (cleaned.isNotEmpty()) {
+                            onConfirmRename(cleaned)
+                            onDismiss()
+                        }
+                    }
+                ),
+                textStyle = TextStyle(
+                    fontFamily = InterFamily,
+                    fontSize = 14.5.sp,
+                    color = palette.inkPrimary
+                ),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = accent.primary,
+                    unfocusedBorderColor = palette.borderPopover,
+                    focusedTextColor = palette.inkPrimary,
+                    unfocusedTextColor = palette.inkPrimary,
+                    focusedLabelColor = accent.primary,
+                    unfocusedLabelColor = palette.inkSecondary,
+                    focusedContainerColor = palette.pillBg.copy(alpha = 0.65f),
+                    unfocusedContainerColor = palette.pillBg.copy(alpha = 0.65f),
+                    cursorColor = accent.primary
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(CircleShape)
-                    .background(SurfaceInput)
-                    .padding(horizontal = 16.dp, vertical = 11.dp)
-            ) {
-                if (nameInput.isEmpty() && placeholder.isNotEmpty()) {
-                    Text(
-                        text = placeholder,
-                        fontFamily = InterFont,
-                        fontSize = 14.sp,
-                        color = TextMuted
-                    )
-                }
-                BasicTextField(
-                    value = nameInput,
-                    onValueChange = { nameInput = it },
-                    singleLine = true,
-                    cursorBrush = SolidColor(accent.primary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(
-                        onDone = {
-                            if (nameInput.isNotBlank()) {
-                                onConfirmRename(nameInput.trim())
-                                onDismiss()
-                            }
-                        }
-                    ),
-                    textStyle = TextStyle(
-                        fontFamily = InterFont,
-                        fontSize = 14.sp,
-                        color = TextPrimary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+                    .focusRequester(focusRequester)
+                    .testTag("rename_dialog_input")
+            )
+            Spacer(modifier = Modifier.height(20.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(CircleShape)
-                        .premiumClickable(pressScale = 0.95f, onClick = onDismiss)
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Cancel",
-                        fontFamily = InterFont,
-                        fontSize = 13.5.sp,
-                        color = TextMuted
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(CircleShape)
-                        .background(accent.primary)
-                        .premiumClickable(pressScale = 0.95f) {
-                            if (nameInput.isNotBlank()) {
-                                onConfirmRename(nameInput.trim())
-                                onDismiss()
-                            }
+                MusicDialogPillButton(
+                    label = "Cancel",
+                    backgroundColor = palette.pillBg,
+                    textColor = palette.inkSilver,
+                    borderColor = Color.Transparent,
+                    onClick = onDismiss
+                )
+                MusicDialogPillButton(
+                    label = "Save",
+                    backgroundColor = accent.primary,
+                    textColor = onAccentColor(accent.primary),
+                    borderColor = Color.Transparent,
+                    testTagName = "rename_dialog_save_button",
+                    onClick = {
+                        val cleaned = nameInput.text.replace("\n", " ").trim()
+                        if (cleaned.isNotEmpty()) {
+                            onConfirmRename(cleaned)
+                            onDismiss()
                         }
-                        .padding(horizontal = 18.dp, vertical = 9.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Save",
-                        fontFamily = InterFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.5.sp,
-                        color = accent.onPrimary
-                    )
-                }
+                    }
+                )
             }
         }
     }
@@ -608,74 +674,55 @@ fun DeleteConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = NexaTheme.colors
+    val dialogShape = RoundedCornerShape(24.dp)
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(SurfaceSheet)
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .clip(dialogShape)
+                .background(palette.surfaceElevated)
+                .padding(22.dp)
         ) {
             Text(
                 text = title,
-                fontFamily = OutfitFont,
+                fontFamily = InterFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 17.sp,
-                color = TextPrimary
+                fontSize = 20.sp,
+                color = palette.inkPrimary
             )
+            Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = message,
-                fontFamily = InterFont,
-                fontSize = 13.5.sp,
-                color = TextMuted
+                fontFamily = InterFamily,
+                fontSize = 14.sp,
+                color = palette.inkSilver,
+                lineHeight = 20.sp
             )
+            Spacer(modifier = Modifier.height(22.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(CircleShape)
-                        .premiumClickable(pressScale = 0.95f, onClick = onDismiss)
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Cancel",
-                        fontFamily = InterFont,
-                        fontSize = 13.5.sp,
-                        color = TextMuted
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Box(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(CircleShape)
-                        .background(AccentAppleRed)
-                        .premiumClickable(pressScale = 0.95f) {
-                            onConfirm()
-                            onDismiss()
-                        }
-                        .padding(horizontal = 18.dp, vertical = 9.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    val confirmTextColor = if (
-                        androidx.compose.ui.graphics.Color(AccentAppleRed.value).let {
-                            0.2126f * it.red + 0.7152f * it.green + 0.0722f * it.blue
-                        } > 0.55f
-                    ) Color(0xFF0A0A0A) else Color(0xFFFDFBFE)
-                    Text(
-                        text = confirmLabel,
-                        fontFamily = InterFont,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.5.sp,
-                        color = confirmTextColor
-                    )
-                }
+                MusicDialogPillButton(
+                    label = "Cancel",
+                    backgroundColor = palette.pillBg,
+                    textColor = palette.inkSilver,
+                    borderColor = Color.Transparent,
+                    onClick = onDismiss
+                )
+                MusicDialogPillButton(
+                    label = confirmLabel,
+                    backgroundColor = palette.danger,
+                    textColor = Color.White,
+                    borderColor = Color.Transparent,
+                    testTagName = "confirm_delete_button",
+                    onClick = {
+                        onConfirm()
+                        onDismiss()
+                    }
+                )
             }
         }
     }
@@ -772,34 +819,37 @@ fun TrackInfoDialog(
         }
     }
 
+    val palette = NexaTheme.colors
+    val dialogShape = RoundedCornerShape(24.dp)
+
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 520.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(SurfaceSheet)
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .heightIn(max = 540.dp)
+                .clip(dialogShape)
+                .background(palette.surfaceElevated)
+                .padding(22.dp)
         ) {
             Text(
-                text = "Track Info",
-                fontFamily = OutfitFont,
+                text = "Properties",
+                fontFamily = InterFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 17.sp,
-                color = accent.primary
+                fontSize = 20.sp,
+                color = palette.inkPrimary
             )
+            Spacer(modifier = Modifier.height(16.dp))
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                InfoLine("Title", track.title)
+                InfoLine("Name", track.title)
                 InfoLine("Artist", track.artist)
                 InfoLine("Album", track.album)
-                InfoLine("Folder", track.folderName)
+                InfoLine("Location", track.folderName)
                 InfoLine("Duration", formatTimeMs(track.durationMs))
                 techMeta.sampleRateHz?.let { sr ->
                     InfoLine("Sample Rate", "${String.format(Locale.US, "%.1f", sr / 1000f)} kHz")
@@ -824,22 +874,18 @@ fun TrackInfoDialog(
                 }
                 InfoLine("Source", locationDisplay)
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .clip(CircleShape)
-                    .background(SurfaceIcon)
-                    .premiumClickable(pressScale = 0.97f, onClick = onDismiss)
-                    .padding(vertical = 11.dp),
-                contentAlignment = Alignment.Center
+            Spacer(modifier = Modifier.height(22.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
             ) {
-                Text(
-                    text = "Close",
-                    fontFamily = InterFont,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.5.sp,
-                    color = TextPrimary
+                MusicDialogPillButton(
+                    label = "OK",
+                    backgroundColor = accent.primary,
+                    textColor = onAccentColor(accent.primary),
+                    borderColor = Color.Transparent,
+                    testTagName = "properties_ok_button",
+                    onClick = onDismiss
                 )
             }
         }
@@ -848,28 +894,28 @@ fun TrackInfoDialog(
 
 @Composable
 private fun InfoLine(label: String, value: String) {
+    val palette = NexaTheme.colors
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
+        verticalAlignment = Alignment.Top
     ) {
         Text(
             text = label,
-            fontFamily = InterFont,
-            fontSize = 12.5.sp,
-            color = TextMuted
+            fontFamily = InterFamily,
+            fontSize = 13.5.sp,
+            color = palette.inkSecondary,
+            modifier = Modifier.width(92.dp)
         )
-        Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = value,
             style = TextStyle(
-                fontFamily = InterFont,
+                fontFamily = InterFamily,
                 fontWeight = FontWeight.Medium,
-                fontSize = 12.5.sp,
-                color = TextPrimary,
+                fontSize = 13.5.sp,
+                color = palette.inkPrimary,
                 fontFeatureSettings = "tnum"
             ),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            modifier = Modifier.weight(1f)
         )
     }
 }

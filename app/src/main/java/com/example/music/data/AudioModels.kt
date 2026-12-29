@@ -19,7 +19,8 @@ data class AudioTrackItem(
     val isExported: Boolean = false,
     val albumArtUri: String? = null,
     val mimeType: String = "",
-    val sizeBytes: Long = 0L
+    val sizeBytes: Long = 0L,
+    val folderPath: String = ""
 )
 
 @Immutable
@@ -38,6 +39,50 @@ data class PlaylistItem(
             PlaylistItem(id = FAVORITES_ID, name = FAVORITES_NAME, trackIds = trackIds)
     }
 }
+
+enum class SmartPlaylistKind(val id: String, val title: String, val subtitle: String) {
+    MOST_PLAYED("smart_most_played", "Most Played", "Top tracks you play most"),
+    RECENTLY_PLAYED("smart_recently_played", "Recently Played", "Songs you listened to recently"),
+    RECENTLY_ADDED("smart_recently_added", "Recently Added", "Newest tracks in your library");
+
+    companion object {
+        fun fromId(id: String?): SmartPlaylistKind? = entries.firstOrNull { it.id == id }
+    }
+}
+
+@Immutable
+data class TrackPlayStat(
+    val playCount: Int = 0,
+    val lastPlayedAtMs: Long = 0L
+)
+
+@Immutable
+data class LyricLine(
+    val timeMs: Long? = null,
+    val text: String
+)
+
+@Immutable
+data class TrackLyrics(
+    val lines: List<LyricLine>,
+    val isSynced: Boolean
+)
+
+@Immutable
+data class CustomEffectMixPreset(
+    val id: String,
+    val name: String,
+    val tempoPercent: Float = 100f,
+    val pitchSemitones: Float = 0f,
+    val linkTempoAndPitch: Boolean = false,
+    val reverbEnabled: Boolean = false,
+    val reverbPreset: ReverbPreset = ReverbPreset.ROOM,
+    val reverbWetMix: Float = ReverbPreset.ROOM.wetMix,
+    val reverbDryMix: Float = ReverbPreset.ROOM.dryMix,
+    val reverbRoomSize: Float = ReverbPreset.ROOM.roomSize,
+    val preserveFormants: Boolean = true,
+    val equalizer: EqualizerSettings = EqualizerSettings()
+)
 
 @Immutable
 data class TrackDspPreset(
@@ -145,6 +190,10 @@ data class AppPreferences(
     val importedTracks: List<AudioTrackItem> = emptyList(),
     val playlists: List<PlaylistItem> = emptyList(),
     val trackPresets: Map<String, TrackDspPreset> = emptyMap(),
+    val customMixPresets: List<CustomEffectMixPreset> = emptyList(),
+    val crossfadeSeconds: Int = 0,
+    val trackPlayStats: Map<String, TrackPlayStat> = emptyMap(),
+    val dailyMusicMinutes: Map<String, Int> = emptyMap(),
     val lastTrackId: String = "",
     val lastTrackUri: String = "",
     val lastPositionMs: Long = 0L,

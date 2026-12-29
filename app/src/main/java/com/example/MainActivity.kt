@@ -29,6 +29,8 @@ import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -44,6 +46,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -86,6 +89,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -97,6 +101,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -116,6 +121,7 @@ import androidx.fragment.app.FragmentActivity
 import com.example.data.vault.VaultAuthResult
 import com.example.ui.screens.player.hasOsPipPermission
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -154,7 +160,9 @@ import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.onAccentColor
 import com.example.ui.theme.resolveIsDark
+import com.example.music.MusicFullPlayerOverlay
 import com.example.music.MusicHostScreen
+import com.example.music.data.LibraryTab
 import com.example.music.ui.MusicPlayerViewModel
 import com.example.music.ui.screens.MiniPlayerDock
 import com.example.music.ui.theme.MusicSpeedTheme
@@ -606,7 +614,6 @@ class MainActivity : FragmentActivity() {
                                     )
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(palette.surfaceElevated)
-                                    .border(1.dp, palette.borderPopover, RoundedCornerShape(16.dp))
                                     .clickable {
                                         val effectiveVideo = bgVideo.copy(
                                             width = bgVideo.width.takeIf { it > 0 } ?: activeVideoDimensions.first,
@@ -1258,9 +1265,45 @@ private fun MainShell(
     val isInitialScanPending by viewModel.isInitialScanPending.collectAsStateWithLifecycle()
     val hasMediaPermission by viewModel.hasMediaPermission.collectAsStateWithLifecycle()
 
+    val musicBarVm = remember(settings.showMusicTab) {
+        if (settings.showMusicTab) musicViewModelProvider() else null
+    }
+    val musicBarState = musicBarVm?.uiState?.collectAsStateWithLifecycle()?.value
+    val musicSettingsRepo = remember(context) {
+        com.example.music.data.AppSettingsRepository.getInstance(context)
+    }
+    val dailyMusicMinutes by musicSettingsRepo.dailyMusicMinutesFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
+    LaunchedEffect(musicBarVm, settings.musicCrossfadeSeconds) {
+        musicBarVm?.setCrossfadeSeconds(settings.musicCrossfadeSeconds)
+    }
+    val scope = rememberCoroutineScope()
+    val fullPlayerExpansion = remember { Animatable(if (isMusicFullPlayerExpanded) 1f else 0f) }
+    val smoothExpandEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    val smoothCollapseEasing = remember { CubicBezierEasing(0.4f, 0f, 0.2f, 1f) }
+
+    fun openMusicFullPlayer() {
+        onMusicFullPlayerExpandedChange(true)
+        scope.launch {
+            fullPlayerExpansion.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 300, easing = smoothExpandEasing)
+            )
+        }
+    }
+
+    fun closeMusicFullPlayer() {
+        onMusicFullPlayerExpandedChange(false)
+        scope.launch {
+            fullPlayerExpansion.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 250, easing = smoothCollapseEasing)
+            )
+        }
+    }
+
     LaunchedEffect(settings.showMusicTab, currentRoute) {
         if (!settings.showMusicTab && currentRoute == KinoXRoutes.MUSIC) {
-            onMusicFullPlayerExpandedChange(false)
+            closeMusicFullPlayer()
             navController.navigate(KinoXRoutes.HOME) {
                 popUpTo(KinoXRoutes.HOME) { inclusive = true }
                 launchSingleTop = true
@@ -1268,14 +1311,15 @@ private fun MainShell(
         }
     }
 
-    val musicBarVm = remember(settings.showMusicTab) {
-        if (settings.showMusicTab) musicViewModelProvider() else null
-    }
-    val musicBarState = musicBarVm?.uiState?.collectAsStateWithLifecycle()?.value
-    var pendingOpenMusicFullPlayer by remember { mutableStateOf(false) }
+    val isMusicDrilledDown = musicBarState != null && (
+        (musicBarState.activeTab == LibraryTab.PLAYLISTS && musicBarState.selectedPlaylistId != null) ||
+        ((musicBarState.activeTab == LibraryTab.ALBUMS ||
+            musicBarState.activeTab == LibraryTab.ARTISTS ||
+            musicBarState.activeTab == LibraryTab.OTHER) && musicBarState.selectedGroupFilter != null)
+    )
 
     val showBottomBar = (currentRoute == KinoXRoutes.HOME && selectedFolder == null && selectedPlaylist == null) ||
-        (currentRoute == KinoXRoutes.MUSIC && !isMusicFullPlayerExpanded) ||
+        (currentRoute == KinoXRoutes.MUSIC && !isMusicDrilledDown) ||
         currentRoute == KinoXRoutes.ME
 
     val isMusicPlayingNow = musicBarState?.isPlaying == true && musicBarState.currentTrack != null
@@ -1295,8 +1339,9 @@ private fun MainShell(
 
     val showPersistentMiniPlayer = settings.showMusicTab &&
         musicBarVm != null &&
-        musicBarState?.currentTrack != null &&
-        !isMusicFullPlayerExpanded &&
+        musicBarState != null &&
+        !musicBarState.miniPlayerDismissed &&
+        musicBarState.currentTrack != null &&
         currentRoute != KinoXRoutes.VAULT &&
         (currentRoute == KinoXRoutes.MUSIC || isMusicPlayingNow || allowMiniPlayerOutsideMusic)
 
@@ -1338,6 +1383,10 @@ private fun MainShell(
         }
     }
 
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val shellHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
+
     Scaffold(
         containerColor = palette.bgPlain,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -1359,22 +1408,21 @@ private fun MainShell(
                                 progressFlow = musicBarVm.progressState,
                                 speedChangerEnabled = settings.musicSpeedChangerEnabled,
                                 onTapExpand = {
-                                    pendingOpenMusicFullPlayer = true
-                                    if (currentRoute != KinoXRoutes.MUSIC) {
-                                        navController.navigate(KinoXRoutes.MUSIC) {
-                                            launchSingleTop = true
-                                        }
+                                    if (musicBarState.currentTrack != null || musicBarState.allTracks.isNotEmpty()) {
+                                        openMusicFullPlayer()
                                     }
                                 },
-                                onDragUpDelta = {},
+                                onDragUpDelta = { deltaPx ->
+                                    scope.launch {
+                                        val dragRange = (shellHeightPx * 0.55f).coerceAtLeast(1f)
+                                        fullPlayerExpansion.snapTo((deltaPx / dragRange).coerceIn(0f, 1f))
+                                    }
+                                },
                                 onDragUpEnd = { shouldOpen ->
-                                    if (shouldOpen) {
-                                        pendingOpenMusicFullPlayer = true
-                                        if (currentRoute != KinoXRoutes.MUSIC) {
-                                            navController.navigate(KinoXRoutes.MUSIC) {
-                                                launchSingleTop = true
-                                            }
-                                        }
+                                    if (shouldOpen || fullPlayerExpansion.value >= 0.22f) {
+                                        openMusicFullPlayer()
+                                    } else {
+                                        closeMusicFullPlayer()
                                     }
                                 },
                                 onTogglePlayPause = { musicBarVm.togglePlayPause() },
@@ -1433,6 +1481,13 @@ private fun MainShell(
                 .background(palette.bgPlain)
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .padding(innerPadding)
+                .then(
+                    if (!showBottomBar && !showPersistentMiniPlayer && currentRoute == KinoXRoutes.MUSIC) {
+                        Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                    } else {
+                        Modifier
+                    }
+                )
         ) {
         NavHost(
             navController = navController,
@@ -1530,12 +1585,10 @@ private fun MainShell(
                     hostAccent = accentColor,
                     speedChangerEnabled = settings.musicSpeedChangerEnabled,
                     isActiveTab = currentRoute == KinoXRoutes.MUSIC,
+                    isFullPlayerOpen = isMusicFullPlayerExpanded || fullPlayerExpansion.value > 0.005f,
                     onOpenMusicSettings = {
                         navController.navigate(KinoXRoutes.MUSIC_SETTINGS) { launchSingleTop = true }
                     },
-                    onFullPlayerExpandedChange = onMusicFullPlayerExpandedChange,
-                    openFullPlayerTrigger = pendingOpenMusicFullPlayer,
-                    onFullPlayerTriggerConsumed = { pendingOpenMusicFullPlayer = false },
                     onSuppressNextAutoLock = onSuppressNextAutoLock
                 )
             }
@@ -1552,7 +1605,10 @@ private fun MainShell(
                     },
                     onOpenSettings = {
                         navController.navigate(KinoXRoutes.SETTINGS) { launchSingleTop = true }
-                    }
+                    },
+                    musicTracks = if (settings.showMusicTab) musicBarState?.allTracks.orEmpty() else emptyList(),
+                    dailyMusicMinutes = dailyMusicMinutes,
+                    showMusicStats = settings.showMusicTab
                 )
             }
 
@@ -1666,6 +1722,29 @@ private fun MainShell(
         ) {
             ExitConfirmPill()
         }
+        }
+    }
+
+        if (settings.showMusicTab && musicBarVm != null) {
+            MusicFullPlayerOverlay(
+                viewModel = musicBarVm,
+                hostAccent = accentColor,
+                speedChangerEnabled = settings.musicSpeedChangerEnabled,
+                expansionProgress = fullPlayerExpansion.value,
+                isExpanded = isMusicFullPlayerExpanded,
+                onDragProgress = { next ->
+                    scope.launch { fullPlayerExpansion.snapTo(next) }
+                },
+                onDragEnd = { shouldCollapse ->
+                    if (shouldCollapse) closeMusicFullPlayer() else openMusicFullPlayer()
+                },
+                onCollapseRequested = { closeMusicFullPlayer() },
+                onOpenMusicSettings = {
+                    closeMusicFullPlayer()
+                    navController.navigate(KinoXRoutes.MUSIC_SETTINGS) { launchSingleTop = true }
+                },
+                onSuppressNextAutoLock = onSuppressNextAutoLock
+            )
         }
     }
 

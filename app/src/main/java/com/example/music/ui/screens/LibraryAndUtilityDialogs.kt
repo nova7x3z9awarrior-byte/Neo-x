@@ -17,15 +17,16 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,12 +34,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,17 +54,10 @@ import com.example.music.data.PlaylistItem
 import com.example.music.ui.PlaylistSummary
 import com.example.music.ui.components.AppVectors
 import com.example.music.ui.components.premiumClickable
-import com.example.music.ui.theme.DividerColor
-import com.example.music.ui.theme.InterFont
 import com.example.music.ui.theme.LocalAppAccent
-import com.example.music.ui.theme.OutfitFont
-import com.example.music.ui.theme.SurfaceIcon
-import com.example.music.ui.theme.SurfaceInput
-import com.example.music.ui.theme.SurfaceSheet
-import com.example.music.ui.theme.TextDim
-import com.example.music.ui.theme.TextMuted
-import com.example.music.ui.theme.TextPrimary
-import com.example.music.ui.theme.TextSecondary
+import com.example.ui.theme.InterFamily
+import com.example.ui.theme.NexaTheme
+import com.example.ui.theme.onAccentColor
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -70,6 +68,7 @@ fun SleepTimerDialog(
     onSelectMinutes: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = NexaTheme.colors
     val accent = LocalAppAccent.current
     val endOfTrackSentinel = DspEngineController.SLEEP_TIMER_END_OF_TRACK
     val isEndOfTrack = selectedMinutes == endOfTrackSentinel
@@ -77,14 +76,15 @@ fun SleepTimerDialog(
         listOf(0 to "Off", 5 to "5 min", 10 to "10 min"),
         listOf(15 to "15 min", 30 to "30 min", 45 to "45 min")
     )
+    val dialogShape = RoundedCornerShape(24.dp)
 
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(SurfaceSheet)
-                .padding(20.dp),
+                .clip(dialogShape)
+                .background(palette.surfaceElevated)
+                .padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -99,37 +99,37 @@ fun SleepTimerDialog(
                 )
                 Text(
                     text = "Sleep Timer",
-                    fontFamily = OutfitFont,
+                    fontFamily = InterFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 17.sp,
-                    color = TextPrimary
+                    fontSize = 19.sp,
+                    color = palette.inkPrimary
                 )
             }
             when {
                 isEndOfTrack -> {
                     Text(
                         text = "Playback stops when this song finishes",
-                        fontFamily = InterFont,
+                        fontFamily = InterFamily,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.5.sp,
+                        fontSize = 13.sp,
                         color = accent.primary
                     )
                 }
                 remainingSec > 0 -> {
                     Text(
                         text = "Playback stops automatically in ${formatTimeSec(remainingSec)}",
-                        fontFamily = InterFont,
+                        fontFamily = InterFamily,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.5.sp,
+                        fontSize = 13.sp,
                         color = accent.primary
                     )
                 }
                 else -> {
                     Text(
                         text = "Automatically pause playback after a duration",
-                        fontFamily = InterFont,
-                        fontSize = 12.5.sp,
-                        color = TextMuted
+                        fontFamily = InterFamily,
+                        fontSize = 13.sp,
+                        color = palette.inkSecondary
                     )
                 }
             }
@@ -146,7 +146,7 @@ fun SleepTimerDialog(
                                 .weight(1f)
                                 .minimumInteractiveComponentSize()
                                 .clip(CircleShape)
-                                .background(if (active) accent.primary else SurfaceIcon)
+                                .background(if (active) accent.primary else palette.pillBg)
                                 .premiumClickable(pressScale = 0.94f) {
                                     onSelectMinutes(minutes)
                                     onDismiss()
@@ -156,10 +156,10 @@ fun SleepTimerDialog(
                         ) {
                             Text(
                                 text = label,
-                                fontFamily = InterFont,
+                                fontFamily = InterFamily,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                 fontSize = 12.5.sp,
-                                color = if (active) accent.onPrimary else TextSecondary
+                                color = if (active) accent.onPrimary else palette.inkSilver
                             )
                         }
                     }
@@ -175,7 +175,7 @@ fun SleepTimerDialog(
                         .weight(1f)
                         .minimumInteractiveComponentSize()
                         .clip(CircleShape)
-                        .background(if (active60) accent.primary else SurfaceIcon)
+                        .background(if (active60) accent.primary else palette.pillBg)
                         .premiumClickable(pressScale = 0.94f) {
                             onSelectMinutes(60)
                             onDismiss()
@@ -185,10 +185,10 @@ fun SleepTimerDialog(
                 ) {
                     Text(
                         text = "60 min",
-                        fontFamily = InterFont,
+                        fontFamily = InterFamily,
                         fontWeight = if (active60) FontWeight.Bold else FontWeight.Medium,
                         fontSize = 12.5.sp,
-                        color = if (active60) accent.onPrimary else TextSecondary
+                        color = if (active60) accent.onPrimary else palette.inkSilver
                     )
                 }
                 Box(
@@ -196,7 +196,7 @@ fun SleepTimerDialog(
                         .weight(2f)
                         .minimumInteractiveComponentSize()
                         .clip(CircleShape)
-                        .background(if (isEndOfTrack) accent.primary else SurfaceIcon)
+                        .background(if (isEndOfTrack) accent.primary else palette.pillBg)
                         .testTag("sleep_timer_end_of_track")
                         .premiumClickable(pressScale = 0.94f) {
                             onSelectMinutes(endOfTrackSentinel)
@@ -207,10 +207,10 @@ fun SleepTimerDialog(
                 ) {
                     Text(
                         text = "End of Track",
-                        fontFamily = InterFont,
+                        fontFamily = InterFamily,
                         fontWeight = if (isEndOfTrack) FontWeight.Bold else FontWeight.Medium,
                         fontSize = 12.5.sp,
-                        color = if (isEndOfTrack) accent.onPrimary else TextSecondary
+                        color = if (isEndOfTrack) accent.onPrimary else palette.inkSilver
                     )
                 }
             }
@@ -225,14 +225,16 @@ fun HiddenTracksDialog(
     onRestoreAll: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = NexaTheme.colors
     val accent = LocalAppAccent.current
+    val dialogShape = RoundedCornerShape(24.dp)
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(SurfaceSheet)
-                .padding(20.dp),
+                .clip(dialogShape)
+                .background(palette.surfaceElevated)
+                .padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -242,10 +244,10 @@ fun HiddenTracksDialog(
             ) {
                 Text(
                     text = "Hidden Songs",
-                    fontFamily = OutfitFont,
+                    fontFamily = InterFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 17.sp,
-                    color = TextPrimary
+                    fontSize = 19.sp,
+                    color = palette.inkPrimary
                 )
                 if (hiddenTracks.isNotEmpty()) {
                     Box(
@@ -261,7 +263,7 @@ fun HiddenTracksDialog(
                     ) {
                         Text(
                             text = "Restore All",
-                            fontFamily = InterFont,
+                            fontFamily = InterFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.5.sp,
                             color = accent.primary
@@ -272,10 +274,11 @@ fun HiddenTracksDialog(
 
             if (hiddenTracks.isEmpty()) {
                 Text(
-                    text = "No songs are currently hidden. Use \"Hide from Library\" in any song's 3-dot menu to hide tracks you don't want in your library.",
-                    fontFamily = InterFont,
-                    fontSize = 13.sp,
-                    color = TextMuted
+                    text = "No songs are currently hidden. Use \"Hide song\" in any song's 3-dot menu to hide tracks you don't want in your library.",
+                    fontFamily = InterFamily,
+                    fontSize = 13.5.sp,
+                    color = palette.inkSecondary,
+                    lineHeight = 19.sp
                 )
             } else {
                 LazyColumn(
@@ -283,73 +286,57 @@ fun HiddenTracksDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(hiddenTracks, key = { it.id }) { track ->
+                        val rowShape = RoundedCornerShape(14.dp)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(CircleShape)
-                                .background(SurfaceIcon)
-                                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                .clip(rowShape)
+                                .background(palette.pillBg)
+                                .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = track.title,
-                                    fontFamily = OutfitFont,
+                                    fontFamily = InterFamily,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.5.sp,
-                                    color = TextPrimary,
+                                    fontSize = 14.sp,
+                                    color = palette.inkPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = track.artist,
-                                    fontFamily = InterFont,
-                                    fontSize = 11.sp,
-                                    color = TextMuted,
+                                    fontFamily = InterFamily,
+                                    fontSize = 11.5.sp,
+                                    color = palette.inkSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(CircleShape)
-                                    .background(accent.primary)
-                                    .premiumClickable(pressScale = 0.94f) {
-                                        onRestoreTrack(track.id)
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "Restore",
-                                    fontFamily = InterFont,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.5.sp,
-                                    color = accent.onPrimary
-                                )
-                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            MusicDialogPillButton(
+                                label = "Restore",
+                                backgroundColor = accent.primary,
+                                textColor = onAccentColor(accent.primary),
+                                borderColor = Color.Transparent,
+                                onClick = { onRestoreTrack(track.id) }
+                            )
                         }
                     }
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .clip(CircleShape)
-                    .background(SurfaceIcon)
-                    .premiumClickable(pressScale = 0.97f, onClick = onDismiss)
-                    .padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
             ) {
-                Text(
-                    text = "Close",
-                    fontFamily = InterFont,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.5.sp,
-                    color = TextPrimary
+                MusicDialogPillButton(
+                    label = "Close",
+                    backgroundColor = palette.pillBg,
+                    textColor = palette.inkSilver,
+                    borderColor = Color.Transparent,
+                    onClick = onDismiss
                 )
             }
         }
@@ -364,79 +351,88 @@ fun CreateOrPickPlaylistDialog(
     onCreatePlaylist: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = NexaTheme.colors
     val accent = LocalAppAccent.current
+    val focusRequester = remember { FocusRequester() }
     var nameInput by remember { mutableStateOf("") }
     var showCreateInput by remember(targetTrack) { mutableStateOf(targetTrack == null) }
+    val dialogShape = RoundedCornerShape(24.dp)
+
+    LaunchedEffect(showCreateInput) {
+        if (showCreateInput) {
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(SurfaceSheet)
-                .padding(20.dp)
+                .clip(dialogShape)
+                .background(palette.surfaceElevated)
+                .padding(22.dp)
         ) {
             if (targetTrack != null && !showCreateInput) {
                 Text(
                     text = "Add to Playlist",
-                    fontFamily = OutfitFont,
+                    fontFamily = InterFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
-                    color = TextPrimary
+                    fontSize = 19.sp,
+                    color = palette.inkPrimary
                 )
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = targetTrack.title,
-                    fontFamily = InterFont,
-                    fontSize = 12.5.sp,
-                    color = TextMuted,
+                    fontFamily = InterFamily,
+                    fontSize = 13.sp,
+                    color = palette.inkSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // First option: Create New Playlist (borderless elevated tonal card)
+                val createCardShape = RoundedCornerShape(14.dp)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(SurfaceIcon)
+                        .clip(createCardShape)
+                        .background(palette.pillBg)
                         .testTag("playlist_dialog_create_new")
                         .premiumClickable(pressScale = 0.97f) {
                             showCreateInput = true
                         }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(13.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
                             .background(accent.primary),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = AppVectors.PlaylistAdd,
                             contentDescription = "Create New Playlist",
-                            tint = accent.onPrimary,
-                            modifier = Modifier.size(21.dp)
+                            tint = onAccentColor(accent.primary),
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Create New Playlist",
-                            fontFamily = OutfitFont,
-                            fontWeight = FontWeight.Bold,
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.SemiBold,
                             fontSize = 14.5.sp,
-                            color = accent.primary
+                            color = palette.inkPrimary
                         )
                         Text(
                             text = "Start a new playlist with this song",
-                            fontFamily = InterFont,
-                            fontSize = 11.5.sp,
-                            color = TextMuted
+                            fontFamily = InterFamily,
+                            fontSize = 12.sp,
+                            color = palette.inkSecondary
                         )
                     }
                 }
@@ -444,11 +440,11 @@ fun CreateOrPickPlaylistDialog(
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
                     text = "YOUR PLAYLISTS",
-                    fontFamily = OutfitFont,
+                    fontFamily = InterFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
                     letterSpacing = 0.8.sp,
-                    color = TextMuted,
+                    color = palette.inkSecondary,
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
                 Spacer(modifier = Modifier.height(8.dp))
@@ -456,9 +452,9 @@ fun CreateOrPickPlaylistDialog(
                 if (playlistSummaries.isEmpty()) {
                     Text(
                         text = "No playlists yet. Tap above to create one.",
-                        fontFamily = InterFont,
-                        fontSize = 12.5.sp,
-                        color = TextDim,
+                        fontFamily = InterFamily,
+                        fontSize = 13.sp,
+                        color = palette.inkSecondary,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp)
                     )
                 } else {
@@ -474,12 +470,15 @@ fun CreateOrPickPlaylistDialog(
                             val pl = summary.playlist
                             val alreadyAdded = pl.trackIds.contains(targetTrack.id)
                             val countLabel = if (summary.validTrackCount == 1) "1 song" else "${summary.validTrackCount} songs"
+                            val itemShape = RoundedCornerShape(12.dp)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(if (alreadyAdded) accent.primary.copy(alpha = 0.14f) else SurfaceInput)
+                                    .clip(itemShape)
+                                    .background(
+                                        if (alreadyAdded) accent.primary.copy(alpha = 0.14f) else palette.pillBg
+                                    )
                                     .testTag("playlist_dialog_item_${pl.id}")
                                     .premiumClickable(pressScale = 0.97f) {
                                         onSelectPlaylist(pl)
@@ -490,33 +489,33 @@ fun CreateOrPickPlaylistDialog(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (alreadyAdded) accent.primary else SurfaceIcon),
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (alreadyAdded) accent.primary else palette.surfaceElevated),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = if (pl.isFavorites) AppVectors.Favorite else AppVectors.PlaylistPlay,
                                         contentDescription = null,
-                                        tint = if (alreadyAdded) accent.onPrimary else accent.primary,
+                                        tint = if (alreadyAdded) onAccentColor(accent.primary) else accent.primary,
                                         modifier = Modifier.size(19.dp)
                                     )
                                 }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = pl.name,
-                                        fontFamily = OutfitFont,
+                                        fontFamily = InterFamily,
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 14.sp,
-                                        color = TextPrimary,
+                                        color = palette.inkPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         text = if (alreadyAdded) "$countLabel • Added" else countLabel,
-                                        fontFamily = InterFont,
-                                        fontSize = 11.5.sp,
-                                        color = if (alreadyAdded) accent.primary else TextMuted
+                                        fontFamily = InterFamily,
+                                        fontSize = 12.sp,
+                                        color = if (alreadyAdded) accent.primary else palette.inkSecondary
                                     )
                                 }
                                 if (alreadyAdded) {
@@ -530,7 +529,7 @@ fun CreateOrPickPlaylistDialog(
                                         Icon(
                                             imageVector = AppVectors.Check,
                                             contentDescription = "In playlist",
-                                            tint = accent.onPrimary,
+                                            tint = onAccentColor(accent.primary),
                                             modifier = Modifier.size(14.dp)
                                         )
                                     }
@@ -540,128 +539,102 @@ fun CreateOrPickPlaylistDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(18.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .background(accent.primary)
-                            .testTag("playlist_dialog_done_button")
-                            .premiumClickable(pressScale = 0.95f, onClick = onDismiss)
-                            .padding(horizontal = 22.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Done",
-                            fontFamily = OutfitFont,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.5.sp,
-                            color = accent.onPrimary
-                        )
-                    }
+                    MusicDialogPillButton(
+                        label = "Done",
+                        backgroundColor = accent.primary,
+                        textColor = onAccentColor(accent.primary),
+                        borderColor = Color.Transparent,
+                        testTagName = "playlist_dialog_done_button",
+                        onClick = onDismiss
+                    )
                 }
             } else {
                 Text(
                     text = "Create New Playlist",
-                    fontFamily = OutfitFont,
+                    fontFamily = InterFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
-                    color = TextPrimary
+                    fontSize = 19.sp,
+                    color = palette.inkPrimary
                 )
                 Spacer(modifier = Modifier.height(14.dp))
-                Box(
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { nameInput = it },
+                    singleLine = true,
+                    label = { Text("Playlist name", fontFamily = InterFamily) },
+                    placeholder = {
+                        Text(
+                            text = "Enter playlist name",
+                            fontFamily = InterFamily,
+                            color = palette.inkSecondary
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = {
+                        if (nameInput.isNotBlank()) {
+                            onCreatePlaylist(nameInput.trim())
+                            onDismiss()
+                        }
+                    }),
+                    textStyle = TextStyle(
+                        fontFamily = InterFamily,
+                        fontSize = 14.5.sp,
+                        color = palette.inkPrimary
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accent.primary,
+                        unfocusedBorderColor = palette.borderPopover,
+                        focusedTextColor = palette.inkPrimary,
+                        unfocusedTextColor = palette.inkPrimary,
+                        focusedLabelColor = accent.primary,
+                        unfocusedLabelColor = palette.inkSecondary,
+                        focusedContainerColor = palette.pillBg.copy(alpha = 0.65f),
+                        unfocusedContainerColor = palette.pillBg.copy(alpha = 0.65f),
+                        cursorColor = accent.primary
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(SurfaceInput)
-                        .padding(horizontal = 16.dp, vertical = 13.dp)
+                        .focusRequester(focusRequester)
+                        .testTag("playlist_dialog_name_input")
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (nameInput.isEmpty()) {
-                        Text(
-                            text = "New playlist name…",
-                            fontFamily = InterFont,
-                            fontSize = 14.sp,
-                            color = TextDim
-                        )
-                    }
-                    BasicTextField(
-                        value = nameInput,
-                        onValueChange = { nameInput = it },
-                        singleLine = true,
-                        cursorBrush = SolidColor(accent.primary),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = {
+                    MusicDialogPillButton(
+                        label = if (targetTrack != null) "Back" else "Cancel",
+                        backgroundColor = palette.pillBg,
+                        textColor = palette.inkSilver,
+                        borderColor = Color.Transparent,
+                        onClick = {
+                            if (targetTrack != null) {
+                                showCreateInput = false
+                            } else {
+                                onDismiss()
+                            }
+                        }
+                    )
+                    MusicDialogPillButton(
+                        label = "Create",
+                        backgroundColor = accent.primary,
+                        textColor = onAccentColor(accent.primary),
+                        borderColor = Color.Transparent,
+                        testTagName = "playlist_dialog_confirm_create",
+                        onClick = {
                             if (nameInput.isNotBlank()) {
                                 onCreatePlaylist(nameInput.trim())
                                 onDismiss()
                             }
-                        }),
-                        textStyle = TextStyle(
-                            fontFamily = InterFont,
-                            fontSize = 14.sp,
-                            color = TextPrimary
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("playlist_dialog_name_input")
+                        }
                     )
-                }
-                Spacer(modifier = Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .premiumClickable(pressScale = 0.95f) {
-                                if (targetTrack != null) {
-                                    showCreateInput = false
-                                } else {
-                                    onDismiss()
-                                }
-                            }
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (targetTrack != null) "Back" else "Cancel",
-                            fontFamily = InterFont,
-                            fontSize = 13.5.sp,
-                            color = TextMuted
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .background(accent.primary)
-                            .testTag("playlist_dialog_confirm_create")
-                            .premiumClickable(pressScale = 0.95f) {
-                                if (nameInput.isNotBlank()) {
-                                    onCreatePlaylist(nameInput.trim())
-                                    onDismiss()
-                                }
-                            }
-                            .padding(horizontal = 18.dp, vertical = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Create",
-                            fontFamily = InterFont,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.5.sp,
-                            color = accent.onPrimary
-                        )
-                    }
                 }
             }
         }
@@ -681,20 +654,32 @@ fun NumericDspInputDialog(
     onReset: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = NexaTheme.colors
     val accent = LocalAppAccent.current
+    val focusRequester = remember { FocusRequester() }
+    val initialText = remember(mode, currentValue) {
+        if (mode == NumericDspInputMode.TEMPO) {
+            currentValue.roundToInt().toString()
+        } else {
+            String.format(Locale.US, "%.2f", currentValue)
+        }
+    }
     var textValue by remember(mode, currentValue) {
         mutableStateOf(
-            if (mode == NumericDspInputMode.TEMPO) {
-                currentValue.roundToInt().toString()
-            } else {
-                String.format(Locale.US, "%.2f", currentValue)
-            }
+            TextFieldValue(
+                text = initialText,
+                selection = TextRange(0, initialText.length)
+            )
         )
     }
     var validationError by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
     fun submitInput() {
-        val parsed = textValue.trim().replace(',', '.').toFloatOrNull()
+        val parsed = textValue.text.trim().replace(',', '.').toFloatOrNull()
         if (parsed == null) {
             validationError = "Enter a valid number"
             return
@@ -716,21 +701,23 @@ fun NumericDspInputDialog(
         onDismiss()
     }
 
+    val dialogShape = RoundedCornerShape(24.dp)
+
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(SurfaceSheet)
-                .padding(20.dp),
+                .clip(dialogShape)
+                .background(palette.surfaceElevated)
+                .padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
                 text = if (mode == NumericDspInputMode.TEMPO) "Set Tempo (%)" else "Set Pitch (Semitones)",
-                fontFamily = OutfitFont,
+                fontFamily = InterFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 17.sp,
-                color = accent.primary
+                fontSize = 19.sp,
+                color = palette.inkPrimary
             )
             Text(
                 text = if (mode == NumericDspInputMode.TEMPO) {
@@ -738,48 +725,58 @@ fun NumericDspInputDialog(
                 } else {
                     "Enter exact semitones from -12.00 to +12.00"
                 },
-                fontFamily = InterFont,
-                fontSize = 12.5.sp,
-                color = TextMuted
+                fontFamily = InterFamily,
+                fontSize = 13.sp,
+                color = palette.inkSecondary
             )
-            Box(
+            OutlinedTextField(
+                value = textValue,
+                onValueChange = {
+                    textValue = it
+                    validationError = null
+                },
+                singleLine = true,
+                label = {
+                    Text(
+                        text = if (mode == NumericDspInputMode.TEMPO) "Tempo (%)" else "Pitch (st)",
+                        fontFamily = InterFamily
+                    )
+                },
+                isError = validationError != null,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (mode == NumericDspInputMode.TEMPO) KeyboardType.Decimal else KeyboardType.Text,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { submitInput() }),
+                textStyle = TextStyle(
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 16.sp,
+                    color = palette.inkPrimary,
+                    fontFeatureSettings = "tnum"
+                ),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = accent.primary,
+                    unfocusedBorderColor = palette.borderPopover,
+                    focusedTextColor = palette.inkPrimary,
+                    unfocusedTextColor = palette.inkPrimary,
+                    focusedLabelColor = accent.primary,
+                    unfocusedLabelColor = palette.inkSecondary,
+                    focusedContainerColor = palette.pillBg.copy(alpha = 0.65f),
+                    unfocusedContainerColor = palette.pillBg.copy(alpha = 0.65f),
+                    cursorColor = accent.primary
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(CircleShape)
-                    .background(SurfaceInput)
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            ) {
-                BasicTextField(
-                    value = textValue,
-                    onValueChange = {
-                        textValue = it
-                        validationError = null
-                    },
-                    singleLine = true,
-                    cursorBrush = SolidColor(accent.primary),
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = if (mode == NumericDspInputMode.TEMPO) KeyboardType.Decimal else KeyboardType.Text,
-                        imeAction = ImeAction.Done
-                    ),
-                    keyboardActions = KeyboardActions(onDone = { submitInput() }),
-                    textStyle = TextStyle(
-                        fontFamily = OutfitFont,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 16.sp,
-                        color = TextPrimary,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("numeric_dsp_input")
-                )
-            }
+                    .focusRequester(focusRequester)
+                    .testTag("numeric_dsp_input")
+            )
             if (validationError != null) {
                 Text(
                     text = validationError.orEmpty(),
-                    fontFamily = InterFont,
+                    fontFamily = InterFamily,
                     fontSize = 12.sp,
-                    color = accent.primary
+                    color = palette.danger
                 )
             }
             Row(
@@ -787,66 +784,36 @@ fun NumericDspInputDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(CircleShape)
-                        .background(SurfaceIcon)
-                        .testTag("numeric_dsp_reset")
-                        .premiumClickable(pressScale = 0.95f) {
-                            onReset()
-                            onDismiss()
-                        }
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (mode == NumericDspInputMode.TEMPO) "Reset 100%" else "Reset 0.00",
-                        fontFamily = InterFont,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.5.sp,
-                        color = TextSecondary
-                    )
-                }
+                MusicDialogPillButton(
+                    label = if (mode == NumericDspInputMode.TEMPO) "Reset 100%" else "Reset 0.00",
+                    backgroundColor = palette.pillBg,
+                    textColor = palette.inkSilver,
+                    borderColor = palette.borderPopover,
+                    testTagName = "numeric_dsp_reset",
+                    onClick = {
+                        onReset()
+                        onDismiss()
+                    }
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .premiumClickable(pressScale = 0.95f, onClick = onDismiss)
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Cancel",
-                            fontFamily = InterFont,
-                            fontSize = 13.5.sp,
-                            color = TextMuted
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .background(accent.primary)
-                            .testTag("numeric_dsp_apply")
-                            .premiumClickable(pressScale = 0.95f) {
-                                submitInput()
-                            }
-                            .padding(horizontal = 18.dp, vertical = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Apply",
-                            fontFamily = InterFont,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.5.sp,
-                            color = accent.onPrimary
-                        )
-                    }
+                    MusicDialogPillButton(
+                        label = "Cancel",
+                        backgroundColor = palette.pillBg,
+                        textColor = palette.inkSilver,
+                        borderColor = Color.Transparent,
+                        onClick = onDismiss
+                    )
+                    MusicDialogPillButton(
+                        label = "Apply",
+                        backgroundColor = accent.primary,
+                        textColor = onAccentColor(accent.primary),
+                        borderColor = Color.Transparent,
+                        testTagName = "numeric_dsp_apply",
+                        onClick = { submitInput() }
+                    )
                 }
             }
         }

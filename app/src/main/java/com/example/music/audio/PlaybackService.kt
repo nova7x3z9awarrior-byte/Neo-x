@@ -170,6 +170,10 @@ object DspEngineController {
     var speedEffectsBypassed: Boolean = false
         private set
 
+    @Volatile
+    var crossfadeSeconds: Int = 0
+        private set
+
     fun updatePlaceholderTheme(
         isDark: Boolean,
         accentArgb: Int,
@@ -245,6 +249,7 @@ object DspEngineController {
         rv.snapTargetsImmediate()
         service.applyHeadsetUnplugPolicy(pauseOnHeadsetUnplug)
         service.applyAudioFocusPolicy(ignoreAudioFocus)
+        service.applyCrossfadePolicy(crossfadeSeconds)
 
         val pendingTimer = pendingSleepTimerMinutes
         pendingSleepTimerMinutes = null
@@ -353,6 +358,12 @@ object DspEngineController {
         serviceInstance?.applyAudioFocusPolicy(enabled)
     }
 
+    fun updateCrossfadeSeconds(seconds: Int) {
+        val clamped = seconds.coerceIn(0, 10)
+        crossfadeSeconds = clamped
+        serviceInstance?.applyCrossfadePolicy(clamped)
+    }
+
     internal fun publishSleepTimer(remainingSec: Int, selectedMinutes: Int) {
         _sleepTimerRemainingSec.value = remainingSec.coerceAtLeast(0)
         _sleepTimerSelectedMinutes.value = if (selectedMinutes == SLEEP_TIMER_END_OF_TRACK) {
@@ -429,6 +440,11 @@ object DspEngineController {
     fun placeIndexNextInShuffle(targetIndex: Int, currentIndex: Int, itemCount: Int) {
         val service = serviceInstance ?: return
         service.placeIndexNextInShuffle(targetIndex, currentIndex, itemCount)
+    }
+
+    fun moveExistingIndexNextInShuffle(targetIndex: Int, currentIndex: Int, itemCount: Int) {
+        val service = serviceInstance ?: return
+        service.moveExistingIndexNextInShuffle(targetIndex, currentIndex, itemCount)
     }
 
     fun moveShuffleOrderDisplayItem(fromDisplayIdx: Int, toDisplayIdx: Int) {
@@ -1360,6 +1376,8 @@ class PlaybackService : MediaSessionService() {
     private var bitmapLoader: EmbeddedTrackBitmapLoader? = null
     private var notificationProvider: EmbeddedArtworkNotificationProvider? = null
     private var sleepTimerJob: Job? = null
+    private var crossfadeMonitorJob: Job? = null
+    private var crossfadeFadeInJob: Job? = null
     @Volatile
     private var sleepTimerEndOfTrackActive = false
     private val historyTracker = ShuffleHistoryTracker()
@@ -1492,11 +1510,42 @@ class PlaybackService : MediaSessionService() {
                 ) {
                     triggerEndOfTrackSleepTimer(player)
                 }
+                val cfSec = DspEngineController.crossfadeSeconds
+                if (cfSec > 0 && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && player.playWhenReady) {
+                    startCrossfadeFadeIn(player, cfSec)
+                } else {
+                    crossfadeFadeInJob?.cancel()
+                    crossfadeFadeInJob = null
+                    if (player.volume != 1f) {
+                        player.volume = 1f
+                    }
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) {
+                    startOrStopCrossfadeMonitor()
+                } else {
+                    crossfadeMonitorJob?.cancel()
+                    crossfadeMonitorJob = null
+                    crossfadeFadeInJob?.cancel()
+                    crossfadeFadeInJob = null
+                    if (player.volume != 1f) {
+                        player.volume = 1f
+                    }
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (sleepTimerEndOfTrackActive && playbackState == Player.STATE_ENDED) {
                     triggerEndOfTrackSleepTimer(player)
+                }
+                if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
+                    crossfadeFadeInJob?.cancel()
+                    crossfadeFadeInJob = null
+                    if (player.volume != 1f) {
+                        player.volume = 1f
+                    }
                 }
             }
 
@@ -1549,6 +1598,7 @@ class PlaybackService : MediaSessionService() {
             DspEngineController.updateBackgroundPlaybackEnabled(prefs.backgroundPlaybackEnabled)
             DspEngineController.updatePauseOnHeadsetUnplug(prefs.pauseOnHeadsetUnplug)
             DspEngineController.updateIgnoreAudioFocus(prefs.ignoreAudioFocus)
+            DspEngineController.updateCrossfadeSeconds(prefs.crossfadeSeconds)
             DspEngineController.snapAllTargetsImmediate()
         }
     }
@@ -1568,6 +1618,81 @@ class PlaybackService : MediaSessionService() {
             .build()
         runOnPlayerThread { player ->
             player.setAudioAttributes(audioAttributes, !ignore)
+        }
+    }
+
+    internal fun applyCrossfadePolicy(seconds: Int) {
+        runOnPlayerThread { player ->
+            if (seconds <= 0) {
+                crossfadeMonitorJob?.cancel()
+                crossfadeMonitorJob = null
+                crossfadeFadeInJob?.cancel()
+                crossfadeFadeInJob = null
+                if (player.volume != 1f) {
+                    player.volume = 1f
+                }
+            } else {
+                startOrStopCrossfadeMonitor()
+            }
+        }
+    }
+
+    private fun startOrStopCrossfadeMonitor() {
+        val player = exoPlayer ?: return
+        val cfSec = DspEngineController.crossfadeSeconds
+        if (cfSec <= 0 || !player.isPlaying) {
+            crossfadeMonitorJob?.cancel()
+            crossfadeMonitorJob = null
+            return
+        }
+        if (crossfadeMonitorJob?.isActive == true) return
+        crossfadeMonitorJob = serviceScope.launch {
+            while (isActive) {
+                val p = exoPlayer ?: break
+                val sec = DspEngineController.crossfadeSeconds
+                if (sec <= 0 || !p.isPlaying) break
+                val fadeInBusy = crossfadeFadeInJob?.isActive == true
+                if (!fadeInBusy) {
+                    val dur = p.duration
+                    val pos = p.currentPosition
+                    val canAdvance = p.repeatMode != Player.REPEAT_MODE_ONE && p.hasNextMediaItem()
+                    if (dur > 2500L && pos >= 0L && canAdvance) {
+                        val fadeOutMs = ((sec * 1000L) * 0.55f).toLong()
+                            .coerceIn(300L, (dur / 3L).coerceAtLeast(300L))
+                        val remaining = (dur - pos).coerceAtLeast(0L)
+                        if (remaining in 0L..fadeOutMs) {
+                            val frac = (remaining.toFloat() / fadeOutMs.toFloat()).coerceIn(0f, 1f)
+                            val curved = kotlin.math.sin((frac * Math.PI / 2.0)).toFloat().coerceIn(0f, 1f)
+                            p.volume = curved
+                        } else if (p.volume < 0.999f) {
+                            p.volume = 1f
+                        }
+                    } else if (p.volume < 0.999f) {
+                        p.volume = 1f
+                    }
+                }
+                delay(60L)
+            }
+        }
+    }
+
+    private fun startCrossfadeFadeIn(player: ExoPlayer, seconds: Int) {
+        crossfadeFadeInJob?.cancel()
+        val fadeInMs = ((seconds * 1000L) * 0.45f).toLong().coerceIn(250L, 4500L)
+        crossfadeFadeInJob = serviceScope.launch {
+            val steps = (fadeInMs / 45L).toInt().coerceAtLeast(4)
+            for (step in 0..steps) {
+                if (!isActive) break
+                if (DspEngineController.crossfadeSeconds <= 0) {
+                    player.volume = 1f
+                    break
+                }
+                val frac = (step.toFloat() / steps.toFloat()).coerceIn(0f, 1f)
+                val curved = kotlin.math.sin((frac * Math.PI / 2.0)).toFloat().coerceIn(0.05f, 1f)
+                player.volume = if (step == steps) 1f else curved
+                delay(45L)
+            }
+            player.volume = 1f
         }
     }
 
@@ -1681,6 +1806,11 @@ class PlaybackService : MediaSessionService() {
         applyShuffleOrderArray(arr)
     }
 
+    internal fun moveExistingIndexNextInShuffle(targetIndex: Int, currentIndex: Int, itemCount: Int) {
+        val arr = shuffleOrderManager.placeNext(targetIndex, currentIndex, itemCount)
+        applyShuffleOrderArray(arr)
+    }
+
     internal fun moveShuffleOrderDisplayItem(fromDisplayIdx: Int, toDisplayIdx: Int) {
         val arr = shuffleOrderManager.moveDisplayItem(fromDisplayIdx, toDisplayIdx)
         applyShuffleOrderArray(arr)
@@ -1773,6 +1903,10 @@ class PlaybackService : MediaSessionService() {
         sleepTimerEndOfTrackActive = false
         sleepTimerJob?.cancel()
         sleepTimerJob = null
+        crossfadeMonitorJob?.cancel()
+        crossfadeMonitorJob = null
+        crossfadeFadeInJob?.cancel()
+        crossfadeFadeInJob = null
         DspEngineController.clearPendingSleepTimer()
         DspEngineController.publishSleepTimer(0, 0)
         serviceScope.cancel()

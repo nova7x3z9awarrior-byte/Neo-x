@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DisplaySettings
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
@@ -113,7 +114,8 @@ private enum class SettingsPickerKey {
     BRIGHTNESS_SWIPE_SIDE,
     VOL_BRIGHT_SENSITIVITY,
     PINCH_ZOOM_SENSITIVITY,
-    LONG_PRESS_SPEED
+    LONG_PRESS_SPEED,
+    MUSIC_CROSSFADE
 }
 
 private enum class SettingsInfoSheet {
@@ -155,6 +157,7 @@ private val SwipeSeekOptions = listOf(60, 120, 180, 300, 600)
 private val VolBrightSensOptions = listOf(1.0f to "Normal (1x)", 2.5f to "High (2.5x)", 3.5f to "Ultra (3.5x)")
 private val PinchSensOptions = listOf("LOW" to "Low (1x)", "NORMAL" to "Normal (1.6x)", "HIGH" to "High (2.4x)", "ULTRA" to "Ultra (3.5x)")
 private val LongPressSpeedOptions = listOf(1.5f to "1.5x", 2.0f to "2.0x", 3.5f to "3.5x")
+private val CrossfadeOptions = listOf(0, 1, 2, 3, 5, 7, 10)
 
 @Composable
 fun SettingsScreen(
@@ -397,7 +400,8 @@ fun SettingsScreen(
             val showMusicTabSetting = musicOnly || matches("music", "music player", "show music", "audio", "songs", "tab")
             val showMusicSpeedSetting = musicOnly || matches("music", "music player", "speed changer", "pitch", "reverb", "fx", "effects", "tempo")
             val showMusicMixSetting = musicOnly || matches("music", "music player", "play over", "other media", "simultaneous", "mix", "focus", "continuous", "audio")
-            if (showMusicTabSetting || showMusicSpeedSetting || showMusicMixSetting) {
+            val showMusicCrossfadeSetting = musicOnly || matches("music", "music player", "crossfade", "fade", "gapless", "transition")
+            if (showMusicTabSetting || showMusicSpeedSetting || showMusicMixSetting || showMusicCrossfadeSetting) {
                 anySectionMatched = true
                 item { SettingsSectionHeader("Music Player") }
                 if (showMusicTabSetting) {
@@ -438,6 +442,20 @@ fun SettingsScreen(
                             accentColor = accentColor,
                             onCheckedChange = viewModel::updateMusicPlayOverOtherMedia,
                             testTag = "setting_music_play_over_media_toggle"
+                        )
+                    }
+                }
+                if (showMusicCrossfadeSetting) {
+                    item {
+                        if (showMusicTabSetting || showMusicSpeedSetting || showMusicMixSetting) SettingsItemDivider()
+                        SettingsPickerRow(
+                            icon = Icons.Rounded.GraphicEq,
+                            title = "Crossfade",
+                            subtitle = "Smoothly fade between consecutive songs",
+                            value = if (settings.musicCrossfadeSeconds <= 0) "Off" else "${settings.musicCrossfadeSeconds}s",
+                            accentColor = accentColor,
+                            onClick = { activePicker = SettingsPickerKey.MUSIC_CROSSFADE },
+                            testTag = "setting_music_crossfade"
                         )
                     }
                 }
@@ -1907,4 +1925,13 @@ private fun buildPickerModel(
             abs(LongPressSpeedOptions[it].first - settings.longPressFastSpeed)
         } ?: 1
     ) { idx -> viewModel.updateLongPressFastSpeed(LongPressSpeedOptions[idx].first) }
+
+    SettingsPickerKey.MUSIC_CROSSFADE -> {
+        val currentIdx = CrossfadeOptions.indexOf(settings.musicCrossfadeSeconds).coerceAtLeast(0)
+        SettingsPickerModel(
+            title = "Crossfade",
+            options = CrossfadeOptions.map { if (it <= 0) "Off" else "${it}s" },
+            selectedIndex = currentIdx
+        ) { idx -> viewModel.updateMusicCrossfadeSeconds(CrossfadeOptions[idx]) }
+    }
 }

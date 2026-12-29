@@ -34,12 +34,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -47,15 +49,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.border
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Equalizer
@@ -64,6 +69,7 @@ import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -119,8 +125,10 @@ import com.example.music.audio.DspEngineController
 import com.example.music.audio.DspQualityMode
 import com.example.music.audio.QuickEffectPreset
 import com.example.music.audio.ReverbPreset
+import com.example.music.data.CustomEffectMixPreset
 import com.example.music.data.PlaybackProgress
 import com.example.music.data.RepeatModeState
+import com.example.music.data.TrackLyrics
 import com.example.music.ui.MusicPlayerUiState
 import com.example.music.ui.components.ArtworkAmbientPalette
 import com.example.music.ui.components.AudioSeekbar
@@ -227,7 +235,6 @@ fun MiniPlayerDock(
                 )
                 .clip(RoundedCornerShape(16.dp))
                 .background(MiniPlayerSurface)
-                .border(0.75.dp, NexaTheme.colors.borderPopover, RoundedCornerShape(16.dp))
                 .testTag("mini_player_dock")
                 .semantics {
                     role = Role.Button
@@ -460,6 +467,9 @@ fun FullPlayerScreen(
     onApplyQuickPreset: (QuickEffectPreset) -> Unit,
     onResetReverb: () -> Unit,
     onResetAllEffects: () -> Unit,
+    onSaveCustomMixClick: () -> Unit = {},
+    onApplyCustomMixPreset: (CustomEffectMixPreset) -> Unit = {},
+    onDeleteCustomMixPreset: (String) -> Unit = {},
     onShareCurrentTrack: () -> Unit = {},
     onShowCurrentInfo: () -> Unit = {},
     onSeekToMs: (Long) -> Unit,
@@ -481,8 +491,13 @@ fun FullPlayerScreen(
     val context = LocalContext.current
     var topMenuExpanded by remember { mutableStateOf(false) }
     var showEffectsPanel by remember { mutableStateOf(false) }
+    var showLyricsPanel by remember { mutableStateOf(false) }
+    val hasLyrics = state.currentTrackLyrics != null && state.currentTrackLyrics.lines.isNotEmpty()
     LaunchedEffect(speedChangerEnabled) {
         if (!speedChangerEnabled) showEffectsPanel = false
+    }
+    LaunchedEffect(state.currentTrack?.id, hasLyrics) {
+        if (!hasLyrics) showLyricsPanel = false
     }
     var reverbDrawerExpanded by remember { mutableStateOf(false) }
     var headerDragDy by remember { mutableFloatStateOf(0f) }
@@ -581,7 +596,6 @@ fun FullPlayerScreen(
     )
 
     val pillCircleBg = if (palette.isDark) Color.White.copy(alpha = 0.10f) else palette.pillBg
-    val pillCircleBorder = if (palette.isDark) palette.borderPopover else palette.lineSubtle
     val dismissDragPx = with(LocalDensity.current) { 56.dp.toPx() }
     Column(
         modifier = modifier
@@ -620,6 +634,7 @@ fun FullPlayerScreen(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) {}
+            .statusBarsPadding()
             .navigationBarsPadding()
     ) {
         // Drag-to-dismiss header with theme-matched grab pill
@@ -669,8 +684,7 @@ fun FullPlayerScreen(
                     testTagName = "collapse_player_button",
                     touchSize = 48.dp,
                     visualCircleSize = 36.dp,
-                    visualCircleColor = pillCircleBg,
-                    visualCircleBorderColor = pillCircleBorder
+                    visualCircleColor = pillCircleBg
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -711,6 +725,7 @@ fun FullPlayerScreen(
                                 state.sleepTimerRemainingSec > 0 ->
                                     "Sleep · ${formatTimeSec(state.sleepTimerRemainingSec)}"
                                 showEffectsPanel && speedChangerEnabled -> "Speed & Effects"
+                                showLyricsPanel && hasLyrics -> "Lyrics"
                                 else -> "Now Playing"
                             },
                             style = TextStyle(
@@ -734,8 +749,7 @@ fun FullPlayerScreen(
                         testTagName = "player_menu_button",
                         touchSize = 48.dp,
                         visualCircleSize = 36.dp,
-                        visualCircleColor = pillCircleBg,
-                        visualCircleBorderColor = pillCircleBorder
+                        visualCircleColor = pillCircleBg
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
@@ -934,22 +948,62 @@ fun FullPlayerScreen(
             }
         }
 
-        // Swappable Upper Stage: Hero Artwork (Apple Music default) <-> Speed/Pitch/Reverb Studio Deck
+        // Swappable Upper Stage: Hero Artwork <-> Speed/Pitch/Reverb Studio Deck <-> Synced Lyrics
+        val stageMode = when {
+            speedChangerEnabled && showEffectsPanel -> 1
+            hasLyrics && showLyricsPanel -> 2
+            else -> 0
+        }
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
         ) {
             AnimatedContent(
-                targetState = speedChangerEnabled && showEffectsPanel,
+                targetState = stageMode,
                 transitionSpec = {
                     (fadeIn(tween(240)) + scaleIn(initialScale = 0.96f, animationSpec = tween(240))) togetherWith
                         (fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180)))
                 },
                 label = "playerUpperStage"
-            ) { effectsOpen ->
-                if (!effectsOpen) {
-                    BoxWithConstraints(
+            ) { mode ->
+                when (mode) {
+                    1 -> StudioEffectsPanel(
+                        state = state,
+                        reverbExpanded = reverbDrawerExpanded,
+                        onToggleReverbExpanded = { reverbDrawerExpanded = !reverbDrawerExpanded },
+                        onOpenSettingsSheet = onOpenSettingsSheet,
+                        onTempoFractionChange = onTempoFractionChange,
+                        onTempoStep = onTempoStep,
+                        onTempoReset = onTempoReset,
+                        onOpenTempoInput = onOpenTempoInput,
+                        onPitchFractionChange = onPitchFractionChange,
+                        onPitchStep = onPitchStep,
+                        onPitchReset = onPitchReset,
+                        onOpenPitchInput = onOpenPitchInput,
+                        onToggleReverb = onToggleReverb,
+                        onSelectReverbPreset = onSelectReverbPreset,
+                        onReverbWetMixChange = onReverbWetMixChange,
+                        onReverbDryMixChange = onReverbDryMixChange,
+                        onReverbRoomSizeChange = onReverbRoomSizeChange,
+                        onApplyQuickPreset = onApplyQuickPreset,
+                        onResetReverb = onResetReverb,
+                        onResetAllEffects = onResetAllEffects,
+                        onSaveCustomMixClick = onSaveCustomMixClick,
+                        onApplyCustomMixPreset = onApplyCustomMixPreset,
+                        onDeleteCustomMixPreset = onDeleteCustomMixPreset
+                    )
+                    2 -> {
+                        val lyrics = state.currentTrackLyrics
+                        if (lyrics != null) {
+                            LyricsStagePanel(
+                                lyrics = lyrics,
+                                progressFlow = progressFlow,
+                                onSeekToMs = onSeekToMs
+                            )
+                        }
+                    }
+                    else -> BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(horizontal = 28.dp, vertical = 12.dp),
@@ -988,29 +1042,6 @@ fun FullPlayerScreen(
                             )
                         }
                     }
-                } else {
-                    StudioEffectsPanel(
-                        state = state,
-                        reverbExpanded = reverbDrawerExpanded,
-                        onToggleReverbExpanded = { reverbDrawerExpanded = !reverbDrawerExpanded },
-                        onOpenSettingsSheet = onOpenSettingsSheet,
-                        onTempoFractionChange = onTempoFractionChange,
-                        onTempoStep = onTempoStep,
-                        onTempoReset = onTempoReset,
-                        onOpenTempoInput = onOpenTempoInput,
-                        onPitchFractionChange = onPitchFractionChange,
-                        onPitchStep = onPitchStep,
-                        onPitchReset = onPitchReset,
-                        onOpenPitchInput = onOpenPitchInput,
-                        onToggleReverb = onToggleReverb,
-                        onSelectReverbPreset = onSelectReverbPreset,
-                        onReverbWetMixChange = onReverbWetMixChange,
-                        onReverbDryMixChange = onReverbDryMixChange,
-                        onReverbRoomSizeChange = onReverbRoomSizeChange,
-                        onApplyQuickPreset = onApplyQuickPreset,
-                        onResetReverb = onResetReverb,
-                        onResetAllEffects = onResetAllEffects
-                    )
                 }
             }
         }
@@ -1067,9 +1098,10 @@ fun FullPlayerScreen(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(if (effectsActive) accent.tint else pillCircleBg)
-                                .border(0.75.dp, if (effectsActive) accent.border else pillCircleBorder, CircleShape)
                                 .premiumClickable(pressScale = 0.95f) {
-                                    showEffectsPanel = !showEffectsPanel
+                                    val next = !showEffectsPanel
+                                    showEffectsPanel = next
+                                    if (next) showLyricsPanel = false
                                 }
                                 .padding(horizontal = 10.dp, vertical = 3.dp)
                         ) {
@@ -1104,8 +1136,7 @@ fun FullPlayerScreen(
                             testTagName = "player_favorite_button",
                             touchSize = 48.dp,
                             visualCircleSize = 36.dp,
-                            visualCircleColor = if (isCurrentFavorite) accent.tint else pillCircleBg,
-                            visualCircleBorderColor = if (isCurrentFavorite) accent.border else pillCircleBorder
+                            visualCircleColor = if (isCurrentFavorite) accent.tint else pillCircleBg
                         ) {
                             Icon(
                                 imageVector = if (isCurrentFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -1125,8 +1156,7 @@ fun FullPlayerScreen(
                             testTagName = "player_add_playlist_button",
                             touchSize = 48.dp,
                             visualCircleSize = 36.dp,
-                            visualCircleColor = pillCircleBg,
-                            visualCircleBorderColor = pillCircleBorder
+                            visualCircleColor = pillCircleBg
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.PlaylistAdd,
@@ -1359,22 +1389,15 @@ fun FullPlayerScreen(
                                         else -> pillCircleBg
                                     }
                                 )
-                                .border(
-                                    width = 0.75.dp,
-                                    color = when {
-                                        showEffectsPanel -> accent.primary
-                                        effectsActive -> accent.border
-                                        else -> pillCircleBorder
-                                    },
-                                    shape = CircleShape
-                                )
                                 .testTag("effects_toggle_button")
                                 .semantics {
                                     role = Role.Button
                                     contentDescription = if (showEffectsPanel) "Show Album Artwork" else "Show Speed and Effects"
                                 }
                                 .premiumClickable(pressScale = 0.93f) {
-                                    showEffectsPanel = !showEffectsPanel
+                                    val next = !showEffectsPanel
+                                    showEffectsPanel = next
+                                    if (next) showLyricsPanel = false
                                 }
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             contentAlignment = Alignment.Center
@@ -1407,6 +1430,41 @@ fun FullPlayerScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                        }
+                    }
+                }
+
+                // Conditional Lyrics toggle (shown ONLY when lyrics exist for the playing track)
+                if (hasLyrics) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .testTag("lyrics_toggle_button")
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = if (showLyricsPanel) "Hide Lyrics" else "Show Lyrics"
+                            }
+                            .premiumClickable(pressScale = 0.90f) {
+                                val next = !showLyricsPanel
+                                showLyricsPanel = next
+                                if (next) showEffectsPanel = false
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(if (showLyricsPanel) accent.tint else Color.Transparent),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lyrics,
+                                contentDescription = null,
+                                tint = if (showLyricsPanel) accent.primary else palette.inkSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                 }
@@ -1520,12 +1578,14 @@ private fun StudioEffectsPanel(
     onReverbRoomSizeChange: (Float) -> Unit,
     onApplyQuickPreset: (QuickEffectPreset) -> Unit,
     onResetReverb: () -> Unit,
-    onResetAllEffects: () -> Unit
+    onResetAllEffects: () -> Unit,
+    onSaveCustomMixClick: () -> Unit,
+    onApplyCustomMixPreset: (CustomEffectMixPreset) -> Unit,
+    onDeleteCustomMixPreset: (String) -> Unit
 ) {
     val palette = NexaTheme.colors
     val accent = LocalAppAccent.current
     val cardBg = if (palette.isDark) palette.surfaceElevated.copy(alpha = 0.92f) else palette.cardBg.copy(alpha = 0.94f)
-    val cardBorder = if (palette.isDark) palette.borderPopover else palette.lineSubtle
     val controlBg = if (palette.isDark) Color.White.copy(alpha = 0.08f) else palette.pillBg
     val arrowRotation by animateFloatAsState(
         targetValue = if (reverbExpanded) 90f else 0f,
@@ -1546,7 +1606,6 @@ private fun StudioEffectsPanel(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
                 .background(cardBg)
-                .border(0.75.dp, cardBorder, RoundedCornerShape(18.dp))
                 .padding(vertical = 12.dp)
         ) {
             // Tempo Block
@@ -1570,7 +1629,6 @@ private fun StudioEffectsPanel(
                         .minimumInteractiveComponentSize()
                         .clip(CircleShape)
                         .background(controlBg)
-                        .border(0.75.dp, cardBorder, CircleShape)
                         .testTag("tempo_value_button")
                         .semantics {
                             role = Role.Button
@@ -1687,7 +1745,6 @@ private fun StudioEffectsPanel(
                         .minimumInteractiveComponentSize()
                         .clip(CircleShape)
                         .background(controlBg)
-                        .border(0.75.dp, cardBorder, CircleShape)
                         .testTag("pitch_value_button")
                         .semantics {
                             role = Role.Button
@@ -1831,7 +1888,6 @@ private fun StudioEffectsPanel(
                         .minimumInteractiveComponentSize()
                         .clip(CircleShape)
                         .background(if (selected) accent.primary else controlBg)
-                        .border(0.75.dp, if (selected) accent.primary else cardBorder, CircleShape)
                         .testTag("quick_preset_${preset.name.lowercase()}")
                         .premiumClickable(pressScale = 0.94f) { onApplyQuickPreset(preset) }
                         .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -1849,13 +1905,104 @@ private fun StudioEffectsPanel(
             }
         }
 
+        // User Saved Speed & Sound Mixes Strip
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(CircleShape)
+                    .background(accent.tint)
+                    .testTag("save_custom_mix_button")
+                    .premiumClickable(pressScale = 0.94f, onClick = onSaveCustomMixClick)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.BookmarkAdd,
+                    contentDescription = null,
+                    tint = accent.primary,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = "Save Mix",
+                    fontFamily = InterFont,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp,
+                    color = accent.primary,
+                    maxLines = 1
+                )
+            }
+            state.customMixPresets.forEach { mix ->
+                val matchesMix = abs(state.tempoPercent - mix.tempoPercent) < 0.5f &&
+                    abs(state.pitchSemitones - mix.pitchSemitones) < 0.01f &&
+                    state.reverbEnabled == mix.reverbEnabled &&
+                    (!state.reverbEnabled || state.reverbPreset == mix.reverbPreset)
+                Row(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .background(if (matchesMix) accent.primary else controlBg)
+                        .testTag("custom_mix_preset_${mix.id}"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .premiumClickable(pressScale = 0.94f) {
+                                onApplyCustomMixPreset(mix)
+                            }
+                            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = mix.name,
+                            fontFamily = InterFont,
+                            fontWeight = if (matchesMix) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 12.sp,
+                            color = if (matchesMix) accent.onPrimary else palette.inkPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "Delete mix ${mix.name}"
+                            }
+                            .premiumClickable(pressScale = 0.88f) {
+                                onDeleteCustomMixPreset(mix.id)
+                            }
+                            .padding(start = 2.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = null,
+                            tint = if (matchesMix) accent.onPrimary.copy(alpha = 0.85f) else palette.inkSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         // Reverb Theme-Matched Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
                 .background(cardBg)
-                .border(0.75.dp, cardBorder, RoundedCornerShape(18.dp))
                 .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
             Row(
@@ -1960,7 +2107,6 @@ private fun StudioEffectsPanel(
                                     .minimumInteractiveComponentSize()
                                     .clip(CircleShape)
                                     .background(if (selected) accent.primary else controlBg)
-                                    .border(0.75.dp, if (selected) accent.primary else cardBorder, CircleShape)
                                     .testTag("reverb_space_${preset.name.lowercase()}")
                                     .premiumClickable(pressScale = 0.94f) {
                                         onSelectReverbPreset(preset)
@@ -2017,7 +2163,6 @@ private fun StudioEffectsPanel(
                 .minimumInteractiveComponentSize()
                 .clip(CircleShape)
                 .background(controlBg)
-                .border(0.75.dp, cardBorder, CircleShape)
                 .premiumClickable(pressScale = 0.95f, onClick = onResetAllEffects)
                 .padding(horizontal = 18.dp, vertical = 9.dp),
             contentAlignment = Alignment.Center
@@ -2029,6 +2174,97 @@ private fun StudioEffectsPanel(
                 fontSize = 12.5.sp,
                 color = palette.inkSilver
             )
+        }
+    }
+}
+
+@Composable
+private fun LyricsStagePanel(
+    lyrics: TrackLyrics,
+    progressFlow: StateFlow<PlaybackProgress>,
+    onSeekToMs: (Long) -> Unit
+) {
+    val palette = NexaTheme.colors
+    val accent = LocalAppAccent.current
+    val progress by progressFlow.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+
+    val activeLineIndex = remember(lyrics, progress.positionMs) {
+        if (!lyrics.isSynced) {
+            -1
+        } else {
+            val pos = progress.positionMs + 150L
+            var found = -1
+            for (i in lyrics.lines.indices) {
+                val t = lyrics.lines[i].timeMs
+                if (t != null && t <= pos) {
+                    found = i
+                }
+            }
+            found
+        }
+    }
+
+    LaunchedEffect(activeLineIndex) {
+        if (lyrics.isSynced && activeLineIndex >= 0) {
+            runCatching {
+                listState.animateScrollToItem((activeLineIndex - 1).coerceAtLeast(0))
+            }
+        }
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("lyrics_viewer_list"),
+        contentPadding = PaddingValues(horizontal = 28.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        itemsIndexed(lyrics.lines) { idx, line ->
+            val isActive = lyrics.isSynced && idx == activeLineIndex
+            val isPast = lyrics.isSynced && activeLineIndex >= 0 && idx < activeLineIndex
+            val seekMs = line.timeMs
+            val lineColor by animateColorAsState(
+                targetValue = when {
+                    !lyrics.isSynced -> palette.inkPrimary
+                    isActive -> accent.primary
+                    isPast -> palette.inkSecondary.copy(alpha = 0.45f)
+                    else -> palette.inkPrimary.copy(alpha = 0.72f)
+                },
+                animationSpec = tween(durationMillis = 200),
+                label = "lyricLineColor"
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .then(
+                        if (seekMs != null) {
+                            Modifier.premiumClickable(pressScale = 0.98f) {
+                                onSeekToMs(seekMs)
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Text(
+                    text = line.text,
+                    fontFamily = OutfitFont,
+                    fontWeight = when {
+                        isActive -> FontWeight.Bold
+                        !lyrics.isSynced -> FontWeight.Medium
+                        else -> FontWeight.SemiBold
+                    },
+                    fontSize = if (isActive) 21.sp else 17.sp,
+                    lineHeight = if (isActive) 28.sp else 24.sp,
+                    color = lineColor
+                )
+            }
         }
     }
 }

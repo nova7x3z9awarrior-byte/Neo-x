@@ -45,6 +45,7 @@ object TrackArtworkLoader {
     private var cachedLoader: ImageLoader? = null
     private val missingArtworkCache = LruCache<String, Boolean>(192)
     private val ambientPaletteCache = LruCache<String, ArtworkAmbientPalette>(64)
+    private val firstArtworkCache = LruCache<String, String>(256)
 
     internal fun isKnownMissing(uriKey: String): Boolean = synchronized(missingArtworkCache) {
         missingArtworkCache.get(uriKey) == true
@@ -76,7 +77,40 @@ object TrackArtworkLoader {
         synchronized(ambientPaletteCache) {
             ambientPaletteCache.evictAll()
         }
+        synchronized(firstArtworkCache) {
+            firstArtworkCache.evictAll()
+        }
         cachedLoader?.memoryCache?.clear()
+    }
+
+    /**
+     * Resolves the first candidate track URI that actually contains embedded artwork,
+     * caching both hits and misses ("") by [cacheKey] so scrolling album/artist/playlist
+     * lists stays smooth and falls back cleanly to icons when none have artwork.
+     */
+    suspend fun findFirstArtworkUri(
+        context: Context,
+        cacheKey: String,
+        candidateUris: List<String>
+    ): String? {
+        if (candidateUris.isEmpty()) return null
+        val normalizedKey = "$cacheKey|${candidateUris.firstOrNull().orEmpty()}|${candidateUris.size}"
+        synchronized(firstArtworkCache) {
+            val cached = firstArtworkCache.get(normalizedKey)
+            if (cached != null) return cached.ifEmpty { null }
+        }
+        val appContext = context.applicationContext
+        return withContext(Dispatchers.IO) {
+            val found = candidateUris.take(10).firstOrNull { uri ->
+                uri.isNotBlank() &&
+                    !isKnownMissing(uri) &&
+                    extractEmbeddedPictureBytes(appContext, uri) != null
+            }
+            synchronized(firstArtworkCache) {
+                firstArtworkCache.put(normalizedKey, found.orEmpty())
+            }
+            found
+        }
     }
 
     suspend fun extractAmbientPalette(

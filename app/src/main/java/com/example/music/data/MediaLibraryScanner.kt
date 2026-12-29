@@ -152,7 +152,9 @@ class MediaLibraryScanner(private val context: Context) {
                         }
 
                         var isAppExported = false
-                        val folder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val folder: String
+                        val folderPath: String
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                             val bucket = if (bucketCol >= 0) cursor.getString(bucketCol) else null
                             val rel = if (relPathCol >= 0) cursor.getString(relPathCol) else null
                             if (bucket.equals("Music Speed", ignoreCase = true) ||
@@ -160,16 +162,21 @@ class MediaLibraryScanner(private val context: Context) {
                             ) {
                                 isAppExported = true
                             }
-                            bucket?.takeIf { it.isNotBlank() }
+                            folder = bucket?.takeIf { it.isNotBlank() }
                                 ?: rel?.trimEnd('/')?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
                                 ?: filePath?.let { File(it).parentFile?.name }?.takeIf { it.isNotBlank() }
                                 ?: "Music"
+                            folderPath = rel?.trim('/')?.takeIf { it.isNotBlank() }
+                                ?: filePath?.let { File(it).parentFile?.absolutePath }?.takeIf { it.isNotBlank() }
+                                ?: folder
                         } else {
-                            val parentName = filePath?.let { File(it).parentFile?.name }
+                            val parentFile = filePath?.let { File(it).parentFile }
+                            val parentName = parentFile?.name
                             if (parentName.equals("Music Speed", ignoreCase = true)) {
                                 isAppExported = true
                             }
-                            parentName?.takeIf { it.isNotBlank() } ?: "Music"
+                            folder = parentName?.takeIf { it.isNotBlank() } ?: "Music"
+                            folderPath = parentFile?.absolutePath?.takeIf { it.isNotBlank() } ?: folder
                         }
 
                         val dateAdded = if (dateCol >= 0) cursor.getLong(dateCol) else 0L
@@ -188,7 +195,8 @@ class MediaLibraryScanner(private val context: Context) {
                                 isExported = isAppExported,
                                 albumArtUri = null,
                                 mimeType = mime,
-                                sizeBytes = sizeBytes
+                                sizeBytes = sizeBytes,
+                                folderPath = folderPath
                             )
                         )
                     }
@@ -285,6 +293,7 @@ class MediaLibraryScanner(private val context: Context) {
                         else -> "audio/*"
                     }
                     val folderName = child.parentFile?.name?.takeIf { it.isNotBlank() } ?: "Music"
+                    val parentAbsPath = child.parentFile?.absolutePath?.takeIf { it.isNotBlank() } ?: folderName
                     found.add(
                         AudioTrackItem(
                             id = stableUriId(uri),
@@ -299,7 +308,8 @@ class MediaLibraryScanner(private val context: Context) {
                             isExported = folderName.equals("Music Speed", ignoreCase = true),
                             albumArtUri = null,
                             mimeType = mime,
-                            sizeBytes = child.length()
+                            sizeBytes = child.length(),
+                            folderPath = parentAbsPath
                         )
                     )
                 }
@@ -361,7 +371,8 @@ class MediaLibraryScanner(private val context: Context) {
                 isExported = isExported,
                 albumArtUri = null,
                 mimeType = mime,
-                sizeBytes = file.length()
+                sizeBytes = file.length(),
+                folderPath = "app://exports/$dirName"
             )
         }
     }
@@ -622,7 +633,8 @@ class MediaLibraryScanner(private val context: Context) {
                 isExported = false,
                 albumArtUri = null,
                 mimeType = mimeType,
-                sizeBytes = sizeBytes
+                sizeBytes = sizeBytes,
+                folderPath = "imported://$folderLabel"
             )
         }
 
@@ -630,6 +642,7 @@ class MediaLibraryScanner(private val context: Context) {
         data class CandidateFile(
             val docUri: Uri,
             val folderName: String,
+            val folderPath: String,
             val fileName: String,
             val mimeType: String,
             val sizeBytes: Long
@@ -638,6 +651,7 @@ class MediaLibraryScanner(private val context: Context) {
         val candidates = mutableListOf<CandidateFile>()
         val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
         val rootFolderName = rootDocId.substringAfterLast(':').substringAfterLast('/').ifBlank { "Music Folder" }
+        val rootFolderPath = rootDocId.substringAfterLast(':').trim('/').ifBlank { rootFolderName }
 
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -646,9 +660,9 @@ class MediaLibraryScanner(private val context: Context) {
             DocumentsContract.Document.COLUMN_SIZE
         )
 
-        data class FolderNode(val docId: String, val folderName: String, val depth: Int)
+        data class FolderNode(val docId: String, val folderName: String, val folderPath: String, val depth: Int)
         val queue = ArrayDeque<FolderNode>()
-        queue.add(FolderNode(rootDocId, rootFolderName, 0))
+        queue.add(FolderNode(rootDocId, rootFolderName, rootFolderPath, 0))
 
         val maxDepth = 5
         val maxAudioFiles = 2000
@@ -670,10 +684,13 @@ class MediaLibraryScanner(private val context: Context) {
 
                         if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                             if (node.depth < maxDepth) {
+                                val nextName = name.ifBlank { node.folderName }
+                                val nextPath = "${node.folderPath}/$nextName"
                                 queue.add(
                                     FolderNode(
                                         docId = childId,
-                                        folderName = name.ifBlank { node.folderName },
+                                        folderName = nextName,
+                                        folderPath = nextPath,
                                         depth = node.depth + 1
                                     )
                                 )
@@ -694,6 +711,7 @@ class MediaLibraryScanner(private val context: Context) {
                                 CandidateFile(
                                     docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId),
                                     folderName = node.folderName,
+                                    folderPath = node.folderPath,
                                     fileName = name,
                                     mimeType = mime,
                                     sizeBytes = cursor.getLong(sizeCol)
@@ -728,7 +746,8 @@ class MediaLibraryScanner(private val context: Context) {
                             isExported = false,
                             albumArtUri = null,
                             mimeType = item.mimeType,
-                            sizeBytes = item.sizeBytes
+                            sizeBytes = item.sizeBytes,
+                            folderPath = item.folderPath
                         )
                     }
                 }

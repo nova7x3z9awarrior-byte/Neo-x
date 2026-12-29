@@ -19,12 +19,16 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "music_speed_prefs")
 
@@ -70,6 +74,11 @@ class AppSettingsRepository(context: Context) {
         val LAST_SHUFFLE = booleanPreferencesKey("last_shuffle")
         val LAST_SHUFFLE_ORDER_IDS_JSON = stringPreferencesKey("last_shuffle_order_ids_json")
         val LAST_SHUFFLE_HISTORY_IDS_JSON = stringPreferencesKey("last_shuffle_history_ids_json")
+        val CUSTOM_MIX_PRESETS_JSON = stringPreferencesKey("custom_mix_presets_json")
+        val CROSSFADE_SECONDS = intPreferencesKey("crossfade_seconds")
+        val TRACK_PLAY_STATS_JSON = stringPreferencesKey("track_play_stats_json")
+        val MUSIC_TIME_JSON = stringPreferencesKey("daily_music_time_json")
+        val MUSIC_SECONDS_REMAINDER = intPreferencesKey("music_seconds_remainder")
     }
 
     companion object {
@@ -85,7 +94,9 @@ class AppSettingsRepository(context: Context) {
     }
 
     private val importedTracksFile = File(context.filesDir, "imported_tracks.json")
+    private val cachedDeviceTracksFile = File(context.filesDir, "cached_device_tracks.json")
     private val fileWriteMutex = Mutex()
+    private val cachedTracksMutex = Mutex()
     private val importedTracksFlow = MutableStateFlow<List<AudioTrackItem>>(emptyList())
     @Volatile
     private var importedFileLoaded = false
@@ -158,6 +169,10 @@ class AppSettingsRepository(context: Context) {
             importedTracks = resolvedImportedTracks,
             playlists = decodePlaylists(prefs[Keys.PLAYLISTS_JSON] ?: "[]"),
             trackPresets = decodeTrackPresets(prefs[Keys.TRACK_PRESETS_JSON] ?: "{}"),
+            customMixPresets = decodeCustomMixPresets(prefs[Keys.CUSTOM_MIX_PRESETS_JSON] ?: "[]"),
+            crossfadeSeconds = (prefs[Keys.CROSSFADE_SECONDS] ?: 0).coerceIn(0, 10),
+            trackPlayStats = decodeTrackPlayStats(prefs[Keys.TRACK_PLAY_STATS_JSON] ?: "{}"),
+            dailyMusicMinutes = decodeIntMap(prefs[Keys.MUSIC_TIME_JSON]),
             lastTrackId = prefs[Keys.LAST_TRACK_ID] ?: "",
             lastTrackUri = prefs[Keys.LAST_TRACK_URI] ?: "",
             lastPositionMs = (prefs[Keys.LAST_POSITION_MS] ?: 0L).coerceAtLeast(0L),
@@ -169,6 +184,9 @@ class AppSettingsRepository(context: Context) {
             lastShuffleHistoryIds = decodeStringList(prefs[Keys.LAST_SHUFFLE_HISTORY_IDS_JSON])
         )
     }
+
+    val dailyMusicMinutesFlow: Flow<Map<String, Int>> = context.dataStore.data
+        .map { prefs -> decodeIntMap(prefs[Keys.MUSIC_TIME_JSON]) }
 
     suspend fun setSliderThickness(dp: Float) {
         context.dataStore.edit { it[Keys.SLIDER_THICKNESS] = dp }
@@ -317,6 +335,58 @@ class AppSettingsRepository(context: Context) {
         }
     }
 
+    suspend fun saveCustomMixPresets(presets: List<CustomEffectMixPreset>) {
+        context.dataStore.edit {
+            it[Keys.CUSTOM_MIX_PRESETS_JSON] = encodeCustomMixPresets(presets)
+        }
+    }
+
+    suspend fun setCrossfadeSeconds(seconds: Int) {
+        context.dataStore.edit {
+            it[Keys.CROSSFADE_SECONDS] = seconds.coerceIn(0, 10)
+        }
+    }
+
+    suspend fun recordTrackPlay(trackId: String, playedAtMs: Long = System.currentTimeMillis()) {
+        if (trackId.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val map = decodeTrackPlayStats(prefs[Keys.TRACK_PLAY_STATS_JSON]).toMutableMap()
+            val prev = map[trackId]
+            map[trackId] = TrackPlayStat(
+                playCount = (prev?.playCount ?: 0) + 1,
+                lastPlayedAtMs = playedAtMs
+            )
+            if (map.size > 1500) {
+                val keepKeys = map.entries
+                    .sortedByDescending { it.value.lastPlayedAtMs }
+                    .take(1200)
+                    .map { it.key }
+                    .toSet()
+                map.keys.retainAll(keepKeys)
+            }
+            prefs[Keys.TRACK_PLAY_STATS_JSON] = encodeTrackPlayStats(map)
+        }
+    }
+
+    suspend fun addMusicListeningSeconds(seconds: Int) {
+        if (seconds <= 0) return
+        val dayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        context.dataStore.edit { prefs ->
+            val totalSec = (prefs[Keys.MUSIC_SECONDS_REMAINDER] ?: 0) + seconds
+            val fullMinutes = totalSec / 60
+            prefs[Keys.MUSIC_SECONDS_REMAINDER] = totalSec % 60
+            if (fullMinutes > 0) {
+                val map = decodeIntMap(prefs[Keys.MUSIC_TIME_JSON]).toMutableMap()
+                map[dayKey] = (map[dayKey] ?: 0) + fullMinutes
+                if (map.size > 28) {
+                    val keep = map.keys.sorted().takeLast(28).toSet()
+                    map.keys.retainAll(keep)
+                }
+                prefs[Keys.MUSIC_TIME_JSON] = encodeIntMap(map)
+            }
+        }
+    }
+
     suspend fun savePlaybackSession(
         trackId: String,
         trackUri: String,
@@ -353,10 +423,40 @@ class AppSettingsRepository(context: Context) {
         }
     }
 
+    suspend fun loadCachedDeviceTracks(): List<AudioTrackItem> {
+        return cachedTracksMutex.withLock {
+            withContext(Dispatchers.IO) {
+                try {
+                    if (!cachedDeviceTracksFile.exists()) return@withContext emptyList()
+                    decodeTracks(cachedDeviceTracksFile.readText(), defaultIsImported = false)
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
+        }
+    }
+
+    suspend fun saveCachedDeviceTracks(tracks: List<AudioTrackItem>) {
+        cachedTracksMutex.withLock {
+            withContext(Dispatchers.IO) {
+                try {
+                    val encoded = encodeTracks(tracks)
+                    val tmpFile = File(context.filesDir, "cached_device_tracks.json.tmp")
+                    tmpFile.writeText(encoded)
+                    if (!tmpFile.renameTo(cachedDeviceTracksFile)) {
+                        cachedDeviceTracksFile.writeText(encoded)
+                        tmpFile.delete()
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
     private fun loadImportedTracksFromFile(): List<AudioTrackItem> {
         return try {
             if (!importedTracksFile.exists()) return emptyList()
-            decodeTracks(importedTracksFile.readText())
+            decodeTracks(importedTracksFile.readText(), defaultIsImported = true)
         } catch (_: Throwable) {
             emptyList()
         }
@@ -445,6 +545,7 @@ class AppSettingsRepository(context: Context) {
                 put("artist", t.artist)
                 put("album", t.album)
                 put("folderName", t.folderName)
+                if (t.folderPath.isNotBlank()) put("fp", t.folderPath)
                 put("uri", t.uri)
                 put("durationMs", t.durationMs)
                 put("dateAddedSec", t.dateAddedSec)
@@ -458,7 +559,7 @@ class AppSettingsRepository(context: Context) {
         return arr.toString()
     }
 
-    private fun decodeTracks(json: String): List<AudioTrackItem> {
+    private fun decodeTracks(json: String, defaultIsImported: Boolean = true): List<AudioTrackItem> {
         return try {
             val arr = JSONArray(json)
             buildList(arr.length()) {
@@ -466,21 +567,24 @@ class AppSettingsRepository(context: Context) {
                     val o = arr.getJSONObject(i)
                     val art = o.optString("albumArtUri", "")
                         .takeIf { it.isNotBlank() && !it.startsWith("content://media/external/audio/albumart") }
+                    val folder = o.optString("folderName", "Imported")
+                    val fp = o.optString("fp", "").ifBlank { folder }
                     add(
                         AudioTrackItem(
                             id = o.optString("id"),
                             title = o.optString("title"),
                             artist = o.optString("artist", "Unknown Artist"),
                             album = o.optString("album", "Imported"),
-                            folderName = o.optString("folderName", "Imported"),
+                            folderName = folder,
                             uri = o.optString("uri"),
                             durationMs = o.optLong("durationMs", 0L),
                             dateAddedSec = o.optLong("dateAddedSec", 0L),
-                            isImported = o.optBoolean("isImported", true),
+                            isImported = o.optBoolean("isImported", defaultIsImported),
                             isExported = o.optBoolean("isExported", false),
                             albumArtUri = art,
                             mimeType = o.optString("mimeType", ""),
-                            sizeBytes = o.optLong("sizeBytes", 0L)
+                            sizeBytes = o.optLong("sizeBytes", 0L),
+                            folderPath = fp
                         )
                     )
                 }
@@ -564,5 +668,117 @@ class AppSettingsRepository(context: Context) {
         } catch (_: Throwable) {
             emptyMap()
         }
+    }
+
+    private fun encodeCustomMixPresets(presets: List<CustomEffectMixPreset>): String {
+        val arr = JSONArray()
+        presets.forEach { p ->
+            arr.put(JSONObject().apply {
+                put("id", p.id)
+                put("name", p.name)
+                put("tempo", p.tempoPercent.toDouble())
+                put("pitch", p.pitchSemitones.toDouble())
+                put("link", p.linkTempoAndPitch)
+                put("reverb", p.reverbEnabled)
+                put("preset", p.reverbPreset.label)
+                put("wetMix", p.reverbWetMix.toDouble())
+                put("dryMix", p.reverbDryMix.toDouble())
+                put("roomSize", p.reverbRoomSize.toDouble())
+                put("formants", p.preserveFormants)
+                put("eq", encodeEqualizer(p.equalizer))
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun decodeCustomMixPresets(json: String): List<CustomEffectMixPreset> {
+        if (json.isBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(json)
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val id = o.optString("id")
+                    val name = o.optString("name")
+                    if (id.isNotBlank() && name.isNotBlank()) {
+                        val rp = ReverbPreset.fromLabel(o.optString("preset", "Room"))
+                        add(
+                            CustomEffectMixPreset(
+                                id = id,
+                                name = name,
+                                tempoPercent = o.optDouble("tempo", 100.0).toFloat(),
+                                pitchSemitones = o.optDouble("pitch", 0.0).toFloat(),
+                                linkTempoAndPitch = o.optBoolean("link", false),
+                                reverbEnabled = o.optBoolean("reverb", false),
+                                reverbPreset = rp,
+                                reverbWetMix = o.optDouble("wetMix", rp.wetMix.toDouble()).toFloat(),
+                                reverbDryMix = o.optDouble("dryMix", rp.dryMix.toDouble()).toFloat(),
+                                reverbRoomSize = o.optDouble("roomSize", rp.roomSize.toDouble()).toFloat(),
+                                preserveFormants = o.optBoolean("formants", true),
+                                equalizer = decodeEqualizerObject(o.optJSONObject("eq"))
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    private fun encodeTrackPlayStats(stats: Map<String, TrackPlayStat>): String {
+        val root = JSONObject()
+        stats.forEach { (id, stat) ->
+            root.put(id, JSONObject().apply {
+                put("c", stat.playCount)
+                put("t", stat.lastPlayedAtMs)
+            })
+        }
+        return root.toString()
+    }
+
+    private fun decodeTrackPlayStats(json: String?): Map<String, TrackPlayStat> {
+        if (json.isNullOrBlank()) return emptyMap()
+        return try {
+            val root = JSONObject(json)
+            buildMap {
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val o = root.optJSONObject(k) ?: continue
+                    put(
+                        k,
+                        TrackPlayStat(
+                            playCount = o.optInt("c", 0).coerceAtLeast(0),
+                            lastPlayedAtMs = o.optLong("t", 0L).coerceAtLeast(0L)
+                        )
+                    )
+                }
+            }
+        } catch (_: Throwable) {
+            emptyMap()
+        }
+    }
+
+    private fun decodeIntMap(json: String?): Map<String, Int> {
+        if (json.isNullOrBlank()) return emptyMap()
+        return try {
+            val obj = JSONObject(json)
+            val map = LinkedHashMap<String, Int>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                map[k] = obj.optInt(k, 0)
+            }
+            map
+        } catch (_: Throwable) {
+            emptyMap()
+        }
+    }
+
+    private fun encodeIntMap(map: Map<String, Int>): String {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        return obj.toString()
     }
 }

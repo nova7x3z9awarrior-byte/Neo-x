@@ -124,11 +124,6 @@ fun FolderTabTile(
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(if (isSelected) palette.surfaceHover else palette.cardBg)
-            .border(
-                width = 1.dp,
-                color = if (isSelected) accent else palette.borderPopover,
-                shape = RoundedCornerShape(16.dp)
-            )
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick

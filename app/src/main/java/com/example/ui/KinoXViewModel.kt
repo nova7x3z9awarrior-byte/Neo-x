@@ -1668,6 +1668,7 @@ class KinoXViewModel(application: Application) : AndroidViewModel(application) {
     fun updateShowMusicTab(show: Boolean) = viewModelScope.launch { preferences.setShowMusicTab(show) }
     fun updateMusicSpeedChangerEnabled(enabled: Boolean) = viewModelScope.launch { preferences.setMusicSpeedChangerEnabled(enabled) }
     fun updateMusicPlayOverOtherMedia(enabled: Boolean) = viewModelScope.launch { preferences.setMusicPlayOverOtherMedia(enabled) }
+    fun updateMusicCrossfadeSeconds(seconds: Int) = viewModelScope.launch { preferences.setMusicCrossfadeSeconds(seconds) }
     fun resetAllUiSettings() = viewModelScope.launch { preferences.resetUiPreferencesToDefaults() }
     fun updateDecoder(mode: DecoderMode) = viewModelScope.launch { preferences.setDefaultDecoder(mode) }
     fun updateSoftwareFallback(enabled: Boolean) = viewModelScope.launch { preferences.setSoftwareFallback(enabled) }
