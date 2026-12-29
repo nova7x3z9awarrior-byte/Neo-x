@@ -40,11 +40,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
@@ -73,6 +71,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -98,11 +98,13 @@ import com.example.player.SortOrder
 import com.example.ui.components.NexaBottomSheetDialog
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaBackChevronIcon
+import com.example.ui.theme.NexaFolderLockIcon
 import com.example.ui.theme.NexaPillSwitch
 import com.example.ui.theme.NexaSelectAllIcon
 import com.example.ui.theme.NexaSelectionCheckbox
 import com.example.ui.theme.NexaSearchIcon
 import com.example.ui.theme.NexaTheme
+import com.example.ui.theme.NexaTrashIcon
 import com.example.ui.theme.onAccentColor
 import com.example.utils.formatDurationMs
 import com.example.utils.formatFileSize
@@ -294,7 +296,61 @@ fun PrivateVaultScreen(
                             .weight(1f)
                             .padding(start = 4.dp)
                     )
-                    if (!selActive) {
+                    if (selActive) {
+                        val allSelected = vaultVideos.isNotEmpty() && selectedIds.size == vaultVideos.size
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy((-6).dp)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    selectedIds = if (allSelected) emptySet()
+                                    else vaultVideos.map { it.id }.toSet()
+                                },
+                                modifier = Modifier
+                                    .semantics {
+                                        contentDescription = if (allSelected) "Deselect all" else "Select all"
+                                    }
+                                    .testTag("vault_bar_select_all")
+                            ) {
+                                NexaSelectAllIcon(
+                                    tint = if (allSelected) accentColor else palette.inkPrimary,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val targets = vaultVideos.filter { it.id in selectedIds }
+                                    selectedIds = emptySet()
+                                    onRestoreVaultVideos(targets)
+                                },
+                                modifier = Modifier
+                                    .semantics { contentDescription = "Unlock and restore" }
+                                    .testTag("vault_bar_restore")
+                            ) {
+                                NexaFolderLockIcon(
+                                    tint = palette.inkPrimary,
+                                    unlocked = true,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (selectedIds.isNotEmpty()) {
+                                        confirmBulkDelete = true
+                                    }
+                                },
+                                modifier = Modifier
+                                    .semantics { contentDescription = "Delete permanently" }
+                                    .testTag("vault_bar_delete")
+                            ) {
+                                NexaTrashIcon(
+                                    tint = palette.inkPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    } else {
                         IconButton(
                             onClick = {
                                 if (searchExpanded) {
@@ -545,7 +601,7 @@ fun PrivateVaultScreen(
                     }
                 } else {
                     LazyColumn(
-                        contentPadding = PaddingValues(top = 4.dp, bottom = if (isSelectionMode) 84.dp else 96.dp),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = if (isSelectionMode) 24.dp else 96.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(vaultVideos, key = { it.id }, contentType = { "vault_video" }) { item ->
@@ -570,105 +626,6 @@ fun PrivateVaultScreen(
                                 modifier = Modifier.padding(horizontal = 20.dp)
                             )
                         }
-                    }
-                }
-            }
-        }
-
-        // Long-press bottom selection action bar (matching Zynk vaultSelectionActionBar in KinoX theme)
-        if (isSelectionMode && !isVaultLocked && hasVaultPin) {
-            val allSelected = vaultVideos.isNotEmpty() && selectedIds.size == vaultVideos.size
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(palette.surfaceElevated)
-                    .windowInsetsPadding(WindowInsets.navigationBars)
-                    .testTag("vault_selection_action_bar")
-            ) {
-                HorizontalDivider(color = palette.lineSubtle, thickness = 1.dp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                selectedIds = if (allSelected) emptySet()
-                                else vaultVideos.map { it.id }.toSet()
-                            }
-                            .padding(vertical = 6.dp)
-                            .testTag("vault_bar_select_all"),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        NexaSelectAllIcon(
-                            tint = if (allSelected) accentColor else palette.inkPrimary,
-                            modifier = Modifier.size(19.dp)
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "All",
-                            fontFamily = InterFamily,
-                            fontSize = 10.5.sp,
-                            color = if (allSelected) accentColor else palette.inkSecondary,
-                            maxLines = 1
-                        )
-                    }
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable {
-                                val targets = vaultVideos.filter { it.id in selectedIds }
-                                selectedIds = emptySet()
-                                onRestoreVaultVideos(targets)
-                            }
-                            .padding(vertical = 6.dp)
-                            .testTag("vault_bar_restore"),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.LockOpen,
-                            contentDescription = "Unlock and restore",
-                            tint = palette.inkPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Restore",
-                            fontFamily = InterFamily,
-                            fontSize = 10.5.sp,
-                            color = palette.inkSecondary,
-                            maxLines = 1
-                        )
-                    }
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { confirmBulkDelete = true }
-                            .padding(vertical = 6.dp)
-                            .testTag("vault_bar_delete"),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteForever,
-                            contentDescription = "Delete permanently",
-                            tint = palette.danger,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Delete",
-                            fontFamily = InterFamily,
-                            fontSize = 10.5.sp,
-                            color = palette.danger,
-                            maxLines = 1
-                        )
                     }
                 }
             }
@@ -1097,18 +1054,36 @@ private fun VaultItemActionSheet(
         HorizontalDivider(color = palette.lineSubtle, thickness = 0.8.dp)
         Spacer(modifier = Modifier.height(6.dp))
 
-        VaultSheetActionRow(Icons.Rounded.LockOpen, "Unlock & Restore", palette.inkSilver, palette.inkSilver, onRestore)
-        VaultSheetActionRow(Icons.Rounded.DeleteForever, "Delete Permanently", palette.danger, palette.danger, onDelete)
+        VaultSheetActionRow(
+            label = "Unlock & Restore",
+            labelColor = palette.inkSilver,
+            onClick = onRestore
+        ) {
+            NexaFolderLockIcon(
+                tint = palette.inkSilver,
+                unlocked = true,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+        VaultSheetActionRow(
+            label = "Delete Permanently",
+            labelColor = palette.danger,
+            onClick = onDelete
+        ) {
+            NexaTrashIcon(
+                tint = palette.danger,
+                modifier = Modifier.size(19.dp)
+            )
+        }
     }
 }
 
 @Composable
 private fun VaultSheetActionRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     labelColor: Color,
-    iconTint: Color,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    iconContent: @Composable () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -1120,12 +1095,7 @@ private fun VaultSheetActionRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = iconTint,
-            modifier = Modifier.size(19.dp)
-        )
+        iconContent()
         Text(
             text = label,
             fontFamily = InterFamily,

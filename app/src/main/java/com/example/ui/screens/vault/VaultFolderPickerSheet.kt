@@ -36,6 +36,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -83,10 +84,8 @@ import com.example.ui.theme.onAccentColor
 import com.example.utils.VideoThumbnailFetcher
 import com.example.utils.formatDurationMs
 import com.example.utils.formatFileSize
-import com.example.utils.formatResolutionTag
 
 private val PickerThumbShape = RoundedCornerShape(10.dp)
-private val PickerBadgeShape = RoundedCornerShape(5.dp)
 
 @Composable
 internal fun VaultFolderPickerScreen(
@@ -636,9 +635,6 @@ private fun VaultPickerVideoRow(
     val durationText = remember(video.durationMs) {
         if (video.durationMs > 0L) formatDurationMs(video.durationMs) else ""
     }
-    val resTag = remember(video.width, video.height) {
-        formatResolutionTag(video.width, video.height)
-    }
     val sizeText = remember(video.sizeBytes) {
         if (video.sizeBytes > 0L) formatFileSize(video.sizeBytes) else ""
     }
@@ -659,6 +655,7 @@ private fun VaultPickerVideoRow(
             .crossfade(false)
             .build()
     }
+    var thumbLoaded by remember(video.uri) { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
@@ -675,35 +672,26 @@ private fun VaultPickerVideoRow(
                 .height(66.dp)
                 .clip(PickerThumbShape)
                 .background(palette.thumbBg)
-                .border(1.dp, palette.borderPopover, PickerThumbShape)
         ) {
+            if (!thumbLoaded) {
+                Icon(
+                    imageVector = Icons.Rounded.Movie,
+                    contentDescription = null,
+                    tint = palette.inkSecondary.copy(alpha = 0.35f),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(24.dp)
+                )
+            }
             AsyncImage(
                 model = thumbRequest,
                 imageLoader = imageLoader,
                 contentDescription = video.title,
                 contentScale = ContentScale.Crop,
+                onSuccess = { thumbLoaded = true },
+                onError = { thumbLoaded = false },
                 modifier = Modifier.fillMaxSize()
             )
-            if (durationText.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(bottom = 4.dp, end = 4.dp)
-                        .clip(PickerBadgeShape)
-                        .background(Color.Black.copy(alpha = 0.78f))
-                        .padding(horizontal = 5.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = durationText,
-                        fontFamily = InterFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp,
-                        color = Color.White,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
         }
 
         Spacer(modifier = Modifier.width(12.dp))
@@ -715,57 +703,31 @@ private fun VaultPickerVideoRow(
                 fontWeight = FontWeight.Normal,
                 fontSize = 14.5.sp,
                 lineHeight = 19.sp,
-                color = if (isSelected) accentColor else palette.inkPrimary,
+                color = palette.inkPrimary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.height(5.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (resTag.isNotBlank()) {
-                    Text(
-                        text = resTag,
-                        fontFamily = InterFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 9.5.sp,
-                        color = onAccentColor(accentColor),
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .clip(PickerBadgeShape)
-                            .background(accentColor)
-                            .padding(horizontal = 5.dp, vertical = 1.5.dp)
-                    )
-                }
-                if (metaText.isNotEmpty()) {
-                    Text(
-                        text = metaText,
-                        fontFamily = InterFamily,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 12.sp,
-                        color = palette.inkSecondary,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+            if (metaText.isNotEmpty()) {
+                Text(
+                    text = metaText,
+                    fontFamily = InterFamily,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 12.sp,
+                    color = palette.inkSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
 
         Spacer(modifier = Modifier.width(6.dp))
 
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            NexaSelectionCheckbox(
-                isSelected = isSelected,
-                accentColor = accentColor
-            )
-        }
+        NexaSelectionCheckbox(
+            isSelected = isSelected,
+            accentColor = accentColor,
+            modifier = Modifier.padding(horizontal = 8.dp)
+        )
     }
 }

@@ -1606,9 +1606,11 @@ private fun MainShell(
                     onOpenSettings = {
                         navController.navigate(KinoXRoutes.SETTINGS) { launchSingleTop = true }
                     },
-                    musicTracks = if (settings.showMusicTab) musicBarState?.allTracks.orEmpty() else emptyList(),
+                    musicTracks = musicBarState?.allTracks.orEmpty(),
                     dailyMusicMinutes = dailyMusicMinutes,
-                    showMusicStats = settings.showMusicTab
+                    showVideoStorage = settings.showMeVideoStorage,
+                    showWeeklyWatchTime = settings.showMeWeeklyWatchTime,
+                    showMusicStats = settings.showMeMusicListeningTime
                 )
             }
 

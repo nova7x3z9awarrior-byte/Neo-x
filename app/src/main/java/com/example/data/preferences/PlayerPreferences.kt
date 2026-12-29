@@ -130,7 +130,10 @@ data class PlayerSettings(
     val showMusicTab: Boolean = false,
     val musicSpeedChangerEnabled: Boolean = false,
     val musicPlayOverOtherMedia: Boolean = false,
-    val musicCrossfadeSeconds: Int = 0
+    val musicCrossfadeSeconds: Int = 0,
+    val showMeVideoStorage: Boolean = true,
+    val showMeWeeklyWatchTime: Boolean = true,
+    val showMeMusicListeningTime: Boolean = false
 )
 
 class PlayerPreferencesRepository(private val context: Context) {
@@ -248,6 +251,9 @@ class PlayerPreferencesRepository(private val context: Context) {
         val MUSIC_SPEED_CHANGER_ENABLED = booleanPreferencesKey("music_speed_changer_enabled")
         val MUSIC_PLAY_OVER_OTHER_MEDIA = booleanPreferencesKey("music_play_over_other_media")
         val MUSIC_CROSSFADE_SECONDS = intPreferencesKey("music_crossfade_seconds")
+        val SHOW_ME_VIDEO_STORAGE = booleanPreferencesKey("show_me_video_storage")
+        val SHOW_ME_WEEKLY_WATCH_TIME = booleanPreferencesKey("show_me_weekly_watch_time")
+        val SHOW_ME_MUSIC_LISTENING_TIME = booleanPreferencesKey("show_me_music_listening_time")
     }
 
     val settingsFlow: Flow<PlayerSettings> = context.dataStore.data.map { prefs ->
@@ -369,7 +375,10 @@ class PlayerPreferencesRepository(private val context: Context) {
             showMusicTab = prefs[Keys.SHOW_MUSIC_TAB] ?: false,
             musicSpeedChangerEnabled = prefs[Keys.MUSIC_SPEED_CHANGER_ENABLED] ?: false,
             musicPlayOverOtherMedia = prefs[Keys.MUSIC_PLAY_OVER_OTHER_MEDIA] ?: false,
-            musicCrossfadeSeconds = (prefs[Keys.MUSIC_CROSSFADE_SECONDS] ?: 0).coerceIn(0, 10)
+            musicCrossfadeSeconds = (prefs[Keys.MUSIC_CROSSFADE_SECONDS] ?: 0).coerceIn(0, 10),
+            showMeVideoStorage = prefs[Keys.SHOW_ME_VIDEO_STORAGE] ?: true,
+            showMeWeeklyWatchTime = prefs[Keys.SHOW_ME_WEEKLY_WATCH_TIME] ?: true,
+            showMeMusicListeningTime = prefs[Keys.SHOW_ME_MUSIC_LISTENING_TIME] ?: false
         )
     }
 
@@ -501,6 +510,9 @@ class PlayerPreferencesRepository(private val context: Context) {
     suspend fun setMusicSpeedChangerEnabled(enabled: Boolean) = update { it[Keys.MUSIC_SPEED_CHANGER_ENABLED] = enabled }
     suspend fun setMusicPlayOverOtherMedia(enabled: Boolean) = update { it[Keys.MUSIC_PLAY_OVER_OTHER_MEDIA] = enabled }
     suspend fun setMusicCrossfadeSeconds(seconds: Int) = update { it[Keys.MUSIC_CROSSFADE_SECONDS] = seconds.coerceIn(0, 10) }
+    suspend fun setShowMeVideoStorage(enabled: Boolean) = update { it[Keys.SHOW_ME_VIDEO_STORAGE] = enabled }
+    suspend fun setShowMeWeeklyWatchTime(enabled: Boolean) = update { it[Keys.SHOW_ME_WEEKLY_WATCH_TIME] = enabled }
+    suspend fun setShowMeMusicListeningTime(enabled: Boolean) = update { it[Keys.SHOW_ME_MUSIC_LISTENING_TIME] = enabled }
     suspend fun setDeinterlaceMode(mode: String) = update { it[Keys.DEINTERLACE_MODE] = mode }
     suspend fun setPictureFilters(
         brightness: Int,
@@ -728,6 +740,9 @@ class PlayerPreferencesRepository(private val context: Context) {
         it[Keys.SHOW_MUSIC_TAB] = false
         it[Keys.MUSIC_SPEED_CHANGER_ENABLED] = false
         it[Keys.MUSIC_CROSSFADE_SECONDS] = 0
+        it[Keys.SHOW_ME_VIDEO_STORAGE] = true
+        it[Keys.SHOW_ME_WEEKLY_WATCH_TIME] = true
+        it[Keys.SHOW_ME_MUSIC_LISTENING_TIME] = false
     }
 
     suspend fun getVaultCredentials(): Triple<String, String, Pair<String, String>> {

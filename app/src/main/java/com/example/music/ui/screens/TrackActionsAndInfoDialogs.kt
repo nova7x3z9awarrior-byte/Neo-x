@@ -302,7 +302,7 @@ fun SongOptionsBottomSheet(
                             modifier = Modifier.size(19.dp)
                         )
                     },
-                    label = "Delete",
+                    label = "Delete permanently",
                     labelColor = palette.danger,
                     iconTint = palette.danger,
                     testTagName = "song_option_delete",

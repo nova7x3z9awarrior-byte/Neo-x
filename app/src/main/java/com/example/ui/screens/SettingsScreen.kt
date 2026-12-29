@@ -720,6 +720,61 @@ fun SettingsScreen(
                 }
             }
 
+            // 2b. ME DASHBOARD
+            val showMeVideoStorageSetting = matches("me", "dashboard", "stats", "video storage", "storage", "card")
+            val showMeWatchTimeSetting = matches("me", "dashboard", "stats", "weekly watch time", "watch time", "chart", "card")
+            val showMeMusicTimeSetting = matches("me", "dashboard", "stats", "music listening time", "listening", "music", "card")
+            if (showMeVideoStorageSetting || showMeWatchTimeSetting || showMeMusicTimeSetting) {
+                anySectionMatched = true
+                item { SettingsSectionHeader("Me Dashboard") }
+                var needMeDiv = false
+                if (showMeVideoStorageSetting) {
+                    needMeDiv = true
+                    item {
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Folder,
+                            title = "Video Storage card",
+                            subtitle = "Show total video space and category breakdown on Me tab",
+                            checked = settings.showMeVideoStorage,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updateShowMeVideoStorage,
+                            testTag = "setting_me_video_storage_toggle"
+                        )
+                    }
+                }
+                if (showMeWatchTimeSetting) {
+                    val addDiv = needMeDiv
+                    needMeDiv = true
+                    item {
+                        if (addDiv) SettingsItemDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.PlayCircleOutline,
+                            title = "Weekly Watch Time card",
+                            subtitle = "Show 7-day video watch activity chart on Me tab",
+                            checked = settings.showMeWeeklyWatchTime,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updateShowMeWeeklyWatchTime,
+                            testTag = "setting_me_weekly_watch_toggle"
+                        )
+                    }
+                }
+                if (showMeMusicTimeSetting) {
+                    val addDiv = needMeDiv
+                    item {
+                        if (addDiv) SettingsItemDivider()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.MusicNote,
+                            title = "Music Listening Time card",
+                            subtitle = "Show 7-day music listening activity chart on Me tab",
+                            checked = settings.showMeMusicListeningTime,
+                            accentColor = accentColor,
+                            onCheckedChange = viewModel::updateShowMeMusicListeningTime,
+                            testTag = "setting_me_music_listening_toggle"
+                        )
+                    }
+                }
+            }
+
             // 3. SUBTITLES
             val showSubToggle = matches("subtitles", "show subtitles", "captions", "enable")
             val showAutoSub = matches("subtitles", "auto-load", "srt", "ass")

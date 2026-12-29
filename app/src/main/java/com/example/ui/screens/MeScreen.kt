@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -85,7 +86,9 @@ fun MeScreen(
     onOpenSettings: () -> Unit,
     musicTracks: List<AudioTrackItem> = emptyList(),
     dailyMusicMinutes: Map<String, Int> = emptyMap(),
-    showMusicStats: Boolean = true,
+    showVideoStorage: Boolean = true,
+    showWeeklyWatchTime: Boolean = true,
+    showMusicStats: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val palette = NexaTheme.colors
@@ -171,7 +174,7 @@ fun MeScreen(
     val maxDayMinutes = remember(weekDays) {
         weekDays.maxOfOrNull { it.minutes }?.coerceAtLeast(1) ?: 1
     }
-        val deltaText = remember(activeDay, weekAverageMinutes) {
+    val deltaText = remember(activeDay, weekAverageMinutes) {
         if (weekAverageMinutes <= 0.0) {
             if (selectedDayIndex == 6) "Today" else "0m"
         } else {
@@ -209,11 +212,11 @@ fun MeScreen(
             if (pct >= 0) "+$pct%" else "$pct%"
         }
     }
-    val totalMusicDurationMs = remember(musicTracks) {
-        musicTracks.sumOf { it.durationMs.coerceAtLeast(0L) }
-    }
-    val totalMusicBytes = remember(musicTracks) {
-        musicTracks.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+    var selectedStatMode by remember { mutableIntStateOf(0) }
+    val showingMusic = when {
+        !showWeeklyWatchTime -> true
+        !showMusicStats -> false
+        else -> selectedStatMode == 1
     }
 
     Column(
@@ -236,271 +239,7 @@ fun MeScreen(
         )
 
         // 1. Video Storage Card
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(palette.cardBg)
-                .padding(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Column {
-                    Text(
-                        text = "VIDEO STORAGE",
-                        fontFamily = InterFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 10.5.sp,
-                        letterSpacing = 1.2.sp,
-                        color = labelMuted
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = totalStorageLabel,
-                        fontFamily = InterFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 23.sp,
-                        color = palette.inkPrimary
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .padding(top = 3.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (palette.isDark) Color(0xFF1A1D21) else palette.pillBg)
-                        .padding(horizontal = 10.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = "${rawVideos.size} CLIPS",
-                        fontFamily = InterFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.5.sp,
-                        letterSpacing = 0.6.sp,
-                        color = accentColor
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Segmented Storage Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(14.dp)
-                    .clip(CircleShape)
-                    .background(if (palette.isDark) Color(0xFF0E1013) else palette.thumbBg)
-                    .padding(2.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val segmentColors = listOf(accentColor, VaultViolet, FavoritesRose)
-                if (totalStorageBytes <= 0L) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight()
-                            .clip(CircleShape)
-                            .background(if (palette.isDark) Color(0xFF26282E) else palette.pillBg)
-                    )
-                } else {
-                    val activeSegments = durationSegmentBytes.mapIndexedNotNull { index, bytes ->
-                        if (bytes > 0L) {
-                            val weight = (bytes.toFloat() / totalStorageBytes.toFloat()).coerceAtLeast(0.01f)
-                            index to weight
-                        } else null
-                    }
-                    activeSegments.forEachIndexed { pos, (catIdx, weight) ->
-                        val shape = when {
-                            activeSegments.size == 1 -> CircleShape
-                            pos == 0 -> RoundedCornerShape(topStart = 50.dp, bottomStart = 50.dp, topEnd = 3.dp, bottomEnd = 3.dp)
-                            pos == activeSegments.lastIndex -> RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 50.dp, bottomEnd = 50.dp)
-                            else -> RoundedCornerShape(3.dp)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(weight)
-                                .fillMaxHeight()
-                                .clip(shape)
-                                .background(segmentColors[catIdx])
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Duration Breakdown (mutually exclusive: sums to 100% of total video storage)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StorageStatRow(
-                    color = accentColor,
-                    label = "Movies",
-                    hint = "1h+",
-                    bucket = storageStats.movies,
-                    labelColor = palette.inkPrimary,
-                    mutedColor = legendMuted,
-                    valueColor = palette.inkPrimary
-                )
-                StorageStatRow(
-                    color = VaultViolet,
-                    label = "Long Clips",
-                    hint = "3m+",
-                    bucket = storageStats.longClips,
-                    labelColor = palette.inkPrimary,
-                    mutedColor = legendMuted,
-                    valueColor = palette.inkPrimary
-                )
-                StorageStatRow(
-                    color = FavoritesRose,
-                    label = "Shorts",
-                    hint = "<3m",
-                    bucket = storageStats.shorts,
-                    labelColor = palette.inkPrimary,
-                    mutedColor = legendMuted,
-                    valueColor = palette.inkPrimary
-                )
-            }
-
-            Spacer(modifier = Modifier.height(11.dp))
-            HorizontalDivider(color = palette.lineSubtle, thickness = 0.8.dp)
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // HD Videos (separate resolution metric so duration bar never double-counts)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                StorageStatRow(
-                    color = OtherBlue,
-                    label = "HD Videos",
-                    hint = "720p+",
-                    bucket = storageStats.hdVideos,
-                    labelColor = palette.inkPrimary,
-                    mutedColor = legendMuted,
-                    valueColor = palette.inkPrimary
-                )
-                val hdFraction = if (totalStorageBytes > 0L) {
-                    (storageStats.hdVideos.bytes.toFloat() / totalStorageBytes.toFloat()).coerceIn(0f, 1f)
-                } else 0f
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(CircleShape)
-                        .background(if (palette.isDark) Color(0xFF22252B) else palette.pillBg)
-                ) {
-                    if (hdFraction > 0f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(hdFraction.coerceAtLeast(0.02f))
-                                .fillMaxHeight()
-                                .clip(CircleShape)
-                                .background(OtherBlue)
-                        )
-                    }
-                }
-            }
-        }
-
-        // 2. Weekly Watch Time Card
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(palette.cardBg)
-                .padding(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Column {
-                    Text(
-                        text = "WEEKLY WATCH TIME",
-                        fontFamily = InterFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 10.5.sp,
-                        letterSpacing = 1.2.sp,
-                        color = labelMuted
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = formatWatchMinutes(activeDay.minutes),
-                        fontFamily = InterFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 23.sp,
-                        color = palette.inkPrimary
-                    )
-                }
-                Text(
-                    text = deltaText,
-                    fontFamily = InterFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 12.sp,
-                    color = accentColor,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(88.dp)
-                    .padding(horizontal = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.Bottom
-            ) {
-                weekDays.forEachIndexed { idx, stat ->
-                    val isActive = idx == selectedDayIndex
-                    val barFraction = if (stat.minutes <= 0) {
-                        0.04f
-                    } else {
-                        (stat.minutes.toFloat() / maxDayMinutes.toFloat()).coerceIn(0.12f, 1f)
-                    }
-                    val inactiveBarColor = if (palette.isDark) Color(0xFF26282E) else palette.pillBg
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { selectedDayIndex = idx }
-                            .testTag("me_watch_day_$idx"),
-                        verticalArrangement = Arrangement.Bottom,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            contentAlignment = Alignment.BottomCenter
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .widthIn(max = 38.dp)
-                                    .fillMaxWidth(0.88f)
-                                    .fillMaxHeight(barFraction)
-                                    .clip(RoundedCornerShape(9.dp))
-                                    .background(if (isActive) accentColor else inactiveBarColor)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = stat.dayInitial,
-                            fontFamily = InterFamily,
-                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 11.sp,
-                            color = if (isActive) palette.inkPrimary else palette.inkSecondary
-                        )
-                    }
-                }
-            }
-        }
-
-        // 3. Music Listening Time & Audio Library Card
-        if (showMusicStats) {
+        if (showVideoStorage) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -515,7 +254,7 @@ fun MeScreen(
                 ) {
                     Column {
                         Text(
-                            text = "MUSIC LISTENING TIME",
+                            text = "VIDEO STORAGE",
                             fontFamily = InterFamily,
                             fontWeight = FontWeight.Medium,
                             fontSize = 10.5.sp,
@@ -524,21 +263,234 @@ fun MeScreen(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = formatWatchMinutes(activeMusicDay.minutes),
+                            text = totalStorageLabel,
                             fontFamily = InterFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 23.sp,
                             color = palette.inkPrimary
                         )
                     }
-                    Text(
-                        text = musicDeltaText,
-                        fontFamily = InterFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp,
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 3.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (palette.isDark) Color(0xFF1A1D21) else palette.pillBg)
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "${rawVideos.size} CLIPS",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.5.sp,
+                            letterSpacing = 0.6.sp,
+                            color = accentColor
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Segmented Storage Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(14.dp)
+                        .clip(CircleShape)
+                        .background(if (palette.isDark) Color(0xFF0E1013) else palette.thumbBg)
+                        .padding(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val segmentColors = listOf(accentColor, VaultViolet, FavoritesRose)
+                    if (totalStorageBytes <= 0L) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .background(if (palette.isDark) Color(0xFF26282E) else palette.pillBg)
+                        )
+                    } else {
+                        val activeSegments = durationSegmentBytes.mapIndexedNotNull { index, bytes ->
+                            if (bytes > 0L) {
+                                val weight = (bytes.toFloat() / totalStorageBytes.toFloat()).coerceAtLeast(0.01f)
+                                index to weight
+                            } else null
+                        }
+                        activeSegments.forEachIndexed { pos, (catIdx, weight) ->
+                            val shape = when {
+                                activeSegments.size == 1 -> CircleShape
+                                pos == 0 -> RoundedCornerShape(topStart = 50.dp, bottomStart = 50.dp, topEnd = 3.dp, bottomEnd = 3.dp)
+                                pos == activeSegments.lastIndex -> RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 50.dp, bottomEnd = 50.dp)
+                                else -> RoundedCornerShape(3.dp)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(weight)
+                                    .fillMaxHeight()
+                                    .clip(shape)
+                                    .background(segmentColors[catIdx])
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Duration Breakdown (mutually exclusive: sums to 100% of total video storage)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StorageStatRow(
                         color = accentColor,
-                        modifier = Modifier.padding(top = 4.dp)
+                        label = "Movies",
+                        hint = "1h+",
+                        bucket = storageStats.movies,
+                        labelColor = palette.inkPrimary,
+                        mutedColor = legendMuted,
+                        valueColor = palette.inkPrimary
                     )
+                    StorageStatRow(
+                        color = VaultViolet,
+                        label = "Long Clips",
+                        hint = "3m+",
+                        bucket = storageStats.longClips,
+                        labelColor = palette.inkPrimary,
+                        mutedColor = legendMuted,
+                        valueColor = palette.inkPrimary
+                    )
+                    StorageStatRow(
+                        color = FavoritesRose,
+                        label = "Shorts",
+                        hint = "<3m",
+                        bucket = storageStats.shorts,
+                        labelColor = palette.inkPrimary,
+                        mutedColor = legendMuted,
+                        valueColor = palette.inkPrimary
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(11.dp))
+                HorizontalDivider(color = palette.lineSubtle, thickness = 0.8.dp)
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // HD Videos (separate resolution metric so duration bar never double-counts)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StorageStatRow(
+                        color = OtherBlue,
+                        label = "HD Videos",
+                        hint = "720p+",
+                        bucket = storageStats.hdVideos,
+                        labelColor = palette.inkPrimary,
+                        mutedColor = legendMuted,
+                        valueColor = palette.inkPrimary
+                    )
+                    val hdFraction = if (totalStorageBytes > 0L) {
+                        (storageStats.hdVideos.bytes.toFloat() / totalStorageBytes.toFloat()).coerceIn(0f, 1f)
+                    } else 0f
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(if (palette.isDark) Color(0xFF22252B) else palette.pillBg)
+                    ) {
+                        if (hdFraction > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(hdFraction.coerceAtLeast(0.02f))
+                                    .fillMaxHeight()
+                                    .clip(CircleShape)
+                                    .background(OtherBlue)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Combined Activity Stats Card (Weekly Watch Time / Music Listening Time)
+        if (showWeeklyWatchTime || showMusicStats) {
+            val activeDays = if (showingMusic) musicWeekDays else weekDays
+            val activeIdx = if (showingMusic) selectedMusicDayIndex else selectedDayIndex
+            val activeMaxMinutes = if (showingMusic) maxMusicDayMinutes else maxDayMinutes
+            val activeValueText = if (showingMusic) {
+                formatWatchMinutes(activeMusicDay.minutes)
+            } else {
+                formatWatchMinutes(activeDay.minutes)
+            }
+            val activeDeltaText = if (showingMusic) musicDeltaText else deltaText
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(palette.cardBg)
+                    .padding(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (showingMusic) "MUSIC LISTENING TIME" else "WEEKLY WATCH TIME",
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 10.5.sp,
+                            letterSpacing = 1.2.sp,
+                            color = labelMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = activeValueText,
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 23.sp,
+                            color = palette.inkPrimary
+                        )
+                    }
+                    Column(
+                        horizontalAlignment = Alignment.End
+                    ) {
+                        if (showWeeklyWatchTime && showMusicStats) {
+                            val unselectedChipBg = if (palette.isDark) Color(0xFF1A1D21) else palette.pillBg
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                StatModeChip(
+                                    label = "Watch",
+                                    selected = !showingMusic,
+                                    accentColor = accentColor,
+                                    unselectedBg = unselectedChipBg,
+                                    selectedTextColor = if (palette.isDark) Color.Black else Color.White,
+                                    unselectedTextColor = palette.inkSecondary,
+                                    onClick = { selectedStatMode = 0 },
+                                    testTag = "me_stats_mode_watch"
+                                )
+                                StatModeChip(
+                                    label = "Music",
+                                    selected = showingMusic,
+                                    accentColor = accentColor,
+                                    unselectedBg = unselectedChipBg,
+                                    selectedTextColor = if (palette.isDark) Color.Black else Color.White,
+                                    unselectedTextColor = palette.inkSecondary,
+                                    onClick = { selectedStatMode = 1 },
+                                    testTag = "me_stats_mode_music"
+                                )
+                            }
+                        }
+                        Text(
+                            text = activeDeltaText,
+                            fontFamily = InterFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            color = accentColor,
+                            modifier = if (showWeeklyWatchTime && showMusicStats) Modifier else Modifier.padding(top = 4.dp)
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(12.dp))
@@ -551,12 +503,12 @@ fun MeScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.Bottom
                 ) {
-                    musicWeekDays.forEachIndexed { idx, stat ->
-                        val isActive = idx == selectedMusicDayIndex
+                    activeDays.forEachIndexed { idx, stat ->
+                        val isActive = idx == activeIdx
                         val barFraction = if (stat.minutes <= 0) {
                             0.04f
                         } else {
-                            (stat.minutes.toFloat() / maxMusicDayMinutes.toFloat()).coerceIn(0.12f, 1f)
+                            (stat.minutes.toFloat() / activeMaxMinutes.toFloat()).coerceIn(0.12f, 1f)
                         }
                         val inactiveBarColor = if (palette.isDark) Color(0xFF26282E) else palette.pillBg
                         Column(
@@ -564,8 +516,10 @@ fun MeScreen(
                                 .weight(1f)
                                 .fillMaxHeight()
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { selectedMusicDayIndex = idx }
-                                .testTag("me_music_day_$idx"),
+                                .clickable {
+                                    if (showingMusic) selectedMusicDayIndex = idx else selectedDayIndex = idx
+                                }
+                                .testTag(if (showingMusic) "me_music_day_$idx" else "me_watch_day_$idx"),
                             verticalArrangement = Arrangement.Bottom,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
@@ -594,35 +548,6 @@ fun MeScreen(
                             )
                         }
                     }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-                HorizontalDivider(color = palette.lineSubtle, thickness = 0.8.dp)
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Audio Library",
-                        fontFamily = InterFamily,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 12.5.sp,
-                        color = palette.inkPrimary
-                    )
-                    val audioSizeText = if (totalMusicBytes <= 0L) "0 MB" else formatFileSize(totalMusicBytes)
-                    val audioDurText = formatAudioHoursMinutes(totalMusicDurationMs)
-                    Text(
-                        text = "${musicTracks.size} songs  ·  $audioDurText  ·  $audioSizeText",
-                        fontFamily = InterFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp,
-                        color = palette.inkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         }
@@ -726,6 +651,44 @@ private fun StorageStatRow(
 }
 
 @Composable
+private fun StatModeChip(
+    label: String,
+    selected: Boolean,
+    accentColor: Color,
+    unselectedBg: Color,
+    selectedTextColor: Color,
+    unselectedTextColor: Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (selected) accentColor else unselectedBg)
+                .padding(horizontal = 9.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                fontFamily = InterFamily,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 11.sp,
+                color = if (selected) selectedTextColor else unselectedTextColor,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
 private fun QuickAccessTile(
     icon: @Composable () -> Unit,
     title: String,
@@ -777,12 +740,4 @@ private fun formatWatchMinutes(minutes: Int): String {
     val h = minutes / 60
     val m = minutes % 60
     return if (h > 0) "${h}h ${m.toString().padStart(2, '0')}m" else "${m}m"
-}
-
-private fun formatAudioHoursMinutes(durationMs: Long): String {
-    val totalMinutes = (durationMs.coerceAtLeast(0L) / 60_000L).toInt()
-    if (totalMinutes <= 0) return if (durationMs > 0L) "<1m" else "0m"
-    val h = totalMinutes / 60
-    val m = totalMinutes % 60
-    return if (h > 0) "${h}h ${m}m" else "${m}m"
 }

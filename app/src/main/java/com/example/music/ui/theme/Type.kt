@@ -10,11 +10,12 @@ import com.example.R
 
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.ui.theme.OutfitFamily
 import com.example.ui.theme.PlusJakartaSansFamily
 
 val PlusJakartaSansFont: FontFamily = PlusJakartaSansFamily
 
-val OutfitFont: FontFamily = InterFamily
+val OutfitFont: FontFamily = OutfitFamily
 
 val InterFont: FontFamily = InterFamily
 

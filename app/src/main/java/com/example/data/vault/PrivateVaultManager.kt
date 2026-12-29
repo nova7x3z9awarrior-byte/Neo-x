@@ -26,6 +26,7 @@ import android.webkit.MimeTypeMap
 import androidx.documentfile.provider.DocumentFile
 import com.example.data.local.VaultVideoEntity
 import com.example.data.preferences.PlayerPreferencesRepository
+import com.example.utils.VideoThumbCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -727,16 +728,28 @@ class PrivateVaultManager(
         detectedDur = extracted.durationMs
         detectedW = extracted.width
         detectedH = extracted.height
-        if (extracted.bitmap != null) {
-            val frame = downscaleBitmapIfNeeded(extracted.bitmap, 320)
-            if (frame !== extracted.bitmap) extracted.bitmap.recycle()
+        val rawBmp = extracted.bitmap
+        val softBmp = toSoftwareBitmap(rawBmp)
+        if (rawBmp != null && softBmp !== rawBmp) {
+            runCatching { rawBmp.recycle() }
+        }
+        if (softBmp != null) {
+            val frame = downscaleBitmapIfNeeded(softBmp, 320)
+            if (frame !== softBmp) runCatching { softBmp.recycle() }
             val baos = ByteArrayOutputStream()
-            frame.compress(Bitmap.CompressFormat.JPEG, 82, baos)
-            thumbBytes = baos.toByteArray()
-            if (unlocked) {
-                thumbCache.put(itemId, frame)
+            val compressed = runCatching {
+                frame.compress(Bitmap.CompressFormat.JPEG, 84, baos)
+            }.getOrDefault(false)
+            val bytes = baos.toByteArray()
+            if (compressed && bytes.size > 64) {
+                thumbBytes = bytes
+                if (unlocked) {
+                    thumbCache.put(itemId, frame)
+                } else {
+                    runCatching { frame.recycle() }
+                }
             } else {
-                frame.recycle()
+                runCatching { frame.recycle() }
             }
         }
 
@@ -1321,6 +1334,7 @@ class PrivateVaultManager(
         }
 
         // Lazy fallback: extract a frame directly from the encrypted Vault video and save t_<id>.nexa
+        activeItemsMap[item.id] = item
         val recovered = recoverAndEncryptThumbnail(item)
         if (recovered != null) {
             val (bmp, thumbPath) = recovered
@@ -1334,31 +1348,91 @@ class PrivateVaultManager(
         null
     }
 
-    private fun recoverAndEncryptThumbnail(item: VaultVideoEntity): Pair<Bitmap, String>? {
+    private suspend fun recoverAndEncryptThumbnail(item: VaultVideoEntity): Pair<Bitmap, String>? {
         val masterKey = getOrCreateMasterKey(MASTER_KEY_ALIAS_V2) ?: return null
+        val encFile = File(item.encryptedFilePath)
+        if (!encFile.exists() || !isInsideVaultDir(encFile)) return null
         val encThumbFile = safeChild(vaultDir, "t_${item.id}.nexa") ?: return null
         val encThumbPart = safeChild(vaultDir, "t_${item.id}.nexa.part") ?: return null
-        val pfd = openSeekableVaultFdBlocking(item) ?: return null
-        val rawFrame = try {
-            val retriever = MediaMetadataRetriever()
-            try {
-                retriever.setDataSource(pfd.fileDescriptor)
-                extractBestFrame(retriever)
-            } catch (_: Exception) {
-                null
-            } finally {
-                runCatching { retriever.release() }
-            }
-        } finally {
-            runCatching { pfd.close() }
-        } ?: return null
 
-        val frame = downscaleBitmapIfNeeded(rawFrame, 320)
-        if (frame !== rawFrame) rawFrame.recycle()
+        activeItemsMap[item.id] = item
+        var rawFrame: Bitmap? = null
+
+        val pfd = openSeekableVaultFdBlocking(item)
+        if (pfd != null) {
+            val retrieved = try {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(pfd.fileDescriptor)
+                    extractBestFrame(retriever)
+                } catch (_: Exception) {
+                    null
+                } finally {
+                    runCatching { retriever.release() }
+                }
+            } finally {
+                runCatching { pfd.close() }
+            }
+            val soft = toSoftwareBitmap(retrieved)
+            if (retrieved != null && soft !== retrieved) runCatching { retrieved.recycle() }
+            if (soft != null && !VideoThumbCache.isMostlyDarkFrame(soft)) {
+                rawFrame = soft
+            } else if (soft != null) {
+                // Keep as candidate if FFmpeg fails, or recycle if FFmpeg finds a better frame
+                rawFrame = soft
+            }
+        }
+
+        if (rawFrame == null || VideoThumbCache.isMostlyDarkFrame(rawFrame)) {
+            val streamUri = getVaultStreamUri(item)
+            VideoThumbCache.clearFailed(streamUri)
+            val ffmpegBmp = toSoftwareBitmap(VideoThumbCache.extractViaFfmpeg(context, streamUri, 480, 270))
+            if (ffmpegBmp != null) {
+                if (rawFrame != null && rawFrame !== ffmpegBmp) runCatching { rawFrame.recycle() }
+                rawFrame = ffmpegBmp
+            }
+        }
+
+        if ((rawFrame == null || VideoThumbCache.isMostlyDarkFrame(rawFrame)) &&
+            encFile.length() <= 350L * 1024L * 1024L
+        ) {
+            val tempFile = decryptNxc2ToTempFile(encFile, item.id)
+            if (tempFile != null) {
+                val ffmpegTempBmp = toSoftwareBitmap(
+                    VideoThumbCache.extractViaFfmpegFileNoCache(tempFile.absolutePath, 480, 270)
+                )
+                if (ffmpegTempBmp != null) {
+                    if (rawFrame != null && rawFrame !== ffmpegTempBmp) runCatching { rawFrame.recycle() }
+                    rawFrame = ffmpegTempBmp
+                } else if (rawFrame == null) {
+                    val retriever = MediaMetadataRetriever()
+                    val tempRet = try {
+                        retriever.setDataSource(tempFile.absolutePath)
+                        extractBestFrame(retriever)
+                    } catch (_: Exception) {
+                        null
+                    } finally {
+                        runCatching { retriever.release() }
+                    }
+                    val softTemp = toSoftwareBitmap(tempRet)
+                    if (tempRet != null && softTemp !== tempRet) runCatching { tempRet.recycle() }
+                    if (softTemp != null) rawFrame = softTemp
+                }
+            }
+        }
+
+        val finalRaw = rawFrame ?: return null
+        val frame = downscaleBitmapIfNeeded(finalRaw, 320)
+        if (frame !== finalRaw) runCatching { finalRaw.recycle() }
         return runCatching {
             val baos = ByteArrayOutputStream()
-            frame.compress(Bitmap.CompressFormat.JPEG, 82, baos)
-            val encThumb = encryptSmallBlob(masterKey, baos.toByteArray())
+            val compressed = frame.compress(Bitmap.CompressFormat.JPEG, 84, baos)
+            val jpegBytes = baos.toByteArray()
+            if (!compressed || jpegBytes.size <= 64) {
+                runCatching { frame.recycle() }
+                return@runCatching null
+            }
+            val encThumb = encryptSmallBlob(masterKey, jpegBytes)
             FileOutputStream(encThumbPart).use { fos ->
                 fos.write(encThumb)
                 fos.flush()
@@ -1367,6 +1441,7 @@ class PrivateVaultManager(
             if (encThumbFile.exists()) encThumbFile.delete()
             if (!encThumbPart.renameTo(encThumbFile)) {
                 encThumbPart.delete()
+                runCatching { frame.recycle() }
                 return@runCatching null
             }
             frame to encThumbFile.absolutePath
@@ -1380,7 +1455,7 @@ class PrivateVaultManager(
         val height: Int
     )
 
-    private fun extractVideoThumbnailAndMeta(
+    private suspend fun extractVideoThumbnailAndMeta(
         sourceUri: Uri,
         initialDurationMs: Long,
         initialWidth: Int,
@@ -1389,54 +1464,85 @@ class PrivateVaultManager(
         var dur = initialDurationMs
         var w = initialWidth
         var h = initialHeight
-        var bmp: Bitmap? = null
+        var bmp: Bitmap? = toSoftwareBitmap(VideoThumbCache.readCached(context, sourceUri))
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && sourceUri.scheme == "content") {
-            bmp = runCatching {
+        if (bmp == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && sourceUri.scheme == "content") {
+            val loaded = runCatching {
                 context.contentResolver.loadThumbnail(sourceUri, Size(480, 270), null)
             }.getOrNull()
-        }
-
-        val retriever = MediaMetadataRetriever()
-        var pfd: ParcelFileDescriptor? = null
-        try {
-            val setOk = runCatching {
-                if (sourceUri.scheme == "file") {
-                    sourceUri.path?.let { retriever.setDataSource(it) }
-                } else {
-                    retriever.setDataSource(context, sourceUri)
-                }
-                true
-            }.getOrDefault(false) || runCatching {
-                pfd = context.contentResolver.openFileDescriptor(sourceUri, "r")
-                pfd?.fileDescriptor?.let { retriever.setDataSource(it) }
-                pfd != null
-            }.getOrDefault(false)
-
-            if (setOk) {
-                if (dur <= 0L) {
-                    dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                }
-                if (w <= 0) {
-                    w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
-                }
-                if (h <= 0) {
-                    h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-                }
-                val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
-                if (rotation == 90 || rotation == 270) {
-                    val tmp = w; w = h; h = tmp
-                }
-                if (bmp == null) {
-                    bmp = extractBestFrame(retriever)
-                }
+            val softLoaded = toSoftwareBitmap(loaded)
+            if (loaded != null && softLoaded !== loaded) runCatching { loaded.recycle() }
+            if (softLoaded != null && !VideoThumbCache.isMostlyDarkFrame(softLoaded)) {
+                bmp = softLoaded
+            } else if (softLoaded != null) {
+                runCatching { softLoaded.recycle() }
             }
-        } catch (_: Exception) {
-        } finally {
-            runCatching { retriever.release() }
-            runCatching { pfd?.close() }
         }
+
+        if (bmp == null || dur <= 0L || w <= 0 || h <= 0) {
+            val retriever = MediaMetadataRetriever()
+            var pfd: ParcelFileDescriptor? = null
+            try {
+                val setOk = runCatching {
+                    if (sourceUri.scheme == "file") {
+                        sourceUri.path?.let { retriever.setDataSource(it) }
+                    } else {
+                        retriever.setDataSource(context, sourceUri)
+                    }
+                    true
+                }.getOrDefault(false) || runCatching {
+                    pfd = context.contentResolver.openFileDescriptor(sourceUri, "r")
+                    pfd?.fileDescriptor?.let { retriever.setDataSource(it) }
+                    pfd != null
+                }.getOrDefault(false)
+
+                if (setOk) {
+                    if (dur <= 0L) {
+                        dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    }
+                    if (w <= 0) {
+                        w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                    }
+                    if (h <= 0) {
+                        h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                    }
+                    val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                    if (rotation == 90 || rotation == 270) {
+                        val tmp = w; w = h; h = tmp
+                    }
+                    if (bmp == null) {
+                        val extracted = extractBestFrame(retriever)
+                        val soft = toSoftwareBitmap(extracted)
+                        if (extracted != null && soft !== extracted) runCatching { extracted.recycle() }
+                        bmp = soft
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                runCatching { retriever.release() }
+                runCatching { pfd?.close() }
+            }
+        }
+
+        if (bmp == null || VideoThumbCache.isMostlyDarkFrame(bmp)) {
+            VideoThumbCache.clearFailed(sourceUri)
+            val ffmpegBmp = toSoftwareBitmap(VideoThumbCache.extractViaFfmpeg(context, sourceUri, 480, 270))
+            if (ffmpegBmp != null) {
+                if (bmp != null && bmp !== ffmpegBmp) runCatching { bmp.recycle() }
+                bmp = ffmpegBmp
+            }
+        }
+
         return ExtractedVideoThumb(bmp, dur, w, h)
+    }
+
+    private fun toSoftwareBitmap(bmp: Bitmap?): Bitmap? {
+        if (bmp == null || bmp.isRecycled || bmp.width <= 0 || bmp.height <= 0) return null
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bmp.config == Bitmap.Config.HARDWARE) {
+            runCatching { bmp.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+        } else {
+            bmp
+        }
     }
 
     private fun extractBestFrame(retriever: MediaMetadataRetriever): Bitmap? {

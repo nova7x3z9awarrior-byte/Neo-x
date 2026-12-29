@@ -622,11 +622,10 @@ internal fun VideoFlatRow(
             (video.lastPositionMs.toFloat() / video.durationMs.toFloat()).coerceIn(0.03f, 1f)
         } else 0f
     }
-    val metaText = remember(durationText, sizeText, folderName) {
+    val metaText = remember(durationText, sizeText) {
         buildList {
             if (durationText.isNotEmpty()) add(durationText)
             if (sizeText.isNotEmpty()) add(sizeText)
-            if (folderName.isNotEmpty()) add(folderName)
         }.joinToString(" • ")
     }
     val updatedThumbMap by VideoThumbCache.updatedUris.collectAsStateWithLifecycle()

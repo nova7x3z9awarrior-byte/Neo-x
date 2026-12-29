@@ -652,8 +652,8 @@ fun MusicHostScreen(
                 val activeDeleteTrack = deleteTrackConfirm
                 if (activeDeleteTrack != null) {
                     DeleteConfirmDialog(
-                        title = "Delete File?",
-                        message = "Permanently delete \"${activeDeleteTrack.title}\" from storage?",
+                        title = "Delete permanently",
+                        message = "\"${activeDeleteTrack.title}\" will be permanently deleted from your device.",
                         confirmLabel = "Delete",
                         onConfirm = { viewModel.deleteTrackFile(activeDeleteTrack) },
                         onDismiss = { deleteTrackConfirmId = null }

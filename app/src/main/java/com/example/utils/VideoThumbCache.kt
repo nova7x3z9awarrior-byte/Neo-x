@@ -292,6 +292,53 @@ object VideoThumbCache {
         }
     }
 
+    /**
+     * Direct FFmpeg frame extractor for private vault temp files without touching any plaintext disk cache.
+     */
+    suspend fun extractViaFfmpegFileNoCache(
+        filePath: String,
+        maxWidth: Int,
+        maxHeight: Int
+    ): Bitmap? = ffmpegExtractSemaphore.withPermit {
+        val file = File(filePath)
+        if (!file.exists() || !file.isFile) return@withPermit null
+        ensureNativeLibsLoaded()
+        val targetW = maxWidth.coerceIn(240, 480)
+        val targetH = maxHeight.coerceIn(135, 320)
+        var brightFrame: Bitmap? = null
+        return@withPermit try {
+            MediaThumbnailRetriever().use { retriever ->
+                retriever.setDataSource(filePath)
+                val durationMs = runCatching { retriever.durationMillis }.getOrDefault(0L)
+                val candidatesMs = pickCandidateTimesMs(durationMs)
+                for (timeMs in candidatesMs) {
+                    val bmp = extractAndScale(retriever, targetW, targetH) {
+                        getFrameAtTime(timeMs * 1_000L)
+                    } ?: continue
+                    if (!isMostlyDarkFrame(bmp)) {
+                        brightFrame = bmp
+                        break
+                    } else {
+                        runCatching { bmp.recycle() }
+                    }
+                }
+                if (brightFrame == null) {
+                    val idxBmp = extractAndScale(retriever, targetW, targetH) {
+                        getFrameAtIndex(0)
+                    }
+                    if (idxBmp != null) {
+                        brightFrame = idxBmp
+                    }
+                }
+            }
+            brightFrame
+        } catch (t: Throwable) {
+            Log.w(TAG, "FFmpeg vault thumbnail extraction failed", t)
+            brightFrame?.let { runCatching { it.recycle() } }
+            null
+        }
+    }
+
     private inline fun extractAndScale(
         retriever: MediaThumbnailRetriever,
         targetW: Int,

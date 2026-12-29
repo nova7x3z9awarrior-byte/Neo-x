@@ -67,17 +67,20 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -189,6 +192,7 @@ import kotlin.math.roundToInt
  * iconic side-by-side Play / Shuffle rounded pills, square-rounded artwork rows
  * with inset hairline dividers, and a bottom navigation tab bar.
  */
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     state: MusicPlayerUiState,
@@ -536,8 +540,8 @@ fun LibraryScreen(
                     text = tabs.getOrNull(pagerState.currentPage)?.label ?: stringResource(R.string.library_title),
                     fontFamily = OutfitFont,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 31.sp,
-                    letterSpacing = (-0.8).sp,
+                    fontSize = 26.sp,
+                    letterSpacing = (-0.6).sp,
                     color = TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -624,37 +628,6 @@ fun LibraryScreen(
                                 onClick = {
                                     libMenuExpanded = false
                                     onOpenEqualizer()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Column {
-                                        Text(
-                                            text = "Sort By",
-                                            fontFamily = InterFamily,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = accent.primary
-                                        )
-                                        Text(
-                                            text = state.sortOrder.label,
-                                            fontFamily = InterFamily,
-                                            fontSize = 11.5.sp,
-                                            color = palette.inkSecondary
-                                        )
-                                    }
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Sort,
-                                        contentDescription = null,
-                                        tint = accent.primary,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                },
-                                onClick = {
-                                    libMenuExpanded = false
-                                    sortDialogOpen = true
                                 }
                             )
                             HorizontalDivider(thickness = 0.75.dp, color = palette.lineSubtle)
@@ -926,10 +899,71 @@ fun LibraryScreen(
             }
         }
 
-        // Swipeable Main Content Area
-        Box(
-            modifier = Modifier
-                .weight(1f)
+        // Swipeable Main Content Area with Pull-to-Refresh
+        val latestIsScanning by rememberUpdatedState(state.isScanning)
+        var pullRefreshNonce by remember { mutableIntStateOf(0) }
+        var localPullRefreshing by remember { mutableStateOf(false) }
+        val pullRefreshState = rememberPullToRefreshState()
+        val isShowingEmptyScanState = state.isScanning && state.allTracks.isEmpty()
+        val showPullRefreshSpinner = (state.isScanning || localPullRefreshing) && !isShowingEmptyScanState
+        val latestShowPullRefreshSpinner by rememberUpdatedState(showPullRefreshSpinner)
+
+        LaunchedEffect(pullRefreshNonce) {
+            if (pullRefreshNonce == 0) return@LaunchedEffect
+            localPullRefreshing = true
+            val startedMs = android.os.SystemClock.elapsedRealtime()
+            delay(120L)
+            while (latestIsScanning) {
+                delay(80L)
+            }
+            val elapsedMs = android.os.SystemClock.elapsedRealtime() - startedMs
+            if (elapsedMs < 360L) {
+                delay(360L - elapsedMs)
+            }
+            localPullRefreshing = false
+            if (!latestIsScanning && pullRefreshState.distanceFraction > 0f) {
+                runCatching { pullRefreshState.snapTo(0f) }
+            }
+        }
+
+        LaunchedEffect(showPullRefreshSpinner) {
+            if (!showPullRefreshSpinner && pullRefreshState.distanceFraction > 0f) {
+                runCatching { pullRefreshState.snapTo(0f) }
+            }
+        }
+
+        LaunchedEffect(
+            state.activeTab,
+            state.selectedGroupFilter,
+            state.selectedPlaylistId,
+            state.searchVisible,
+            isSelectionMode
+        ) {
+            localPullRefreshing = false
+            if (!latestShowPullRefreshSpinner && pullRefreshState.distanceFraction > 0f) {
+                runCatching { pullRefreshState.snapTo(0f) }
+            }
+        }
+
+        PullToRefreshBox(
+            isRefreshing = showPullRefreshSpinner,
+            onRefresh = {
+                pullRefreshNonce++
+                onScanDeviceLibrary()
+            },
+            state = pullRefreshState,
+            modifier = Modifier.weight(1f),
+            indicator = {
+                if (showPullRefreshSpinner || pullRefreshState.distanceFraction > 0.01f) {
+                    PullToRefreshDefaults.Indicator(
+                        state = pullRefreshState,
+                        isRefreshing = showPullRefreshSpinner,
+                        containerColor = palette.surfaceElevated,
+                        color = accent.primary,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                }
+            }
         ) {
             val query = state.searchQuery.trim()
             val searchedTracks = displayState.searchedTracks
@@ -1137,61 +1171,6 @@ fun LibraryScreen(
                                         }
                                         Spacer(modifier = Modifier.height(14.dp))
                                     }
-                                    if (smartSummaries.isNotEmpty()) {
-                                        item(key = "smart_playlists_header") {
-                                            Text(
-                                                text = "SMART PLAYLISTS",
-                                                fontFamily = InterFamily,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 11.sp,
-                                                letterSpacing = 0.8.sp,
-                                                color = palette.inkSecondary,
-                                                modifier = Modifier.padding(vertical = 4.dp)
-                                            )
-                                        }
-                                        itemsIndexed(smartSummaries, key = { _, it -> it.playlist.id }) { idx, summary ->
-                                            val pl = summary.playlist
-                                            val smartIcon = when (summary.smartKind) {
-                                                SmartPlaylistKind.MOST_PLAYED -> Icons.AutoMirrored.Rounded.TrendingUp
-                                                SmartPlaylistKind.RECENTLY_PLAYED -> Icons.Rounded.History
-                                                SmartPlaylistKind.RECENTLY_ADDED -> Icons.Rounded.NewReleases
-                                                null -> AppVectors.PlaylistPlay
-                                            }
-                                            Column(modifier = Modifier.fillMaxWidth()) {
-                                                PlaylistSummaryRow(
-                                                    summary = summary,
-                                                    fallbackIcon = smartIcon,
-                                                    accentPrimary = accent.primary,
-                                                    onClick = { onSelectPlaylist(pl.id) },
-                                                    onRenameClick = null,
-                                                    onDeleteClick = null
-                                                )
-                                                if (idx < smartSummaries.lastIndex) {
-                                                    HorizontalDivider(
-                                                        thickness = 0.75.dp,
-                                                        color = palette.lineSubtle,
-                                                        modifier = Modifier.padding(start = 60.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        item(key = "smart_playlists_spacer") {
-                                            Spacer(modifier = Modifier.height(12.dp))
-                                        }
-                                    }
-                                    if (summaries.isNotEmpty() && smartSummaries.isNotEmpty()) {
-                                        item(key = "your_playlists_header") {
-                                            Text(
-                                                text = "YOUR PLAYLISTS",
-                                                fontFamily = InterFamily,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 11.sp,
-                                                letterSpacing = 0.8.sp,
-                                                color = palette.inkSecondary,
-                                                modifier = Modifier.padding(vertical = 4.dp)
-                                            )
-                                        }
-                                    }
                                     if (summaries.isEmpty() && smartSummaries.isEmpty()) {
                                         item {
                                             EmptyTabNotice(
@@ -1200,23 +1179,82 @@ fun LibraryScreen(
                                             )
                                         }
                                     } else {
-                                        itemsIndexed(summaries, key = { _, it -> it.playlist.id }) { idx, summary ->
-                                            val pl = summary.playlist
-                                            Column(modifier = Modifier.fillMaxWidth()) {
-                                                PlaylistSummaryRow(
-                                                    summary = summary,
-                                                    fallbackIcon = if (pl.isFavorites) AppVectors.Favorite else AppVectors.PlaylistPlay,
-                                                    accentPrimary = accent.primary,
-                                                    onClick = { onSelectPlaylist(pl.id) },
-                                                    onRenameClick = if (!pl.isFavorites) ({ onRenamePlaylistClick(pl) }) else null,
-                                                    onDeleteClick = if (!pl.isFavorites) ({ onDeletePlaylistClick(pl) }) else null
-                                                )
-                                                if (idx < summaries.lastIndex) {
-                                                    HorizontalDivider(
-                                                        thickness = 0.75.dp,
-                                                        color = palette.lineSubtle,
-                                                        modifier = Modifier.padding(start = 60.dp)
+                                        if (summaries.isNotEmpty()) {
+                                            if (smartSummaries.isNotEmpty()) {
+                                                item(key = "your_playlists_header") {
+                                                    Text(
+                                                        text = "YOUR PLAYLISTS",
+                                                        fontFamily = InterFamily,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 11.sp,
+                                                        letterSpacing = 0.8.sp,
+                                                        color = palette.inkSecondary,
+                                                        modifier = Modifier.padding(vertical = 4.dp)
                                                     )
+                                                }
+                                            }
+                                            itemsIndexed(summaries, key = { _, it -> it.playlist.id }) { idx, summary ->
+                                                val pl = summary.playlist
+                                                Column(modifier = Modifier.fillMaxWidth()) {
+                                                    PlaylistSummaryRow(
+                                                        summary = summary,
+                                                        fallbackIcon = if (pl.isFavorites) AppVectors.Favorite else AppVectors.PlaylistPlay,
+                                                        accentPrimary = accent.primary,
+                                                        onClick = { onSelectPlaylist(pl.id) },
+                                                        onRenameClick = if (!pl.isFavorites) ({ onRenamePlaylistClick(pl) }) else null,
+                                                        onDeleteClick = if (!pl.isFavorites) ({ onDeletePlaylistClick(pl) }) else null
+                                                    )
+                                                    if (idx < summaries.lastIndex) {
+                                                        HorizontalDivider(
+                                                            thickness = 0.75.dp,
+                                                            color = palette.lineSubtle,
+                                                            modifier = Modifier.padding(start = 60.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (smartSummaries.isNotEmpty()) {
+                                                item(key = "your_playlists_spacer") {
+                                                    Spacer(modifier = Modifier.height(12.dp))
+                                                }
+                                            }
+                                        }
+                                        if (smartSummaries.isNotEmpty()) {
+                                            item(key = "smart_playlists_header") {
+                                                Text(
+                                                    text = "SMART PLAYLISTS",
+                                                    fontFamily = InterFamily,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.sp,
+                                                    letterSpacing = 0.8.sp,
+                                                    color = palette.inkSecondary,
+                                                    modifier = Modifier.padding(vertical = 4.dp)
+                                                )
+                                            }
+                                            itemsIndexed(smartSummaries, key = { _, it -> it.playlist.id }) { idx, summary ->
+                                                val pl = summary.playlist
+                                                val smartIcon = when (summary.smartKind) {
+                                                    SmartPlaylistKind.MOST_PLAYED -> Icons.AutoMirrored.Rounded.TrendingUp
+                                                    SmartPlaylistKind.RECENTLY_PLAYED -> Icons.Rounded.History
+                                                    SmartPlaylistKind.RECENTLY_ADDED -> Icons.Rounded.NewReleases
+                                                    null -> AppVectors.PlaylistPlay
+                                                }
+                                                Column(modifier = Modifier.fillMaxWidth()) {
+                                                    PlaylistSummaryRow(
+                                                        summary = summary,
+                                                        fallbackIcon = smartIcon,
+                                                        accentPrimary = accent.primary,
+                                                        onClick = { onSelectPlaylist(pl.id) },
+                                                        onRenameClick = null,
+                                                        onDeleteClick = null
+                                                    )
+                                                    if (idx < smartSummaries.lastIndex) {
+                                                        HorizontalDivider(
+                                                            thickness = 0.75.dp,
+                                                            color = palette.lineSubtle,
+                                                            modifier = Modifier.padding(start = 60.dp)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -1432,11 +1470,13 @@ fun LibraryScreen(
             state.playlists.firstOrNull { it.id == state.selectedPlaylistId }
         } else null
         DeleteConfirmDialog(
-            title = if (activePlaylist != null) "Remove from playlist" else "Delete selected songs",
+            title = if (activePlaylist != null) "Remove from playlist" else "Delete permanently",
             message = if (activePlaylist != null) {
                 "Remove ${targets.size} song(s) from \"${activePlaylist.name}\"?"
+            } else if (targets.size == 1) {
+                "1 song will be permanently deleted from your device."
             } else {
-                "${targets.size} selected song(s) will be permanently deleted from your device."
+                "${targets.size} songs will be permanently deleted from your device."
             },
             confirmLabel = if (activePlaylist != null) "Remove" else "Delete",
             onConfirm = {
@@ -2608,6 +2648,7 @@ private fun EmptyLibraryState(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 32.dp, vertical = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center

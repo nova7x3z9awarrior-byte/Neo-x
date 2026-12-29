@@ -110,6 +110,7 @@ import com.example.ui.theme.NexaSettingsGearIcon
 import com.example.ui.theme.NexaShareIcon
 import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.NexaTrashIcon
+import com.example.ui.theme.OutfitFamily
 import com.example.ui.theme.onAccentColor
 import com.example.utils.formatFileSize
 import java.io.File
@@ -725,10 +726,10 @@ fun LibraryScreen(
                                 }
                                 Text(
                                     text = headerTitle,
-                                    fontFamily = InterFamily,
+                                    fontFamily = OutfitFamily,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 22.sp,
-                                    letterSpacing = (-0.55).sp,
+                                    fontSize = 26.sp,
+                                    letterSpacing = (-0.6).sp,
                                     color = palette.inkPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
