@@ -183,20 +183,52 @@ class MainActivity : FragmentActivity() {
 
     private val viewModel: KinoXViewModel by viewModels()
     private val musicViewModel: MusicPlayerViewModel by viewModels()
+    private var showingCrashRecovery = false
     private var appUnlocked by mutableStateOf(false)
     private var pipDismissCheckPending = false
     private var volumeKeyHandler: ((isUp: Boolean) -> Unit)? = null
 
+    private fun showCrashRecovery(report: String) {
+        showingCrashRecovery = true
+        setContent {
+            com.example.ui.CrashRecoveryScreen(
+                report = report,
+                onCopy = {
+                    runCatching {
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("KinoX Error", report))
+                        android.widget.Toast.makeText(
+                            this,
+                            getString(R.string.crash_recovery_copied),
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                },
+                onRetry = {
+                    KinoXApp.clearLastCrash(this)
+                    showingCrashRecovery = false
+                    recreate()
+                }
+            )
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        KinoXApp.installCrashRecorder(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(Color.Transparent.toArgb(), Color.Transparent.toArgb()),
             navigationBarStyle = SystemBarStyle.auto(Color.Transparent.toArgb(), Color.Transparent.toArgb())
         )
-        handleIncomingIntent(intent)
-        runCatching { com.example.player.KinoXMpvView.prewarmAssets(applicationContext) }
-
-        setContent {
+        val lastCrash = KinoXApp.readLastCrash(this)
+        if (lastCrash != null) {
+            showCrashRecovery(lastCrash)
+            return
+        }
+        try {
+            handleIncomingIntent(intent)
+            runCatching { com.example.player.KinoXMpvView.prewarmAssets(applicationContext) }
+            setContent {
             val context = LocalContext.current
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             val isSettingsLoaded by viewModel.isSettingsLoaded.collectAsStateWithLifecycle()
@@ -748,16 +780,22 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
+        } catch (t: Throwable) {
+            KinoXApp.recordCrash(this, t)
+            showCrashRecovery(KinoXApp.readLastCrash(this) ?: t.stackTraceToString())
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (showingCrashRecovery) return
         setIntent(intent)
         handleIncomingIntent(intent)
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        if (showingCrashRecovery) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
             !isInPictureInPictureMode
@@ -798,6 +836,7 @@ class MainActivity : FragmentActivity() {
         newConfig: Configuration
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (showingCrashRecovery) return
         viewModel.setPipMode(isInPictureInPictureMode)
         if (isInPictureInPictureMode) {
             pipDismissCheckPending = false
@@ -1780,10 +1819,15 @@ private fun MainShell(
     }
 }
 
+private fun isExternalStorageManagerSafe(): Boolean {
+    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+        runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
+}
+
 private fun hasAllFilesAccessPermission(context: Context): Boolean {
     return when {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
-            Environment.isExternalStorageManager() ||
+            isExternalStorageManagerSafe() ||
                 ContextCompat.checkSelfPermission(
                     context,
                     Manifest.permission.READ_MEDIA_VIDEO
@@ -1794,14 +1838,14 @@ private fun hasAllFilesAccessPermission(context: Context): Boolean {
                 ) == PackageManager.PERMISSION_GRANTED
         }
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
-            Environment.isExternalStorageManager() ||
+            isExternalStorageManagerSafe() ||
                 ContextCompat.checkSelfPermission(
                     context,
                     Manifest.permission.READ_MEDIA_VIDEO
                 ) == PackageManager.PERMISSION_GRANTED
         }
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
-            Environment.isExternalStorageManager()
+            isExternalStorageManagerSafe()
         }
         else -> {
             ContextCompat.checkSelfPermission(
@@ -1814,7 +1858,7 @@ private fun hasAllFilesAccessPermission(context: Context): Boolean {
 
 private fun hasPartialVisualAccessOnly(context: Context): Boolean {
     return Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
-        !Environment.isExternalStorageManager() &&
+        !isExternalStorageManagerSafe() &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
 }

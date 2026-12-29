@@ -235,7 +235,19 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             )
         }
         .distinctUntilChanged()
-        .map { key -> computeLibraryDisplayState(key) }
+        .map { key ->
+            try {
+                computeLibraryDisplayState(key)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                LibraryDisplayState()
+            }
+        }
+        .catch { e ->
+            if (e is CancellationException) throw e
+            emit(LibraryDisplayState())
+        }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, LibraryDisplayState())
 

@@ -278,7 +278,7 @@ internal fun NexaBottomSheetDialog(
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ->
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                else -> attrs.layoutInDisplayCutoutMode
+                else -> 0
             }
             val desiredSoftInput = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
             val needsFitInsetsClear = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&

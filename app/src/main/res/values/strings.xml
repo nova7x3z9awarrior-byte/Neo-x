@@ -23,4 +23,9 @@
     <string name="clear_action">Clear</string>
     <string name="no_tracks_title">No audio tracks loaded</string>
     <string name="no_tracks_subtitle">Scan your device music library, pick audio files, or add a music folder.</string>
+    <string name="crash_recovery_title">App closed unexpectedly</string>
+    <string name="crash_recovery_subtitle">The last error was saved below. You can copy and share it so we can fix it, or try opening the app again.</string>
+    <string name="crash_recovery_copy">Copy Error</string>
+    <string name="crash_recovery_copied">Error details copied</string>
+    <string name="crash_recovery_retry">Open App</string>
 </resources>

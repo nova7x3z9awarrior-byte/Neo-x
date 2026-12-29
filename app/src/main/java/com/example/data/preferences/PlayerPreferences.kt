@@ -24,6 +24,7 @@ import com.example.player.SubtitleFont
 import com.example.player.VideoOrientationMode
 import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -261,11 +262,8 @@ class PlayerPreferencesRepository(private val context: Context) {
 
     val settingsFlow: Flow<PlayerSettings> = context.dataStore.data
         .catch { e ->
-            if (e is IOException) {
-                emit(emptyPreferences())
-            } else {
-                throw e
-            }
+            if (e is CancellationException) throw e
+            emit(emptyPreferences())
         }
         .map { prefs ->
         val sizePref = prefs[Keys.FOLDER_VIEW_SIZE]
@@ -391,6 +389,9 @@ class PlayerPreferencesRepository(private val context: Context) {
             showMeWeeklyWatchTime = prefs[Keys.SHOW_ME_WEEKLY_WATCH_TIME] ?: true,
             showMeMusicListeningTime = prefs[Keys.SHOW_ME_MUSIC_LISTENING_TIME] ?: false
         )
+    }.catch { e ->
+        if (e is CancellationException) throw e
+        emit(PlayerSettings())
     }
 
     suspend fun update(block: (MutablePreferences) -> Unit) {

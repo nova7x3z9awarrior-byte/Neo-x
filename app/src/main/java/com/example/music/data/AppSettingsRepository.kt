@@ -14,6 +14,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.music.audio.DspQualityMode
 import com.example.music.audio.EqualizerSettings
 import com.example.music.audio.ReverbPreset
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -109,23 +110,25 @@ class AppSettingsRepository(context: Context) {
         importedTracksFlow
     ) { prefs, _ ->
         if (!importedFileLoaded || !legacyMigrationChecked) {
-            fileWriteMutex.withLock {
-                withContext(Dispatchers.IO) {
-                    if (!importedFileLoaded) {
-                        importedFileLoaded = true
-                        val loaded = loadImportedTracksFromFile()
-                        if (loaded.isNotEmpty() && importedTracksFlow.value != loaded) {
-                            importedTracksFlow.value = loaded
+            runCatching {
+                fileWriteMutex.withLock {
+                    withContext(Dispatchers.IO) {
+                        if (!importedFileLoaded) {
+                            importedFileLoaded = true
+                            val loaded = loadImportedTracksFromFile()
+                            if (loaded.isNotEmpty() && importedTracksFlow.value != loaded) {
+                                importedTracksFlow.value = loaded
+                            }
                         }
-                    }
-                    if (!legacyMigrationChecked) {
-                        legacyMigrationChecked = true
-                        val legacyJson = prefs[Keys.IMPORTED_TRACKS_JSON]
-                        if (!legacyJson.isNullOrBlank() && legacyJson != "[]" && importedTracksFlow.value.isEmpty()) {
-                            val migrated = decodeTracks(legacyJson)
-                            if (migrated.isNotEmpty()) {
-                                writeImportedTracksFileSync(migrated)
-                                importedTracksFlow.value = migrated
+                        if (!legacyMigrationChecked) {
+                            legacyMigrationChecked = true
+                            val legacyJson = prefs[Keys.IMPORTED_TRACKS_JSON]
+                            if (!legacyJson.isNullOrBlank() && legacyJson != "[]" && importedTracksFlow.value.isEmpty()) {
+                                val migrated = decodeTracks(legacyJson)
+                                if (migrated.isNotEmpty()) {
+                                    writeImportedTracksFileSync(migrated)
+                                    importedTracksFlow.value = migrated
+                                }
                             }
                         }
                     }
@@ -184,11 +187,21 @@ class AppSettingsRepository(context: Context) {
             lastShuffleOrderIds = decodeStringList(prefs[Keys.LAST_SHUFFLE_ORDER_IDS_JSON]),
             lastShuffleHistoryIds = decodeStringList(prefs[Keys.LAST_SHUFFLE_HISTORY_IDS_JSON])
         )
+    }.catch { e ->
+        if (e is CancellationException) throw e
+        emit(AppPreferences())
     }
 
     val dailyMusicMinutesFlow: Flow<Map<String, Int>> = context.dataStore.data
-        .catch { emit(androidx.datastore.preferences.core.emptyPreferences()) }
+        .catch { e ->
+            if (e is CancellationException) throw e
+            emit(androidx.datastore.preferences.core.emptyPreferences())
+        }
         .map { prefs -> decodeIntMap(prefs[Keys.MUSIC_TIME_JSON]) }
+        .catch { e ->
+            if (e is CancellationException) throw e
+            emit(emptyMap())
+        }
 
     suspend fun setSliderThickness(dp: Float) {
         context.dataStore.edit { it[Keys.SLIDER_THICKNESS] = dp }

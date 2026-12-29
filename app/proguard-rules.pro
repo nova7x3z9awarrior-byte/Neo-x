@@ -53,10 +53,16 @@
 -keep class com.example.data.vault.VaultContentProvider { *; }
 -keep class com.example.data.vault.VaultCtrStreamKt { *; }
 
-# Keep Music PlaybackService, DSP processors, models & enums safe under R8
+# Keep Music PlaybackService, DSP processors, UI, models & enums safe under R8
+-keep class com.example.KinoXApp { *; }
+-keep class com.example.ui.KinoXViewModel { *; }
+-keep class com.example.ui.theme.** { *; }
+-keep class com.example.data.preferences.** { *; }
+-keep class com.example.utils.VideoThumbCache { *; }
+-keep class com.example.utils.VideoThumbnailFetcher** { *; }
 -keep class com.example.music.audio.** { *; }
 -keep class com.example.music.data.** { *; }
--keep class com.example.music.ui.MusicPlayerViewModel { *; }
+-keep class com.example.music.ui.** { *; }
 
 # Keep AndroidX DataStore Preferences & Lifecycle ViewModels
 -keep class * extends androidx.lifecycle.ViewModel {
