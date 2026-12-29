@@ -302,20 +302,11 @@ fun AudioSeekbar(
 
     val displayed = if (isDragging) dragFraction else progress.coerceIn(0f, 1f)
     val trackHeightDp by animateDpAsState(
-        targetValue = if (isDragging) 5.2.dp else 3.8.dp,
+        targetValue = if (isDragging) 8.dp else 5.5.dp,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
         label = "audioSeekTrack"
     )
-    val outerRadiusDp by animateDpAsState(
-        targetValue = if (isDragging) 8.4.dp else 7.2.dp,
-        animationSpec = spring(dampingRatio = 0.70f, stiffness = Spring.StiffnessMedium),
-        label = "audioSeekThumb"
-    )
-    val inactiveTrackColor = if (palette.isDark) {
-        Color.White.copy(alpha = 0.28f)
-    } else {
-        palette.inkPrimary.copy(alpha = 0.16f)
-    }
+    val inactiveTrackColor = Color.White.copy(alpha = 0.24f)
 
     Box(
         modifier = modifier
@@ -357,10 +348,7 @@ fun AudioSeekbar(
             val h = trackHeightDp.toPx()
             val cy = size.height / 2f
             val corner = CornerRadius(h / 2f, h / 2f)
-            val borderPx = 2.0.dp.toPx()
-            val outerRadius = outerRadiusDp.toPx()
-            val usableWidth = (size.width - outerRadius * 2f).coerceAtLeast(0f)
-            val cx = outerRadius + usableWidth * displayed
+            val fillWidth = (size.width * displayed).coerceIn(0f, size.width)
 
             drawRoundRect(
                 color = inactiveTrackColor,
@@ -369,28 +357,14 @@ fun AudioSeekbar(
                 cornerRadius = corner
             )
 
-            if (cx > 0f) {
+            if (fillWidth > 0f) {
                 drawRoundRect(
                     color = accent.primary,
                     topLeft = Offset(0f, cy - h / 2f),
-                    size = Size(cx.coerceAtMost(size.width), h),
+                    size = Size(fillWidth.coerceAtLeast(h.coerceAtMost(size.width)), h),
                     cornerRadius = corner
                 )
             }
-
-            val center = Offset(cx, cy)
-            drawCircle(
-                color = Color.Black.copy(alpha = 0.30f),
-                radius = outerRadius + 1.4.dp.toPx(),
-                center = center
-            )
-            drawCircle(color = accent.primary, radius = outerRadius, center = center)
-            drawCircle(
-                color = Color.White,
-                radius = outerRadius,
-                center = center,
-                style = Stroke(width = borderPx)
-            )
         }
     }
 }

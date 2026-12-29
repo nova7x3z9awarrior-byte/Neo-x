@@ -70,6 +70,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -351,12 +352,20 @@ fun MiniPlayerDock(
                         testTagName = "mini_play_button",
                         touchSize = 48.dp
                     ) {
-                        Icon(
-                            imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            tint = TextPrimary,
-                            modifier = Modifier.size(26.dp)
-                        )
+                        AnimatedContent(
+                            targetState = state.isPlaying,
+                            transitionSpec = {
+                                (fadeIn(tween(100)) + scaleIn(initialScale = 0.78f)) togetherWith
+                                    (fadeOut(tween(80)) + scaleOut(targetScale = 0.80f))
+                            },
+                            label = "miniPlayPauseMorph"
+                        ) { playing ->
+                            if (playing) {
+                                ScreenshotPauseIcon(color = TextPrimary, size = 24.dp)
+                            } else {
+                                ScreenshotPlayIcon(color = TextPrimary, size = 24.dp)
+                            }
+                        }
                     }
 
                     if (state.queue.size > 1) {
@@ -366,11 +375,9 @@ fun MiniPlayerDock(
                             testTagName = "mini_next_button",
                             touchSize = 48.dp
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.SkipNext,
-                                contentDescription = null,
-                                tint = TextPrimary,
-                                modifier = Modifier.size(24.dp)
+                            ScreenshotDoubleNextIcon(
+                                color = TextPrimary,
+                                size = 22.dp
                             )
                         }
                     }
@@ -382,11 +389,9 @@ fun MiniPlayerDock(
                             testTagName = "mini_close_button",
                             touchSize = 48.dp
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = null,
-                                tint = TextMuted,
-                                modifier = Modifier.size(20.dp)
+                            ScreenshotCloseIcon(
+                                color = TextMuted,
+                                size = 18.dp
                             )
                         }
                     }
@@ -486,7 +491,6 @@ fun FullPlayerScreen(
     speedChangerEnabled: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val palette = NexaTheme.colors
     val accent = LocalAppAccent.current
     val context = LocalContext.current
     var topMenuExpanded by remember { mutableStateOf(false) }
@@ -502,60 +506,51 @@ fun FullPlayerScreen(
     var reverbDrawerExpanded by remember { mutableStateOf(false) }
     var headerDragDy by remember { mutableFloatStateOf(0f) }
 
-    // Living ambient backdrop tint derived from current track artwork, blended cleanly onto NexaTheme.colors.bgPlain
+    // Ambient backdrop derived strictly from the active track's embedded artwork (or plain theme tone)
     var ambientPalette by remember { mutableStateOf<ArtworkAmbientPalette?>(null) }
     LaunchedEffect(state.currentTrack?.uri) {
         ambientPalette = TrackArtworkLoader.extractAmbientPalette(context, state.currentTrack?.uri)
     }
 
+    val darkBase = Color(0xFF0E0D0F)
+    val sheetDark = Color(0xFF151618)
+    val obsidianDark = Color(0xFF0A0A0A)
     val targetTop = when {
-        ambientPalette != null -> lerp(
-            palette.bgPlain,
-            ambientPalette!!.topColor,
-            if (palette.isDark) 0.42f else 0.14f
-        )
-        else -> lerp(
-            palette.bgPlain,
-            accent.primary,
-            if (palette.isDark) 0.16f else 0.09f
-        )
+        ambientPalette != null -> lerp(darkBase, ambientPalette!!.topColor, 0.88f)
+        else -> sheetDark
+    }
+    val targetMid = when {
+        ambientPalette != null -> lerp(darkBase, ambientPalette!!.bottomColor, 0.82f)
+        else -> Color(0xFF101113)
     }
     val targetBottom = when {
-        ambientPalette != null -> lerp(
-            palette.bgPlain,
-            ambientPalette!!.bottomColor,
-            if (palette.isDark) 0.24f else 0.07f
-        )
-        else -> palette.bgPlain
+        ambientPalette != null -> lerp(Color(0xFF0A090D), ambientPalette!!.bottomColor, 0.62f)
+        else -> obsidianDark
     }
+    val targetPlainThemeBg = sheetDark
+
     val bgTop by animateColorAsState(
         targetValue = targetTop,
-        animationSpec = tween(durationMillis = 650),
+        animationSpec = tween(durationMillis = 600),
         label = "playerAmbientTop"
+    )
+    val bgMid by animateColorAsState(
+        targetValue = targetMid,
+        animationSpec = tween(durationMillis = 600),
+        label = "playerAmbientMid"
     )
     val bgBottom by animateColorAsState(
         targetValue = targetBottom,
-        animationSpec = tween(durationMillis = 650),
+        animationSpec = tween(durationMillis = 600),
         label = "playerAmbientBottom"
     )
+    val plainFallbackBg by animateColorAsState(
+        targetValue = targetPlainThemeBg,
+        animationSpec = tween(durationMillis = 500),
+        label = "playerPlainFallbackBg"
+    )
 
-    // Subtle living aura drift active only while playing (zero idle GPU work when paused)
-    val glowPhase = if (state.isPlaying) {
-        val ambientMotion = rememberInfiniteTransition(label = "playerAmbientGlow")
-        ambientMotion.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 9000, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "glowDrift"
-        ).value
-    } else {
-        0.5f
-    }
-
-    // Spring-bounced Apple Music star favorite animation
+    // Spring-bounced favorite animation
     val favScale = remember { Animatable(1f) }
     var favMounted by remember { mutableStateOf(false) }
     LaunchedEffect(isCurrentFavorite) {
@@ -587,124 +582,140 @@ fun FullPlayerScreen(
 
     val isSleepEndOfTrack = state.sleepTimerSelectedMinutes == DspEngineController.SLEEP_TIMER_END_OF_TRACK
     val sleepActive = isSleepEndOfTrack || state.sleepTimerRemainingSec > 0
-
-    // Iconic Apple Music cover scale: fills out while playing, settles softly when paused
-    val artScale by animateFloatAsState(
-        targetValue = if (state.isPlaying) 1f else 0.87f,
-        animationSpec = spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessLow),
-        label = "heroArtworkScale"
-    )
-
-    val pillCircleBg = if (palette.isDark) Color.White.copy(alpha = 0.10f) else palette.pillBg
     val dismissDragPx = with(LocalDensity.current) { 56.dp.toPx() }
-    Column(
+    val subtlePillBg = Color.White.copy(alpha = 0.12f)
+    val whitePrimary = Color.White
+    val whiteSecondary = Color.White.copy(alpha = 0.72f)
+
+    val stageMode = when {
+        speedChangerEnabled && showEffectsPanel -> 1
+        hasLyrics && showLyricsPanel -> 2
+        else -> 0
+    }
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .drawBehind {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            bgTop,
-                            bgBottom,
-                            palette.bgPlain
-                        )
+            .background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to bgTop,
+                        0.55f to bgMid,
+                        1.0f to bgBottom
                     )
                 )
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            accent.primary.copy(
-                                alpha = if (palette.isDark) {
-                                    if (state.isPlaying) 0.13f + glowPhase * 0.05f else 0.07f
-                                } else {
-                                    if (state.isPlaying) 0.09f + glowPhase * 0.04f else 0.04f
-                                }
-                            ),
-                            Color.Transparent
-                        ),
-                        center = Offset(
-                            size.width * (0.36f + glowPhase * 0.28f),
-                            size.height * (0.20f + glowPhase * 0.08f)
-                        ),
-                        radius = size.width * 0.90f
-                    )
-                )
-            }
+            )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) {}
-            .statusBarsPadding()
-            .navigationBarsPadding()
     ) {
-        // Drag-to-dismiss header with theme-matched grab pill
-        Column(
+        // Full-bleed edge-to-edge background artwork fading seamlessly into the ambient gradient
+        FullBleedPlayerArtwork(
+            trackUri = state.currentTrack?.uri,
+            fadeBottomColor = bgMid,
+            hasArtworkFallbackTint = plainFallbackBg,
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("player_header_drag_area")
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures(
-                        onDragStart = { headerDragDy = 0f },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            headerDragDy += dragAmount
-                            onHeaderDragDownDelta(headerDragDy.coerceAtLeast(0f))
-                        },
-                        onDragEnd = {
-                            onHeaderDragDownEnd(headerDragDy > dismissDragPx)
-                            headerDragDy = 0f
-                        },
-                        onDragCancel = {
-                            onHeaderDragDownEnd(false)
-                            headerDragDy = 0f
-                        }
+                .aspectRatio(0.76f)
+                .align(Alignment.TopCenter)
+        )
+
+        // Rich atmospheric color sweep & legibility scrim behind bottom controls
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.00f to Color.Transparent,
+                                0.44f to Color.Transparent,
+                                0.62f to bgMid.copy(alpha = 0.58f),
+                                0.82f to lerp(bgBottom, Color.Black, 0.22f).copy(alpha = 0.90f),
+                                1.00f to lerp(bgBottom, Color.Black, 0.28f)
+                            )
+                        )
                     )
+                    val radialTint = ambientPalette?.topColor
+                    if (radialTint != null) {
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    radialTint.copy(alpha = 0.34f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.22f, size.height * 0.80f),
+                                radius = size.width * 0.82f
+                            )
+                        )
+                    }
                 }
-                .padding(top = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+        )
+
+        // Darkening scrim when Speed & FX or Lyrics panels are active over the artwork
+        AnimatedVisibility(
+            visible = stageMode != 0,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(180))
         ) {
             Box(
                 modifier = Modifier
-                    .width(38.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(palette.inkSecondary.copy(alpha = 0.45f))
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.62f))
             )
+        }
 
-            Row(
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            // Minimal centered drag-handle header (no collapse arrow, no top-right 3-dots)
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .testTag("player_header_drag_area")
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onDragStart = { headerDragDy = 0f },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                headerDragDy += dragAmount
+                                onHeaderDragDownDelta(headerDragDy.coerceAtLeast(0f))
+                            },
+                            onDragEnd = {
+                                onHeaderDragDownEnd(headerDragDy > dismissDragPx)
+                                headerDragDy = 0f
+                            },
+                            onDragCancel = {
+                                onHeaderDragDownEnd(false)
+                                headerDragDy = 0f
+                            }
+                        )
+                    }
+                    .padding(top = 10.dp, bottom = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                SharpIconButton(
-                    onClick = onCollapseClick,
-                    contentDescriptionText = "Back to Library",
-                    testTagName = "collapse_player_button",
-                    touchSize = 48.dp,
-                    visualCircleSize = 36.dp,
-                    visualCircleColor = pillCircleBg
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = palette.inkPrimary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                // Centered tappable status pill (Sleep Timer if active, otherwise clean label)
+                Box(
+                    modifier = Modifier
+                        .width(42.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.62f))
+                )
+                Spacer(modifier = Modifier.height(6.dp))
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(CircleShape)
-                        .background(if (sleepActive) accent.tint else Color.Transparent)
+                        .background(if (sleepActive) accent.primary.copy(alpha = 0.24f) else Color.Transparent)
                         .testTag("player_header_status_pill")
                         .premiumClickable(pressScale = 0.94f) {
                             onOpenSleepTimerDialog()
                         }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(
@@ -716,7 +727,7 @@ fun FullPlayerScreen(
                                 imageVector = Icons.Rounded.Bedtime,
                                 contentDescription = null,
                                 tint = accent.primary,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(13.dp)
                             )
                         }
                         Text(
@@ -730,10 +741,10 @@ fun FullPlayerScreen(
                             },
                             style = TextStyle(
                                 fontFamily = InterFont,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Medium,
                                 fontSize = 12.5.sp,
                                 letterSpacing = 0.1.sp,
-                                color = if (sleepActive) accent.primary else palette.inkSecondary,
+                                color = if (sleepActive) accent.primary else Color.White.copy(alpha = 0.88f),
                                 fontFeatureSettings = "tnum"
                             ),
                             maxLines = 1,
@@ -741,782 +752,615 @@ fun FullPlayerScreen(
                         )
                     }
                 }
-
-                Box {
-                    SharpIconButton(
-                        onClick = { topMenuExpanded = true },
-                        contentDescriptionText = "Player Options",
-                        testTagName = "player_menu_button",
-                        touchSize = 48.dp,
-                        visualCircleSize = 36.dp,
-                        visualCircleColor = pillCircleBg
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = null,
-                            tint = palette.inkPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    DropdownMenu(
-                        expanded = topMenuExpanded,
-                        onDismissRequest = { topMenuExpanded = false },
-                        shape = RoundedCornerShape(16.dp),
-                        containerColor = SurfaceMenu,
-                        tonalElevation = 0.dp,
-                        shadowElevation = 0.dp
-                    ) {
-                        DropdownMenuItem(
-                            text = {
-                                MenuRowLabel(
-                                    label = "Equalizer",
-                                    badge = if (state.equalizer.enabled) "ON" else null,
-                                    accentColor = accent.primary
-                                )
-                            },
-                            onClick = {
-                                topMenuExpanded = false
-                                onOpenEqualizerSheet()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                MenuRowLabel(
-                                    label = "Sleep Timer",
-                                    badge = when {
-                                        isSleepEndOfTrack -> "End of track"
-                                        state.sleepTimerRemainingSec > 0 -> formatTimeSec(state.sleepTimerRemainingSec)
-                                        else -> null
-                                    },
-                                    accentColor = accent.primary
-                                )
-                            },
-                            onClick = {
-                                topMenuExpanded = false
-                                onOpenSleepTimerDialog()
-                            }
-                        )
-                        HorizontalDivider(thickness = 0.5.dp, color = BorderSheet)
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "Load MP3 / WAV",
-                                    fontFamily = InterFont,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = TextPrimary
-                                )
-                            },
-                            onClick = {
-                                topMenuExpanded = false
-                                onLoadAudioClick()
-                            }
-                        )
-                        if (state.currentTrack != null) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = if (isCurrentFavorite) "Remove from Favorites" else "Add to Favorites",
-                                        fontFamily = InterFont,
-                                        fontSize = 14.sp,
-                                        fontWeight = if (isCurrentFavorite) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isCurrentFavorite) accent.primary else TextPrimary
-                                    )
-                                },
-                                modifier = Modifier.testTag("player_menu_favorite"),
-                                onClick = {
-                                    topMenuExpanded = false
-                                    onToggleFavoriteCurrent()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "Add to Playlist",
-                                        fontFamily = InterFont,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = TextPrimary
-                                    )
-                                },
-                                modifier = Modifier.testTag("player_menu_add_playlist"),
-                                onClick = {
-                                    topMenuExpanded = false
-                                    onAddCurrentToPlaylist()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "Share Audio",
-                                        fontFamily = InterFont,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = TextPrimary
-                                    )
-                                },
-                                modifier = Modifier.testTag("player_menu_share"),
-                                onClick = {
-                                    topMenuExpanded = false
-                                    onShareCurrentTrack()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "Track Info",
-                                        fontFamily = InterFont,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = TextPrimary
-                                    )
-                                },
-                                modifier = Modifier.testTag("player_menu_track_info"),
-                                onClick = {
-                                    topMenuExpanded = false
-                                    onShowCurrentInfo()
-                                }
-                            )
-                            if (speedChangerEnabled) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = "Export with Effects",
-                                            fontFamily = InterFont,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = accent.primary
-                                        )
-                                    },
-                                    onClick = {
-                                        topMenuExpanded = false
-                                        onExportCurrentTrack()
-                                    }
-                                )
-                            }
-                        }
-                        if (speedChangerEnabled) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = if (state.linkTempoAndPitch) "Unlink Tempo & Pitch" else "Link Tempo & Pitch",
-                                        fontFamily = InterFont,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = if (state.linkTempoAndPitch) accent.primary else TextPrimary
-                                    )
-                                },
-                                onClick = {
-                                    topMenuExpanded = false
-                                    onToggleLinkTempoPitch()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "Reset All Effects",
-                                        fontFamily = InterFont,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = TextPrimary
-                                    )
-                                },
-                                onClick = {
-                                    topMenuExpanded = false
-                                    onResetAllEffects()
-                                }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "Settings",
-                                    fontFamily = InterFont,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = accent.primary
-                                )
-                            },
-                            onClick = {
-                                topMenuExpanded = false
-                                onOpenSettingsSheet()
-                            }
-                        )
-                    }
-                }
             }
-        }
 
-        // Swappable Upper Stage: Hero Artwork <-> Speed/Pitch/Reverb Studio Deck <-> Synced Lyrics
-        val stageMode = when {
-            speedChangerEnabled && showEffectsPanel -> 1
-            hasLyrics && showLyricsPanel -> 2
-            else -> 0
-        }
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) {
-            AnimatedContent(
-                targetState = stageMode,
-                transitionSpec = {
-                    (fadeIn(tween(240)) + scaleIn(initialScale = 0.96f, animationSpec = tween(240))) togetherWith
-                        (fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180)))
-                },
-                label = "playerUpperStage"
-            ) { mode ->
-                when (mode) {
-                    1 -> StudioEffectsPanel(
-                        state = state,
-                        reverbExpanded = reverbDrawerExpanded,
-                        onToggleReverbExpanded = { reverbDrawerExpanded = !reverbDrawerExpanded },
-                        onOpenSettingsSheet = onOpenSettingsSheet,
-                        onTempoFractionChange = onTempoFractionChange,
-                        onTempoStep = onTempoStep,
-                        onTempoReset = onTempoReset,
-                        onOpenTempoInput = onOpenTempoInput,
-                        onPitchFractionChange = onPitchFractionChange,
-                        onPitchStep = onPitchStep,
-                        onPitchReset = onPitchReset,
-                        onOpenPitchInput = onOpenPitchInput,
-                        onToggleReverb = onToggleReverb,
-                        onSelectReverbPreset = onSelectReverbPreset,
-                        onReverbWetMixChange = onReverbWetMixChange,
-                        onReverbDryMixChange = onReverbDryMixChange,
-                        onReverbRoomSizeChange = onReverbRoomSizeChange,
-                        onApplyQuickPreset = onApplyQuickPreset,
-                        onResetReverb = onResetReverb,
-                        onResetAllEffects = onResetAllEffects,
-                        onSaveCustomMixClick = onSaveCustomMixClick,
-                        onApplyCustomMixPreset = onApplyCustomMixPreset,
-                        onDeleteCustomMixPreset = onDeleteCustomMixPreset
-                    )
-                    2 -> {
-                        val lyrics = state.currentTrackLyrics
-                        if (lyrics != null) {
-                            LyricsStagePanel(
-                                lyrics = lyrics,
-                                progressFlow = progressFlow,
-                                onSeekToMs = onSeekToMs
-                            )
-                        }
-                    }
-                    else -> BoxWithConstraints(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 28.dp, vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val artSide = minOf(maxWidth, maxHeight, 360.dp)
-                        Box(
-                            modifier = Modifier
-                                .size(artSide)
-                                .aspectRatio(1f)
-                                .graphicsLayer {
-                                    scaleX = artScale
-                                    scaleY = artScale
-                                }
-                                .shadow(
-                                    elevation = if (state.isPlaying) {
-                                        if (palette.isDark) 24.dp else 18.dp
-                                    } else {
-                                        if (palette.isDark) 10.dp else 8.dp
-                                    },
-                                    shape = RoundedCornerShape(22.dp),
-                                    ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.55f else 0.18f),
-                                    spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.60f else 0.22f)
-                                )
-                                .clip(RoundedCornerShape(22.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            TrackArtworkBox(
-                                trackUri = state.currentTrack?.uri,
-                                iconTint = accent.primary,
-                                boxSize = artSide,
-                                shape = RoundedCornerShape(22.dp),
-                                backgroundColor = palette.surfaceElevated,
-                                iconSize = artSide * 0.28f,
-                                highRes = true
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Bottom Anchored Apple Music Song Title, Seekbar, Transport & Utility Dock
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(top = 4.dp, bottom = 10.dp)
-        ) {
-            // Left-aligned Title & Artist + Circular Favorite & Playlist Buttons
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            // Upper Stage: Open Hero Artwork View (draggable down to minimize) <-> Speed/FX Deck <-> Synced Lyrics
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    key(state.currentTrack?.id) {
-                        Text(
-                            text = state.currentTrack?.title ?: "Not Playing",
-                            fontFamily = OutfitFont,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 21.sp,
-                            letterSpacing = (-0.4).sp,
-                            color = palette.inkPrimary,
-                            maxLines = 1,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .basicMarquee(
-                                    iterations = Int.MAX_VALUE,
-                                    animationMode = MarqueeAnimationMode.Immediately,
-                                    repeatDelayMillis = 1400,
-                                    initialDelayMillis = 900,
-                                    spacing = MarqueeSpacing(44.dp),
-                                    velocity = 34.dp
+                AnimatedContent(
+                    targetState = stageMode,
+                    transitionSpec = {
+                        (fadeIn(tween(240)) + scaleIn(initialScale = 0.96f, animationSpec = tween(240))) togetherWith
+                            (fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180)))
+                    },
+                    label = "playerUpperStage"
+                ) { mode ->
+                    when (mode) {
+                        1 -> StudioEffectsPanel(
+                            state = state,
+                            reverbExpanded = reverbDrawerExpanded,
+                            onToggleReverbExpanded = { reverbDrawerExpanded = !reverbDrawerExpanded },
+                            onOpenSettingsSheet = onOpenSettingsSheet,
+                            onTempoFractionChange = onTempoFractionChange,
+                            onTempoStep = onTempoStep,
+                            onTempoReset = onTempoReset,
+                            onOpenTempoInput = onOpenTempoInput,
+                            onPitchFractionChange = onPitchFractionChange,
+                            onPitchStep = onPitchStep,
+                            onPitchReset = onPitchReset,
+                            onOpenPitchInput = onOpenPitchInput,
+                            onToggleReverb = onToggleReverb,
+                            onSelectReverbPreset = onSelectReverbPreset,
+                            onReverbWetMixChange = onReverbWetMixChange,
+                            onReverbDryMixChange = onReverbDryMixChange,
+                            onReverbRoomSizeChange = onReverbRoomSizeChange,
+                            onApplyQuickPreset = onApplyQuickPreset,
+                            onResetReverb = onResetReverb,
+                            onResetAllEffects = onResetAllEffects,
+                            onSaveCustomMixClick = onSaveCustomMixClick,
+                            onApplyCustomMixPreset = onApplyCustomMixPreset,
+                            onDeleteCustomMixPreset = onDeleteCustomMixPreset
+                        )
+                        2 -> {
+                            val lyrics = state.currentTrackLyrics
+                            if (lyrics != null) {
+                                LyricsStagePanel(
+                                    lyrics = lyrics,
+                                    progressFlow = progressFlow,
+                                    onSeekToMs = onSeekToMs
                                 )
+                            }
+                        }
+                        else -> Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(Unit) {
+                                    detectVerticalDragGestures(
+                                        onDragStart = { headerDragDy = 0f },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            if (dragAmount > 0f || headerDragDy > 0f) {
+                                                change.consume()
+                                                headerDragDy += dragAmount
+                                                onHeaderDragDownDelta(headerDragDy.coerceAtLeast(0f))
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            onHeaderDragDownEnd(headerDragDy > dismissDragPx)
+                                            headerDragDy = 0f
+                                        },
+                                        onDragCancel = {
+                                            onHeaderDragDownEnd(false)
+                                            headerDragDy = 0f
+                                        }
+                                    )
+                                }
                         )
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    val artistLine = state.currentTrack?.artist?.takeIf { it.isNotBlank() } ?: "Unknown Artist"
-                    Text(
-                        text = artistLine,
-                        fontFamily = InterFont,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp,
-                        color = palette.inkSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (speedChangerEnabled) {
-                        Spacer(modifier = Modifier.height(5.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (effectsActive) accent.tint else pillCircleBg)
-                                .premiumClickable(pressScale = 0.95f) {
-                                    val next = !showEffectsPanel
-                                    showEffectsPanel = next
-                                    if (next) showLyricsPanel = false
-                                }
-                                .padding(horizontal = 10.dp, vertical = 3.dp)
-                        ) {
-                            val badgeText = buildString {
-                                append("${state.tempoPercent.roundToInt()}% · ${formatPitch(state.pitchSemitones)} st")
-                                if (state.reverbEnabled) append(" · ${state.reverbPreset.label}")
-                                if (state.equalizer.enabled) append(" · EQ")
-                            }
+                }
+            }
+
+            // Bottom Anchored Title, Actions (Fav + Playlist + 3-Dots), Seekbar, Transport & Utility Dock
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp)
+                    .padding(top = 6.dp, bottom = 14.dp)
+            ) {
+                // Title & Artist on Left + Favorite, Add-to-Playlist & 3-Dots grouped on Right
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        key(state.currentTrack?.id) {
                             Text(
-                                text = badgeText,
-                                style = TextStyle(
-                                    fontFamily = InterFont,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 11.sp,
-                                    color = if (effectsActive) accent.primary else palette.inkSecondary,
-                                    fontFeatureSettings = "tnum"
-                                ),
+                                text = state.currentTrack?.title ?: "Not Playing",
+                                fontFamily = OutfitFont,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 23.sp,
+                                letterSpacing = (-0.5).sp,
+                                color = whitePrimary,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (state.currentTrack != null) {
-                        SharpIconButton(
-                            onClick = onToggleFavoriteCurrent,
-                            contentDescriptionText = if (isCurrentFavorite) "Remove from Favorites" else "Add to Favorites",
-                            testTagName = "player_favorite_button",
-                            touchSize = 48.dp,
-                            visualCircleSize = 36.dp,
-                            visualCircleColor = if (isCurrentFavorite) accent.tint else pillCircleBg
-                        ) {
-                            Icon(
-                                imageVector = if (isCurrentFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                contentDescription = null,
-                                tint = if (isCurrentFavorite) accent.primary else palette.inkPrimary,
                                 modifier = Modifier
-                                    .size(19.dp)
-                                    .graphicsLayer {
-                                        scaleX = favScale.value
-                                        scaleY = favScale.value
+                                    .fillMaxWidth()
+                                    .basicMarquee(
+                                        iterations = Int.MAX_VALUE,
+                                        animationMode = MarqueeAnimationMode.Immediately,
+                                        repeatDelayMillis = 1400,
+                                        initialDelayMillis = 900,
+                                        spacing = MarqueeSpacing(44.dp),
+                                        velocity = 34.dp
+                                    )
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(3.dp))
+                        val artistLine = state.currentTrack?.artist?.takeIf { it.isNotBlank() } ?: "Unknown Artist"
+                        Text(
+                            text = artistLine,
+                            fontFamily = InterFont,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 15.5.sp,
+                            color = whiteSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (speedChangerEnabled) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (effectsActive) accent.primary.copy(alpha = 0.24f) else subtlePillBg)
+                                    .premiumClickable(pressScale = 0.95f) {
+                                        val next = !showEffectsPanel
+                                        showEffectsPanel = next
+                                        if (next) showLyricsPanel = false
                                     }
-                            )
-                        }
-                        SharpIconButton(
-                            onClick = onAddCurrentToPlaylist,
-                            contentDescriptionText = "Add to Playlist",
-                            testTagName = "player_add_playlist_button",
-                            touchSize = 48.dp,
-                            visualCircleSize = 36.dp,
-                            visualCircleColor = pillCircleBg
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlaylistAdd,
-                                contentDescription = null,
-                                tint = palette.inkPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Video-player-matched dot seekbar + elapsed / remaining timestamps
-            PlayerSeekbarSection(
-                progressFlow = progressFlow,
-                onSeekToMs = onSeekToMs,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Hero Transport Row matching video player Icons.Rounded
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                SharpIconButton(
-                    onClick = onRewindStep,
-                    contentDescriptionText = "Rewind ${state.seekStepSeconds} seconds",
-                    testTagName = "rewind_button",
-                    touchSize = 48.dp
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FastRewind,
-                        contentDescription = null,
-                        tint = palette.inkSilver,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-
-                SharpIconButton(
-                    onClick = onPreviousTrack,
-                    contentDescriptionText = "Previous Track",
-                    testTagName = "prev_track_button",
-                    touchSize = 54.dp
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipPrevious,
-                        contentDescription = null,
-                        tint = palette.inkPrimary,
-                        modifier = Modifier.size(34.dp)
-                    )
-                }
-
-                // Accent circular Play / Pause button matching NexaTheme
-                Box(
-                    modifier = Modifier
-                        .size(68.dp)
-                        .shadow(
-                            elevation = 8.dp,
-                            shape = CircleShape,
-                            ambientColor = accent.primary.copy(alpha = 0.35f),
-                            spotColor = accent.primary.copy(alpha = 0.35f)
-                        )
-                        .clip(CircleShape)
-                        .background(accent.primary)
-                        .testTag("play_pause_button")
-                        .semantics {
-                            contentDescription = if (state.isPlaying) "Pause" else "Play"
-                        }
-                        .premiumClickable(
-                            pressScale = 0.88f,
-                            role = Role.Button,
-                            onClick = onTogglePlayPause
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    AnimatedContent(
-                        targetState = state.isPlaying,
-                        transitionSpec = {
-                            (fadeIn(tween(110)) + scaleIn(
-                                initialScale = 0.72f,
-                                animationSpec = spring(
-                                    dampingRatio = 0.55f,
-                                    stiffness = Spring.StiffnessMedium
-                                )
-                            )) togetherWith (fadeOut(tween(80)) + scaleOut(targetScale = 0.76f))
-                        },
-                        label = "playPauseMorph"
-                    ) { playing ->
-                        Icon(
-                            imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = null,
-                            tint = accent.onPrimary,
-                            modifier = Modifier.size(38.dp)
-                        )
-                    }
-                }
-
-                SharpIconButton(
-                    onClick = onNextTrack,
-                    contentDescriptionText = "Next Track",
-                    testTagName = "next_track_button",
-                    touchSize = 54.dp
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = null,
-                        tint = palette.inkPrimary,
-                        modifier = Modifier.size(34.dp)
-                    )
-                }
-
-                SharpIconButton(
-                    onClick = onForwardStep,
-                    contentDescriptionText = "Forward ${state.seekStepSeconds} seconds",
-                    testTagName = "forward_button",
-                    touchSize = 48.dp
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FastForward,
-                        contentDescription = null,
-                        tint = palette.inkSilver,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Utility Strip: Shuffle (two straight arrows when OFF) · Repeat · Speed/FX · EQ · Queue
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (speedChangerEnabled) {
-                    Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally)
-                } else {
-                    Arrangement.SpaceBetween
-                }
-            ) {
-                // Shuffle
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .testTag("shuffle_button")
-                        .semantics {
-                            role = Role.Button
-                            contentDescription = if (state.shuffleEnabled) "Shuffle: On" else "Shuffle: Off"
-                        }
-                        .premiumClickable(pressScale = 0.90f, onClick = onToggleShuffle),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(if (state.shuffleEnabled) accent.tint else Color.Transparent),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (state.shuffleEnabled) {
-                            Icon(
-                                imageVector = Icons.Rounded.Shuffle,
-                                contentDescription = null,
-                                tint = accent.primary,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        } else {
-                            TransportShuffleOffIcon(
-                                color = palette.inkSecondary,
-                                size = 19.dp
-                            )
-                        }
-                    }
-                }
-
-                // Repeat
-                val repeatDesc = when (state.repeatMode) {
-                    RepeatModeState.OFF -> "Repeat: Off"
-                    RepeatModeState.ALL -> "Repeat: All"
-                    RepeatModeState.ONE -> "Repeat: One"
-                }
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .testTag("repeat_button")
-                        .semantics {
-                            role = Role.Button
-                            contentDescription = repeatDesc
-                        }
-                        .premiumClickable(pressScale = 0.90f, onClick = onCycleRepeat),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(if (state.repeatMode != RepeatModeState.OFF) accent.tint else Color.Transparent),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (state.repeatMode == RepeatModeState.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                            contentDescription = null,
-                            tint = if (state.repeatMode != RepeatModeState.OFF) accent.primary else palette.inkSecondary,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                }
-
-                if (speedChangerEnabled) {
-                    // Central Prominent Speed & Effects Switch Pill (weighted slot prevents overlap on any width)
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 4.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(CircleShape)
-                                .background(
-                                    when {
-                                        showEffectsPanel -> accent.primary
-                                        effectsActive -> accent.tint
-                                        else -> pillCircleBg
-                                    }
-                                )
-                                .testTag("effects_toggle_button")
-                                .semantics {
-                                    role = Role.Button
-                                    contentDescription = if (showEffectsPanel) "Show Album Artwork" else "Show Speed and Effects"
-                                }
-                                .premiumClickable(pressScale = 0.93f) {
-                                    val next = !showEffectsPanel
-                                    showEffectsPanel = next
-                                    if (next) showLyricsPanel = false
-                                }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    .padding(horizontal = 10.dp, vertical = 3.dp)
                             ) {
-                                Icon(
-                                    imageVector = if (showEffectsPanel) Icons.Rounded.Album else Icons.Rounded.Tune,
-                                    contentDescription = null,
-                                    tint = when {
-                                        showEffectsPanel -> accent.onPrimary
-                                        effectsActive -> accent.primary
-                                        else -> palette.inkPrimary
-                                    },
-                                    modifier = Modifier.size(15.dp)
-                                )
+                                val badgeText = buildString {
+                                    append("${state.tempoPercent.roundToInt()}% · ${formatPitch(state.pitchSemitones)} st")
+                                    if (state.reverbEnabled) append(" · ${state.reverbPreset.label}")
+                                    if (state.equalizer.enabled) append(" · EQ")
+                                }
                                 Text(
-                                    text = if (showEffectsPanel) "Artwork" else "Speed & FX",
-                                    fontFamily = InterFont,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 12.sp,
-                                    color = when {
-                                        showEffectsPanel -> accent.onPrimary
-                                        effectsActive -> accent.primary
-                                        else -> palette.inkPrimary
-                                    },
+                                    text = badgeText,
+                                    style = TextStyle(
+                                        fontFamily = InterFont,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.sp,
+                                        color = if (effectsActive) accent.primary else whiteSecondary,
+                                        fontFeatureSettings = "tnum"
+                                    ),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
                     }
+
+                    Spacer(modifier = Modifier.width(6.dp))
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (state.currentTrack != null) {
+                            SharpIconButton(
+                                onClick = onToggleFavoriteCurrent,
+                                contentDescriptionText = if (isCurrentFavorite) "Remove from Favorites" else "Add to Favorites",
+                                testTagName = "player_favorite_button",
+                                touchSize = 48.dp
+                            ) {
+                                Box(
+                                    modifier = Modifier.graphicsLayer {
+                                        scaleX = favScale.value
+                                        scaleY = favScale.value
+                                    }
+                                ) {
+                                    PlayerFavoriteIcon(
+                                        filled = isCurrentFavorite,
+                                        color = if (isCurrentFavorite) accent.primary else whitePrimary,
+                                        size = 23.dp
+                                    )
+                                }
+                            }
+                            SharpIconButton(
+                                onClick = onAddCurrentToPlaylist,
+                                contentDescriptionText = "Add to Playlist",
+                                testTagName = "player_add_playlist_button",
+                                touchSize = 48.dp
+                            ) {
+                                PlayerPlaylistAddIcon(
+                                    color = whitePrimary,
+                                    size = 24.dp
+                                )
+                            }
+                        }
+
+                        Box {
+                            SharpIconButton(
+                                onClick = { topMenuExpanded = true },
+                                contentDescriptionText = "Player Options",
+                                testTagName = "player_menu_button",
+                                touchSize = 48.dp
+                            ) {
+                                PlayerMoreDotsIcon(
+                                    color = whitePrimary,
+                                    size = 24.dp
+                                )
+                            }
+
+                            val sleepBadge = when {
+                                isSleepEndOfTrack -> "End of track"
+                                state.sleepTimerRemainingSec > 0 -> formatTimeSec(state.sleepTimerRemainingSec)
+                                else -> null
+                            }
+
+                            DropdownMenu(
+                                expanded = topMenuExpanded,
+                                onDismissRequest = { topMenuExpanded = false },
+                                containerColor = SurfaceMenu,
+                                shape = RoundedCornerShape(16.dp)
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        MenuRowLabel(
+                                            label = "Equalizer",
+                                            badge = if (state.equalizer.enabled) "ON" else null,
+                                            accentColor = accent.primary
+                                        )
+                                    },
+                                    onClick = {
+                                        topMenuExpanded = false
+                                        onOpenEqualizerSheet()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        MenuRowLabel(
+                                            label = "Sleep Timer",
+                                            badge = sleepBadge,
+                                            accentColor = accent.primary
+                                        )
+                                    },
+                                    onClick = {
+                                        topMenuExpanded = false
+                                        onOpenSleepTimerDialog()
+                                    }
+                                )
+                                if (state.currentTrack != null) {
+                                    DropdownMenuItem(
+                                        text = { MenuRowLabel("Share Track", null, accent.primary) },
+                                        onClick = {
+                                            topMenuExpanded = false
+                                            onShareCurrentTrack()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { MenuRowLabel("Track Info", null, accent.primary) },
+                                        onClick = {
+                                            topMenuExpanded = false
+                                            onShowCurrentInfo()
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { MenuRowLabel("Load MP3 / WAV", null, accent.primary) },
+                                    onClick = {
+                                        topMenuExpanded = false
+                                        onLoadAudioClick()
+                                    }
+                                )
+                                if (speedChangerEnabled) {
+                                    HorizontalDivider(color = BorderSheet, thickness = 0.75.dp)
+                                    if (state.currentTrack != null) {
+                                        DropdownMenuItem(
+                                            text = { MenuRowLabel("Export with Effects", null, accent.primary) },
+                                            onClick = {
+                                                topMenuExpanded = false
+                                                onExportCurrentTrack()
+                                            }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = {
+                                            MenuRowLabel(
+                                                label = if (state.linkTempoAndPitch) "Unlink Tempo & Pitch" else "Link Tempo & Pitch",
+                                                badge = if (state.linkTempoAndPitch) "ON" else null,
+                                                accentColor = accent.primary
+                                            )
+                                        },
+                                        onClick = {
+                                            topMenuExpanded = false
+                                            onToggleLinkTempoPitch()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { MenuRowLabel("Reset All Effects", null, accent.primary) },
+                                        onClick = {
+                                            topMenuExpanded = false
+                                            onResetAllEffects()
+                                        }
+                                    )
+                                }
+                                HorizontalDivider(color = BorderSheet, thickness = 0.75.dp)
+                                DropdownMenuItem(
+                                    text = { MenuRowLabel("Settings", null, accent.primary) },
+                                    onClick = {
+                                        topMenuExpanded = false
+                                        onOpenSettingsSheet()
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
 
-                // Conditional Lyrics toggle (shown ONLY when lyrics exist for the playing track)
-                if (hasLyrics) {
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Sleek capsule progress bar matching reference, filled with active app theme accent
+                PlayerSeekbarSection(
+                    progressFlow = progressFlow,
+                    onSeekToMs = onSeekToMs,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(22.dp))
+
+                // Hero 3-button transport row matching reference screenshot:
+                // << (Previous Track), Play/Pause, >> (Next Track)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    SharpIconButton(
+                        onClick = onPreviousTrack,
+                        contentDescriptionText = "Previous Track",
+                        testTagName = "prev_track_button",
+                        touchSize = 64.dp
+                    ) {
+                        ScreenshotDoublePrevIcon(
+                            color = whitePrimary,
+                            size = 44.dp
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(72.dp)
+                            .clip(CircleShape)
+                            .testTag("play_pause_button")
+                            .semantics {
+                                contentDescription = if (state.isPlaying) "Pause" else "Play"
+                            }
+                            .premiumClickable(
+                                pressScale = 0.86f,
+                                role = Role.Button,
+                                onClick = onTogglePlayPause
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AnimatedContent(
+                            targetState = state.isPlaying,
+                            transitionSpec = {
+                                (fadeIn(tween(110)) + scaleIn(
+                                    initialScale = 0.72f,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.55f,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
+                                )) togetherWith (fadeOut(tween(80)) + scaleOut(targetScale = 0.76f))
+                            },
+                            label = "playPauseMorph"
+                        ) { playing ->
+                            if (playing) {
+                                ScreenshotPauseIcon(color = whitePrimary, size = 50.dp)
+                            } else {
+                                ScreenshotPlayIcon(color = whitePrimary, size = 50.dp)
+                            }
+                        }
+                    }
+
+                    SharpIconButton(
+                        onClick = onNextTrack,
+                        contentDescriptionText = "Next Track",
+                        testTagName = "next_track_button",
+                        touchSize = 64.dp
+                    ) {
+                        ScreenshotDoubleNextIcon(
+                            color = whitePrimary,
+                            size = 44.dp
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                // Airy bottom utility dock with cohesive bold rounded glyphs
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = if (speedChangerEnabled) {
+                        Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally)
+                    } else {
+                        Arrangement.SpaceBetween
+                    }
+                ) {
+                    // Shuffle
                     Box(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(CircleShape)
-                            .testTag("lyrics_toggle_button")
+                            .testTag("shuffle_button")
                             .semantics {
                                 role = Role.Button
-                                contentDescription = if (showLyricsPanel) "Hide Lyrics" else "Show Lyrics"
+                                contentDescription = if (state.shuffleEnabled) "Shuffle: On" else "Shuffle: Off"
                             }
-                            .premiumClickable(pressScale = 0.90f) {
-                                val next = !showLyricsPanel
-                                showLyricsPanel = next
-                                if (next) showEffectsPanel = false
-                            },
+                            .premiumClickable(pressScale = 0.90f, onClick = onToggleShuffle),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(if (showLyricsPanel) accent.tint else Color.Transparent),
+                                .background(if (state.shuffleEnabled) accent.primary.copy(alpha = 0.22f) else Color.Transparent),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Lyrics,
-                                contentDescription = null,
-                                tint = if (showLyricsPanel) accent.primary else palette.inkSecondary,
-                                modifier = Modifier.size(20.dp)
+                            PlayerShuffleIcon(
+                                isShuffleOn = state.shuffleEnabled,
+                                color = if (state.shuffleEnabled) accent.primary else whiteSecondary,
+                                size = 21.dp
                             )
                         }
                     }
-                }
 
-                // Equalizer Sheet
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .testTag("eq_quick_button")
-                        .semantics {
-                            role = Role.Button
-                            contentDescription = if (state.equalizer.enabled) "Equalizer: On" else "Equalizer"
-                        }
-                        .premiumClickable(pressScale = 0.90f, onClick = onOpenEqualizerSheet),
-                    contentAlignment = Alignment.Center
-                ) {
+                    // Repeat
+                    val repeatDesc = when (state.repeatMode) {
+                        RepeatModeState.OFF -> "Repeat: Off"
+                        RepeatModeState.ALL -> "Repeat: All"
+                        RepeatModeState.ONE -> "Repeat: One"
+                    }
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
-                            .background(if (state.equalizer.enabled) accent.tint else Color.Transparent),
+                            .testTag("repeat_button")
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = repeatDesc
+                            }
+                            .premiumClickable(pressScale = 0.90f, onClick = onCycleRepeat),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Equalizer,
-                            contentDescription = null,
-                            tint = if (state.equalizer.enabled) accent.primary else palette.inkSecondary,
-                            modifier = Modifier.size(21.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(if (state.repeatMode != RepeatModeState.OFF) accent.primary.copy(alpha = 0.22f) else Color.Transparent),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            PlayerRepeatIcon(
+                                mode = state.repeatMode,
+                                color = if (state.repeatMode != RepeatModeState.OFF) accent.primary else whiteSecondary,
+                                size = 21.dp
+                            )
+                        }
+                    }
+
+                    if (speedChangerEnabled) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            showEffectsPanel -> accent.primary
+                                            effectsActive -> accent.primary.copy(alpha = 0.22f)
+                                            else -> subtlePillBg
+                                        }
+                                    )
+                                    .testTag("effects_toggle_button")
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = if (showEffectsPanel) "Show Album Artwork" else "Show Speed and Effects"
+                                    }
+                                    .premiumClickable(pressScale = 0.93f) {
+                                        val next = !showEffectsPanel
+                                        showEffectsPanel = next
+                                        if (next) showLyricsPanel = false
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (showEffectsPanel) Icons.Rounded.Album else Icons.Rounded.Tune,
+                                        contentDescription = null,
+                                        tint = when {
+                                            showEffectsPanel -> accent.onPrimary
+                                            effectsActive -> accent.primary
+                                            else -> whitePrimary
+                                        },
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = if (showEffectsPanel) "Artwork" else "Speed & FX",
+                                        fontFamily = InterFont,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp,
+                                        color = when {
+                                            showEffectsPanel -> accent.onPrimary
+                                            effectsActive -> accent.primary
+                                            else -> whitePrimary
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (hasLyrics) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .testTag("lyrics_toggle_button")
+                                .semantics {
+                                    role = Role.Button
+                                    contentDescription = if (showLyricsPanel) "Hide Lyrics" else "Show Lyrics"
+                                }
+                                .premiumClickable(pressScale = 0.90f) {
+                                    val next = !showLyricsPanel
+                                    showLyricsPanel = next
+                                    if (next) showEffectsPanel = false
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(if (showLyricsPanel) accent.primary.copy(alpha = 0.22f) else Color.Transparent),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lyrics,
+                                    contentDescription = null,
+                                    tint = if (showLyricsPanel) accent.primary else whiteSecondary,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Equalizer Sheet
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .testTag("eq_quick_button")
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = if (state.equalizer.enabled) "Equalizer: On" else "Equalizer"
+                            }
+                            .premiumClickable(pressScale = 0.90f, onClick = onOpenEqualizerSheet),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(if (state.equalizer.enabled) accent.primary.copy(alpha = 0.22f) else Color.Transparent),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            PlayerEqualizerIcon(
+                                color = if (state.equalizer.enabled) accent.primary else whiteSecondary,
+                                size = 21.dp
+                            )
+                        }
+                    }
+
+                    // Up Next Queue
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .testTag("playing_next_button")
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "Up Next Queue"
+                            }
+                            .premiumClickable(pressScale = 0.90f, onClick = onOpenQueueSheet),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        PlayerQueueIcon(
+                            color = whitePrimary,
+                            size = 22.dp
                         )
                     }
-                }
-
-                // Up Next Queue
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .testTag("playing_next_button")
-                        .semantics {
-                            role = Role.Button
-                            contentDescription = "Up Next Queue"
-                        }
-                        .premiumClickable(pressScale = 0.90f, onClick = onOpenQueueSheet),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.QueueMusic,
-                        contentDescription = null,
-                        tint = palette.inkSilver,
-                        modifier = Modifier.size(22.dp)
-                    )
                 }
             }
         }
@@ -2361,7 +2205,6 @@ private fun PlayerSeekbarSection(
     onSeekToMs: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = NexaTheme.colors
     val progress by progressFlow.collectAsStateWithLifecycle()
     var previewSeekMs by remember { mutableStateOf<Long?>(null) }
 
@@ -2398,18 +2241,18 @@ private fun PlayerSeekbarSection(
                 style = TextStyle(
                     fontFamily = OutfitFont,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 11.5.sp,
-                    color = palette.inkSecondary,
+                    fontSize = 12.sp,
+                    color = Color.White.copy(alpha = 0.72f),
                     fontFeatureSettings = "tnum"
                 )
             )
             Text(
-                text = if (progress.durationMs > 0L) "-${formatTimeMs(remainingMs)}" else "00:00",
+                text = if (progress.durationMs > 0L) "-${formatTimeMs(remainingMs)}" else "0:00",
                 style = TextStyle(
                     fontFamily = OutfitFont,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 11.5.sp,
-                    color = palette.inkSecondary,
+                    fontSize = 12.sp,
+                    color = Color.White.copy(alpha = 0.72f),
                     fontFeatureSettings = "tnum"
                 )
             )

@@ -708,15 +708,6 @@ internal class EmbeddedTrackBitmapLoader(context: Context) : BitmapLoader {
             }
         }
 
-        private fun blendArgb(start: Int, stop: Int, fraction: Float): Int {
-            val f = fraction.coerceIn(0f, 1f)
-            val a = (Color.alpha(start) + (Color.alpha(stop) - Color.alpha(start)) * f).toInt()
-            val r = (Color.red(start) + (Color.red(stop) - Color.red(start)) * f).toInt()
-            val g = (Color.green(start) + (Color.green(stop) - Color.green(start)) * f).toInt()
-            val b = (Color.blue(start) + (Color.blue(stop) - Color.blue(start)) * f).toInt()
-            return Color.argb(a, r, g, b)
-        }
-
         private fun withAlpha(color: Int, alpha: Float): Int {
             val a = (alpha.coerceIn(0f, 1f) * 255f).toInt()
             return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
@@ -735,59 +726,50 @@ internal class EmbeddedTrackBitmapLoader(context: Context) : BitmapLoader {
             val canvas = Canvas(bitmap)
             val s = sizePx.toFloat()
 
-            // Diagonal theme gradient matching in-app TrackArtworkBox hero placeholder
-            val topTone = if (isDark) {
-                blendArgb(surfaceHoverArgb, accentArgb, 0.34f)
-            } else {
-                blendArgb(Color.WHITE, accentArgb, 0.18f)
-            }
-            val bottomTone = if (isDark) {
-                blendArgb(cardBgArgb, accentArgb, 0.14f)
-            } else {
-                blendArgb(lightPillArgb, accentArgb, 0.28f)
-            }
+            // Sleek dark sheet-to-obsidian gradient matching our Full Player no-thumbnail backdrop
+            val topTone = if (isDark) surfaceElevatedArgb else 0xFF151618.toInt()
+            val bottomTone = 0xFF0A0A0A.toInt()
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = android.graphics.LinearGradient(
-                    0f, 0f, s, s,
+                    0f, 0f, 0f, s,
                     topTone, bottomTone,
                     android.graphics.Shader.TileMode.CLAMP
                 )
             }
             canvas.drawRect(0f, 0f, s, s, bgPaint)
 
-            // Soft radial accent glow behind centered music note
+            // Soft neutral glow behind centered white music note
             val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = android.graphics.RadialGradient(
                     s * 0.5f, s * 0.48f, s * 0.68f,
-                    withAlpha(accentArgb, if (isDark) 0.28f else 0.22f),
+                    withAlpha(Color.WHITE, 0.06f),
                     Color.TRANSPARENT,
                     android.graphics.Shader.TileMode.CLAMP
                 )
             }
             canvas.drawCircle(s * 0.5f, s * 0.48f, s * 0.68f, glowPaint)
 
-            // Concentric delicate disc & ring matching TrackArtworkBox
+            // Subtle neutral concentric disc & ring
             val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = withAlpha(accentArgb, if (isDark) 0.18f else 0.14f)
+                color = withAlpha(Color.WHITE, 0.09f)
                 style = Paint.Style.STROKE
                 strokeWidth = s * 0.012f
             }
             canvas.drawCircle(s * 0.5f, s * 0.5f, s * 0.36f, ringPaint)
 
             val discPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = withAlpha(accentArgb, if (isDark) 0.14f else 0.11f)
+                color = withAlpha(Color.WHITE, 0.06f)
                 style = Paint.Style.FILL
             }
             canvas.drawCircle(s * 0.5f, s * 0.5f, s * 0.25f, discPaint)
 
-            // Crisp rounded single music note (matching Icons.Rounded.MusicNote)
+            // Crisp rounded single white music note
             val notePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = withAlpha(accentArgb, 0.94f)
+                color = withAlpha(Color.WHITE, 0.92f)
                 style = Paint.Style.FILL
             }
             val scale = s / 24f
             val notePath = Path().apply {
-                // Stem + flag (centered nicely inside disc)
                 addRoundRect(
                     RectF(12.2f * scale, 5.2f * scale, 14.3f * scale, 16.0f * scale),
                     0.9f * scale, 0.9f * scale, Path.Direction.CW
@@ -800,9 +782,9 @@ internal class EmbeddedTrackBitmapLoader(context: Context) : BitmapLoader {
             }
             canvas.drawPath(notePath, notePaint)
 
-            // Crisp theme-matched hairline frame border matching in-app TrackArtworkBox
+            // Subtle hairline border matching dark sheets
             val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (isDark) withAlpha(Color.WHITE, 0.11f) else withAlpha(Color.BLACK, 0.08f)
+                color = withAlpha(Color.WHITE, 0.08f)
                 style = Paint.Style.STROKE
                 strokeWidth = s * 0.014f
             }

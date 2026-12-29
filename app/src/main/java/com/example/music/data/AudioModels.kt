@@ -168,7 +168,7 @@ data class AppPreferences(
     val preserveFormants: Boolean = true,
     val rememberPerTrackEffects: Boolean = false,
     val linkTempoAndPitch: Boolean = false,
-    val seekStepSeconds: Int = 10,
+    val seekStepSeconds: Int = 3,
     val pitchStepSemitones: Float = 0.10f,
     val backgroundPlaybackEnabled: Boolean = true,
     val pauseOnHeadsetUnplug: Boolean = true,

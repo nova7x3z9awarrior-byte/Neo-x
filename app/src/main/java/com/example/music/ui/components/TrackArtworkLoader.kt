@@ -466,15 +466,19 @@ object TrackArtworkLoader {
             r = if (topW > 0) (topR / topW).toInt() else 44,
             g = if (topW > 0) (topG / topW).toInt() else 44,
             b = if (topW > 0) (topB / topW).toInt() else 48,
-            targetMax = 0.50f,
-            boostSat = 1.25f
+            targetMin = 0.24f,
+            targetMax = 0.74f,
+            boostSat = 1.38f,
+            maxSat = 0.90f
         )
         val c2 = toneDownForDarkBackdrop(
             r = if (botW > 0) (botR / botW).toInt() else 26,
             g = if (botW > 0) (botG / botW).toInt() else 26,
             b = if (botW > 0) (botB / botW).toInt() else 30,
-            targetMax = 0.30f,
-            boostSat = 1.15f
+            targetMin = 0.18f,
+            targetMax = 0.58f,
+            boostSat = 1.28f,
+            maxSat = 0.85f
         )
         return ArtworkAmbientPalette(topColor = c1, bottomColor = c2)
     }
@@ -483,13 +487,15 @@ object TrackArtworkLoader {
         r: Int,
         g: Int,
         b: Int,
+        targetMin: Float,
         targetMax: Float,
-        boostSat: Float
+        boostSat: Float,
+        maxSat: Float
     ): Color {
         val hsv = FloatArray(3)
         android.graphics.Color.RGBToHSV(r, g, b, hsv)
-        hsv[1] = (hsv[1] * boostSat).coerceIn(0f, 0.78f)
-        hsv[2] = hsv[2].coerceIn(0.18f, targetMax)
+        hsv[1] = (hsv[1] * boostSat).coerceIn(0f, maxSat)
+        hsv[2] = hsv[2].coerceIn(targetMin, targetMax)
         return Color(android.graphics.Color.HSVToColor(hsv))
     }
 

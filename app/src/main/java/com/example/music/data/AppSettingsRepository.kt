@@ -151,7 +151,7 @@ class AppSettingsRepository(context: Context) {
             preserveFormants = prefs[Keys.PRESERVE_FORMANTS] ?: true,
             rememberPerTrackEffects = prefs[Keys.REMEMBER_PER_TRACK] ?: false,
             linkTempoAndPitch = prefs[Keys.LINK_TEMPO_PITCH] ?: false,
-            seekStepSeconds = prefs[Keys.SEEK_STEP_SECONDS] ?: 10,
+            seekStepSeconds = prefs[Keys.SEEK_STEP_SECONDS] ?: 3,
             pitchStepSemitones = prefs[Keys.PITCH_STEP_SEMITONES] ?: 0.10f,
             backgroundPlaybackEnabled = prefs[Keys.BACKGROUND_PLAYBACK] ?: true,
             pauseOnHeadsetUnplug = prefs[Keys.PAUSE_ON_UNPLUG] ?: true,

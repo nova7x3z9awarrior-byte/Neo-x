@@ -774,7 +774,9 @@ fun MusicFullPlayerOverlay(
         saveQueueDialogOpen || saveCustomMixDialogOpen || infoTrack != null || playlistDialogTrack != null ||
         exportTargetTrack != null || numericInputMode != null
 
-    BackHandler(enabled = isOverlayVisible || hasAnySubOverlay) {
+    if (!isOverlayVisible && !hasAnySubOverlay) return
+
+    BackHandler(enabled = true) {
         when {
             exportTargetTrack != null -> {
                 if (state.isExporting) viewModel.cancelExport()
@@ -791,8 +793,6 @@ fun MusicFullPlayerOverlay(
             else -> onCollapseRequested()
         }
     }
-
-    if (!isOverlayVisible && !hasAnySubOverlay) return
 
     MusicSpeedTheme(hostAccent = hostAccent) {
         BoxWithConstraints(

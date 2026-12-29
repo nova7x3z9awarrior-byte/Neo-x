@@ -160,7 +160,7 @@ data class MusicPlayerUiState(
     val sliderThicknessDp: Float = 6f,
     val dspQualityMode: DspQualityMode = DspQualityMode.SMOOTH_LOW_END,
     val rememberPerTrackEffects: Boolean = false,
-    val seekStepSeconds: Int = 10,
+    val seekStepSeconds: Int = 3,
     val pitchStepSemitones: Float = 0.10f,
     val backgroundPlaybackEnabled: Boolean = true,
     val pauseOnHeadsetUnplug: Boolean = true,

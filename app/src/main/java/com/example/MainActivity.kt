@@ -1531,7 +1531,7 @@ private fun MainShell(
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .padding(innerPadding)
                 .then(
-                    if (!showBottomBar && !showPersistentMiniPlayer && currentRoute == KinoXRoutes.MUSIC) {
+                    if (!showBottomBar && !showPersistentMiniPlayer) {
                         Modifier.windowInsetsPadding(WindowInsets.navigationBars)
                     } else {
                         Modifier
@@ -1730,6 +1730,7 @@ private fun MainShell(
                     viewModel = viewModel,
                     onClearThumbCaches = { viewModel.clearThumbnailCaches(sharedVideoImageLoader) },
                     onSuppressNextAutoLock = onSuppressNextAutoLock,
+                    backEnabled = !(isMusicFullPlayerExpanded || fullPlayerExpansion.value > 0.005f),
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -1742,6 +1743,7 @@ private fun MainShell(
                     onClearThumbCaches = { viewModel.clearThumbnailCaches(sharedVideoImageLoader) },
                     onSuppressNextAutoLock = onSuppressNextAutoLock,
                     musicOnly = true,
+                    backEnabled = !(isMusicFullPlayerExpanded || fullPlayerExpansion.value > 0.005f),
                     onBack = { navController.popBackStack() }
                 )
             }

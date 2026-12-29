@@ -3,6 +3,8 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,15 +14,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -90,6 +89,7 @@ import com.example.ui.screens.player.hasOsPipPermission
 import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaBackChevronIcon
+import com.example.ui.theme.NexaSearchIcon
 import com.example.ui.theme.NexaTheme
 import com.example.ui.theme.ThemeMode
 import com.example.utils.formatLockoutSeconds
@@ -167,6 +167,7 @@ fun SettingsScreen(
     onClearThumbCaches: () -> Unit = {},
     onSuppressNextAutoLock: () -> Unit = {},
     musicOnly: Boolean = false,
+    backEnabled: Boolean = true,
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -210,12 +211,14 @@ fun SettingsScreen(
         }
     }
 
-    if (activePicker != null) {
-        BackHandler { activePicker = null }
-    } else if (activeInfoSheet != SettingsInfoSheet.NONE) {
-        BackHandler { activeInfoSheet = SettingsInfoSheet.NONE }
-    } else if (onBack != null) {
-        BackHandler { onBack() }
+    if (backEnabled) {
+        if (activePicker != null) {
+            BackHandler { activePicker = null }
+        } else if (activeInfoSheet != SettingsInfoSheet.NONE) {
+            BackHandler { activeInfoSheet = SettingsInfoSheet.NONE }
+        } else if (onBack != null) {
+            BackHandler { onBack() }
+        }
     }
 
     fun matches(vararg terms: String): Boolean {
@@ -265,7 +268,6 @@ fun SettingsScreen(
         modifier = modifier
             .fillMaxSize()
             .background(palette.bgPlain)
-            .windowInsetsPadding(WindowInsets.navigationBars)
     ) {
         // Header + Search matching HTML #view-settings header
         Column(
@@ -313,65 +315,97 @@ fun SettingsScreen(
             }
 
             if (!musicOnly) {
-            Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(palette.pillBg)
-                    .border(
-                        width = 1.dp,
-                        color = if (searchFocused) accentColor else palette.borderPopover,
-                        shape = RoundedCornerShape(14.dp)
-                    )
-                    .padding(start = 14.dp, end = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = "Search settings",
-                    tint = palette.inkSecondary,
-                    modifier = Modifier.size(20.dp)
+                val searchBorderColor by animateColorAsState(
+                    targetValue = when {
+                        searchFocused || searchQuery.isNotEmpty() -> accentColor.copy(alpha = 0.85f)
+                        else -> palette.borderPopover.copy(alpha = 0.72f)
+                    },
+                    animationSpec = tween(160),
+                    label = "settingsSearchBorder"
                 )
-                Spacer(modifier = Modifier.width(10.dp))
-                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (searchQuery.isEmpty()) {
-                        Text(
-                            text = "Search settings...",
-                            fontFamily = InterFamily,
-                            fontSize = 15.sp,
-                            color = palette.inkSecondary
+                val searchBgColor by animateColorAsState(
+                    targetValue = if (searchFocused) {
+                        if (palette.isDark) palette.surfaceElevated else palette.cardBg
+                    } else {
+                        palette.pillBg
+                    },
+                    animationSpec = tween(160),
+                    label = "settingsSearchBg"
+                )
+                val searchIconTint by animateColorAsState(
+                    targetValue = if (searchFocused || searchQuery.isNotEmpty()) accentColor else palette.inkSecondary,
+                    animationSpec = tween(160),
+                    label = "settingsSearchIcon"
+                )
+                val searchShape = remember { RoundedCornerShape(16.dp) }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .clip(searchShape)
+                        .background(searchBgColor)
+                        .border(
+                            width = if (searchFocused || searchQuery.isNotEmpty()) 1.25.dp else 1.dp,
+                            color = searchBorderColor,
+                            shape = searchShape
                         )
-                    }
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        singleLine = true,
-                        cursorBrush = SolidColor(accentColor),
-                        textStyle = TextStyle(
-                            fontFamily = InterFamily,
-                            fontSize = 15.sp,
-                            color = palette.inkPrimary
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onFocusChanged { searchFocused = it.isFocused }
-                            .testTag("settings_search_input")
+                        .padding(start = 14.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    NexaSearchIcon(
+                        tint = searchIconTint,
+                        modifier = Modifier.size(18.dp)
                     )
-                }
-                if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { searchQuery = "" }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Clear search",
-                            tint = palette.inkSecondary,
-                            modifier = Modifier.size(18.dp)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                text = "Search settings...",
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.Normal,
+                                fontSize = 14.5.sp,
+                                color = palette.inkSecondary
+                            )
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            cursorBrush = SolidColor(accentColor),
+                            textStyle = TextStyle(
+                                fontFamily = InterFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 14.5.sp,
+                                color = palette.inkPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { searchFocused = it.isFocused }
+                                .testTag("settings_search_input")
                         )
                     }
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.surfaceHover),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Clear search",
+                                    tint = palette.inkSilver,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
                 }
-            }
             }
         }
 
