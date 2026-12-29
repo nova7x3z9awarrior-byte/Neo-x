@@ -1,5 +1,6 @@
 package com.example.music.ui.screens
 
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -20,6 +21,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.MarqueeAnimationMode
 import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.background
@@ -37,7 +39,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -100,15 +101,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -118,6 +125,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -131,7 +139,6 @@ import com.example.music.data.PlaybackProgress
 import com.example.music.data.RepeatModeState
 import com.example.music.data.TrackLyrics
 import com.example.music.ui.MusicPlayerUiState
-import com.example.music.ui.components.ArtworkAmbientPalette
 import com.example.music.ui.components.AudioSeekbar
 import com.example.music.ui.components.CenterOriginSleekSlider
 import com.example.music.ui.components.ReverbSquareSwitch
@@ -506,49 +513,18 @@ fun FullPlayerScreen(
     var reverbDrawerExpanded by remember { mutableStateOf(false) }
     var headerDragDy by remember { mutableFloatStateOf(0f) }
 
-    // Ambient backdrop derived strictly from the active track's embedded artwork (or plain theme tone)
-    var ambientPalette by remember { mutableStateOf<ArtworkAmbientPalette?>(null) }
+    // Blurred multi-color glass backdrop extracted from the active track's embedded artwork
+    var blurredBackdrop by remember { mutableStateOf<ImageBitmap?>(null) }
+    var resolvedArtUri by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(state.currentTrack?.uri) {
-        ambientPalette = TrackArtworkLoader.extractAmbientPalette(context, state.currentTrack?.uri)
+        val uri = state.currentTrack?.uri
+        blurredBackdrop = TrackArtworkLoader.extractBlurredBackdrop(context, uri)
+        resolvedArtUri = uri
     }
 
-    val darkBase = Color(0xFF0E0D0F)
     val sheetDark = Color(0xFF151618)
+    val midDark = Color(0xFF101113)
     val obsidianDark = Color(0xFF0A0A0A)
-    val targetTop = when {
-        ambientPalette != null -> lerp(darkBase, ambientPalette!!.topColor, 0.88f)
-        else -> sheetDark
-    }
-    val targetMid = when {
-        ambientPalette != null -> lerp(darkBase, ambientPalette!!.bottomColor, 0.82f)
-        else -> Color(0xFF101113)
-    }
-    val targetBottom = when {
-        ambientPalette != null -> lerp(Color(0xFF0A090D), ambientPalette!!.bottomColor, 0.62f)
-        else -> obsidianDark
-    }
-    val targetPlainThemeBg = sheetDark
-
-    val bgTop by animateColorAsState(
-        targetValue = targetTop,
-        animationSpec = tween(durationMillis = 600),
-        label = "playerAmbientTop"
-    )
-    val bgMid by animateColorAsState(
-        targetValue = targetMid,
-        animationSpec = tween(durationMillis = 600),
-        label = "playerAmbientMid"
-    )
-    val bgBottom by animateColorAsState(
-        targetValue = targetBottom,
-        animationSpec = tween(durationMillis = 600),
-        label = "playerAmbientBottom"
-    )
-    val plainFallbackBg by animateColorAsState(
-        targetValue = targetPlainThemeBg,
-        animationSpec = tween(durationMillis = 500),
-        label = "playerPlainFallbackBg"
-    )
 
     // Spring-bounced favorite animation
     val favScale = remember { Animatable(1f) }
@@ -583,7 +559,7 @@ fun FullPlayerScreen(
     val isSleepEndOfTrack = state.sleepTimerSelectedMinutes == DspEngineController.SLEEP_TIMER_END_OF_TRACK
     val sleepActive = isSleepEndOfTrack || state.sleepTimerRemainingSec > 0
     val dismissDragPx = with(LocalDensity.current) { 56.dp.toPx() }
-    val subtlePillBg = Color.White.copy(alpha = 0.12f)
+    val presetControlBg = Color.White.copy(alpha = 0.10f)
     val whitePrimary = Color.White
     val whiteSecondary = Color.White.copy(alpha = 0.72f)
 
@@ -592,16 +568,18 @@ fun FullPlayerScreen(
         hasLyrics && showLyricsPanel -> 2
         else -> 0
     }
+    val currentUri = state.currentTrack?.uri
+    val showNoArtworkNote = currentUri.isNullOrBlank() || (resolvedArtUri == currentUri && blurredBackdrop == null)
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
                     colorStops = arrayOf(
-                        0.0f to bgTop,
-                        0.55f to bgMid,
-                        1.0f to bgBottom
+                        0.0f to sheetDark,
+                        0.52f to midDark,
+                        1.0f to obsidianDark
                     )
                 )
             )
@@ -610,60 +588,73 @@ fun FullPlayerScreen(
                 indication = null
             ) {}
     ) {
-        // Full-bleed edge-to-edge background artwork fading seamlessly into the ambient gradient
-        FullBleedPlayerArtwork(
-            trackUri = state.currentTrack?.uri,
-            fadeBottomColor = bgMid,
-            hasArtworkFallbackTint = plainFallbackBg,
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(0.76f)
-                .align(Alignment.TopCenter)
-        )
+        // Controls sit lower in our player, so keep upper artwork region at ~56% to clear the title cleanly
+        val artworkRegionHeight = (maxHeight * 0.56f).coerceIn(205.dp, 510.dp)
 
-        // Rich atmospheric color sweep & legibility scrim behind bottom controls
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawBehind {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.00f to Color.Transparent,
-                                0.44f to Color.Transparent,
-                                0.62f to bgMid.copy(alpha = 0.58f),
-                                0.82f to lerp(bgBottom, Color.Black, 0.22f).copy(alpha = 0.90f),
-                                1.00f to lerp(bgBottom, Color.Black, 0.28f)
-                            )
-                        )
-                    )
-                    val radialTint = ambientPalette?.topColor
-                    if (radialTint != null) {
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    radialTint.copy(alpha = 0.34f),
-                                    Color.Transparent
-                                ),
-                                center = Offset(size.width * 0.22f, size.height * 0.80f),
-                                radius = size.width * 0.82f
-                            )
-                        )
-                    }
-                }
-        )
-
-        // Darkening scrim when Speed & FX or Lyrics panels are active over the artwork
+        // Stage 0 only: BitChord-inspired frosted glass blur + crisp upper artwork.
+        // Hidden cleanly when Speed & FX or Lyrics stage is open so no artwork or note icon shows behind toggles.
         AnimatedVisibility(
-            visible = stageMode != 0,
-            enter = fadeIn(tween(200)),
-            exit = fadeOut(tween(180))
+            visible = stageMode == 0,
+            enter = fadeIn(tween(240)),
+            exit = fadeOut(tween(200))
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.62f))
-            )
+            Box(modifier = Modifier.fillMaxSize()) {
+                val activeBackdrop = blurredBackdrop
+                if (activeBackdrop != null) {
+                    val glassModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = 1.28f
+                                scaleY = 1.28f
+                            }
+                            .blur(28.dp, BlurredEdgeTreatment.Unbounded)
+                    } else {
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = 1.28f
+                                scaleY = 1.28f
+                            }
+                    }
+
+                    Image(
+                        bitmap = activeBackdrop,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = glassModifier
+                    )
+
+                    // Luminous Apple Music / BitChord frosted tint keeping blurred cover colors vibrant
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0.00f to Color.Transparent,
+                                        0.38f to Color(0xFF0A0B0E).copy(alpha = 0.12f),
+                                        0.56f to Color(0xFF0A0B0E).copy(alpha = 0.22f),
+                                        0.78f to Color(0xFF0A0B0E).copy(alpha = 0.28f),
+                                        1.00f to Color(0xFF0A0B0E).copy(alpha = 0.36f)
+                                    )
+                                )
+                            )
+                    )
+                }
+
+                FullBleedPlayerArtwork(
+                    trackUri = currentUri,
+                    fadeBottomColor = midDark,
+                    hasArtworkFallbackTint = sheetDark,
+                    useAlphaMaskForGlass = activeBackdrop != null,
+                    showNoArtworkNote = showNoArtworkNote,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(artworkRegionHeight)
+                        .align(Alignment.TopCenter)
+                )
+            }
         }
 
         Column(
@@ -846,26 +837,57 @@ fun FullPlayerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
+                        val titleText = state.currentTrack?.title ?: "Not Playing"
+                        val titleStyle = TextStyle(
+                            fontFamily = OutfitFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 23.sp,
+                            letterSpacing = (-0.5).sp,
+                            color = whitePrimary
+                        )
+                        val titleMeasurer = rememberTextMeasurer()
                         key(state.currentTrack?.id) {
-                            Text(
-                                text = state.currentTrack?.title ?: "Not Playing",
-                                fontFamily = OutfitFont,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 23.sp,
-                                letterSpacing = (-0.5).sp,
-                                color = whitePrimary,
-                                maxLines = 1,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .basicMarquee(
-                                        iterations = Int.MAX_VALUE,
-                                        animationMode = MarqueeAnimationMode.Immediately,
-                                        repeatDelayMillis = 1400,
-                                        initialDelayMillis = 900,
-                                        spacing = MarqueeSpacing(44.dp),
-                                        velocity = 34.dp
-                                    )
-                            )
+                            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                val titleOverflows = remember(titleText, constraints.maxWidth) {
+                                    titleMeasurer.measure(text = titleText, style = titleStyle).size.width > constraints.maxWidth
+                                }
+                                val edgeFadeModifier = if (titleOverflows) {
+                                    Modifier
+                                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                                        .drawWithContent {
+                                            drawContent()
+                                            drawRect(
+                                                brush = Brush.horizontalGradient(
+                                                    colorStops = arrayOf(
+                                                        0.00f to Color.Transparent,
+                                                        0.09f to Color.Black,
+                                                        0.88f to Color.Black,
+                                                        1.00f to Color.Transparent
+                                                    )
+                                                ),
+                                                blendMode = BlendMode.DstIn
+                                            )
+                                        }
+                                } else {
+                                    Modifier
+                                }
+                                Text(
+                                    text = titleText,
+                                    style = titleStyle,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .then(edgeFadeModifier)
+                                        .basicMarquee(
+                                            iterations = Int.MAX_VALUE,
+                                            animationMode = MarqueeAnimationMode.Immediately,
+                                            repeatDelayMillis = 1400,
+                                            initialDelayMillis = 900,
+                                            spacing = MarqueeSpacing(44.dp),
+                                            velocity = 34.dp
+                                        )
+                                )
+                            }
                         }
                         Spacer(modifier = Modifier.height(3.dp))
                         val artistLine = state.currentTrack?.artist?.takeIf { it.isNotBlank() } ?: "Unknown Artist"
@@ -879,35 +901,42 @@ fun FullPlayerScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         if (speedChangerEnabled) {
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(2.dp))
                             Box(
                                 modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(if (effectsActive) accent.primary.copy(alpha = 0.24f) else subtlePillBg)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("player_speed_badge")
                                     .premiumClickable(pressScale = 0.95f) {
                                         val next = !showEffectsPanel
                                         showEffectsPanel = next
                                         if (next) showLyricsPanel = false
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 3.dp)
+                                    },
+                                contentAlignment = Alignment.CenterStart
                             ) {
-                                val badgeText = buildString {
-                                    append("${state.tempoPercent.roundToInt()}% · ${formatPitch(state.pitchSemitones)} st")
-                                    if (state.reverbEnabled) append(" · ${state.reverbPreset.label}")
-                                    if (state.equalizer.enabled) append(" · EQ")
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (effectsActive) accent.primary else presetControlBg)
+                                        .padding(horizontal = 11.dp, vertical = 4.dp)
+                                ) {
+                                    val badgeText = buildString {
+                                        append("${state.tempoPercent.roundToInt()}% · ${formatPitch(state.pitchSemitones)} st")
+                                        if (state.reverbEnabled) append(" · ${state.reverbPreset.label}")
+                                        if (state.equalizer.enabled) append(" · EQ")
+                                    }
+                                    Text(
+                                        text = badgeText,
+                                        style = TextStyle(
+                                            fontFamily = InterFont,
+                                            fontWeight = if (effectsActive) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 12.sp,
+                                            color = if (effectsActive) accent.onPrimary else whitePrimary,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                                Text(
-                                    text = badgeText,
-                                    style = TextStyle(
-                                        fontFamily = InterFont,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 11.sp,
-                                        color = if (effectsActive) accent.primary else whiteSecondary,
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
                         }
                     }
@@ -1067,7 +1096,7 @@ fun FullPlayerScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(if (speedChangerEnabled) 6.dp else 14.dp))
 
                 // Sleek capsule progress bar matching reference, filled with active app theme accent
                 PlayerSeekbarSection(
@@ -1230,13 +1259,7 @@ fun FullPlayerScreen(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .clip(CircleShape)
-                                    .background(
-                                        when {
-                                            showEffectsPanel -> accent.primary
-                                            effectsActive -> accent.primary.copy(alpha = 0.22f)
-                                            else -> subtlePillBg
-                                        }
-                                    )
+                                    .background(if (effectsActive) accent.primary else presetControlBg)
                                     .testTag("effects_toggle_button")
                                     .semantics {
                                         role = Role.Button
@@ -1247,7 +1270,7 @@ fun FullPlayerScreen(
                                         showEffectsPanel = next
                                         if (next) showLyricsPanel = false
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    .padding(horizontal = 13.dp, vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Row(
@@ -1257,23 +1280,15 @@ fun FullPlayerScreen(
                                     Icon(
                                         imageVector = if (showEffectsPanel) Icons.Rounded.Album else Icons.Rounded.Tune,
                                         contentDescription = null,
-                                        tint = when {
-                                            showEffectsPanel -> accent.onPrimary
-                                            effectsActive -> accent.primary
-                                            else -> whitePrimary
-                                        },
+                                        tint = if (effectsActive) accent.onPrimary else whitePrimary,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Text(
                                         text = if (showEffectsPanel) "Artwork" else "Speed & FX",
                                         fontFamily = InterFont,
-                                        fontWeight = FontWeight.SemiBold,
+                                        fontWeight = if (effectsActive) FontWeight.Bold else FontWeight.Medium,
                                         fontSize = 12.sp,
-                                        color = when {
-                                            showEffectsPanel -> accent.onPrimary
-                                            effectsActive -> accent.primary
-                                            else -> whitePrimary
-                                        },
+                                        color = if (effectsActive) accent.onPrimary else whitePrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )

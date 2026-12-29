@@ -3,6 +3,7 @@ package com.example.music.ui.screens
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,16 +16,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
@@ -34,10 +39,17 @@ import coil.request.ImageRequest
 import com.example.music.data.RepeatModeState
 import com.example.music.ui.components.TrackArtworkLoader
 import com.example.music.ui.components.TrackArtworkRequest
+import dev.chrisbanes.haze.HazeProgressive
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
 
 /**
  * Full-bleed edge-to-edge hero artwork covering the top section of the audio player
- * with a seamless gradient melting into the ambient bottom controls backdrop.
+ * with a BitChord-inspired Haze progressive glass blur melting seamlessly into the
+ * underlying frosted backdrop.
  * When a track has no embedded thumbnail, renders ONLY the plain theme-colored surface
  * and a clean centered music note icon (no rings, waves, or decorative arcs).
  */
@@ -46,39 +58,97 @@ fun FullBleedPlayerArtwork(
     trackUri: String?,
     fadeBottomColor: Color,
     hasArtworkFallbackTint: Color,
+    useAlphaMaskForGlass: Boolean = false,
+    showNoArtworkNote: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val customLoader = remember(context) { TrackArtworkLoader.get(context) }
     val hasTrackUri = !trackUri.isNullOrBlank()
+    val hazeState = remember { HazeState() }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(hasArtworkFallbackTint),
+            .background(if (useAlphaMaskForGlass) Color.Transparent else hasArtworkFallbackTint),
         contentAlignment = Alignment.Center
     ) {
-        // Plain theme-colored fallback with ONLY the centered music note icon (no wave/rings)
-        Icon(
-            imageVector = Icons.Rounded.MusicNote,
-            contentDescription = null,
-            tint = Color.White.copy(alpha = 0.88f),
-            modifier = Modifier
-                .padding(bottom = 52.dp)
-                .size(112.dp)
-        )
+        // Plain dark fallback with ONLY the centered music note icon when no artwork exists
+        if (showNoArtworkNote && !useAlphaMaskForGlass) {
+            Icon(
+                imageVector = Icons.Rounded.MusicNote,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.88f),
+                modifier = Modifier
+                    .padding(top = 24.dp)
+                    .size(112.dp)
+            )
+        }
 
         if (hasTrackUri) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(TrackArtworkRequest(trackUri = trackUri, maxSizePx = 1080))
-                    .crossfade(true)
-                    .build(),
-                imageLoader = customLoader,
-                contentDescription = "Album artwork",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+            val imageModifier = if (useAlphaMaskForGlass) {
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.00f to Color.Black,
+                                    0.56f to Color.Black,
+                                    0.78f to Color.Black.copy(alpha = 0.56f),
+                                    0.93f to Color.Black.copy(alpha = 0.14f),
+                                    1.00f to Color.Transparent
+                                )
+                            ),
+                            blendMode = BlendMode.DstIn
+                        )
+                    }
+            } else {
+                Modifier.fillMaxSize()
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .hazeSource(state = hazeState)
+            ) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(TrackArtworkRequest(trackUri = trackUri, maxSizePx = 1080))
+                        .crossfade(true)
+                        .build(),
+                    imageLoader = customLoader,
+                    contentDescription = "Album artwork",
+                    contentScale = ContentScale.Crop,
+                    modifier = imageModifier
+                )
+            }
+
+            if (useAlphaMaskForGlass) {
+                // BitChord-style progressive frosted blur across the bottom edge of the sharp artwork
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.46f)
+                        .align(Alignment.BottomCenter)
+                        .hazeEffect(
+                            state = hazeState,
+                            style = HazeStyle(
+                                backgroundColor = Color.Transparent,
+                                tint = HazeTint(Color.Black.copy(alpha = 0.14f)),
+                                blurRadius = 30.dp,
+                                noiseFactor = 0.08f
+                            )
+                        ) {
+                            progressive = HazeProgressive.verticalGradient(
+                                startIntensity = 0f,
+                                endIntensity = 1f
+                            )
+                        }
+                )
+            }
         }
 
         // Subtle top scrim so status bar icons & top drag handle stay effortlessly legible
@@ -90,30 +160,32 @@ fun FullBleedPlayerArtwork(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.Black.copy(alpha = 0.36f),
+                            Color.Black.copy(alpha = 0.34f),
                             Color.Transparent
                         )
                     )
                 )
         )
 
-        // Seamless bottom gradient fade melting artwork into the adaptive theme/cover gradient
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.00f to Color.Transparent,
-                            0.48f to Color.Transparent,
-                            0.66f to fadeBottomColor.copy(alpha = 0.44f),
-                            0.80f to fadeBottomColor.copy(alpha = 0.84f),
-                            0.93f to fadeBottomColor.copy(alpha = 0.97f),
-                            1.00f to fadeBottomColor
+        // Fallback bottom fade only when no frosted glass backdrop is rendered beneath
+        if (!useAlphaMaskForGlass) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.00f to Color.Transparent,
+                                0.52f to Color.Transparent,
+                                0.70f to fadeBottomColor.copy(alpha = 0.44f),
+                                0.84f to fadeBottomColor.copy(alpha = 0.84f),
+                                0.95f to fadeBottomColor.copy(alpha = 0.97f),
+                                1.00f to fadeBottomColor
+                            )
                         )
                     )
-                )
-        )
+            )
+        }
     }
 }
 

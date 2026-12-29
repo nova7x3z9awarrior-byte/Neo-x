@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.util.LruCache
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.net.toUri
 import coil.ImageLoader
@@ -45,6 +47,7 @@ object TrackArtworkLoader {
     private var cachedLoader: ImageLoader? = null
     private val missingArtworkCache = LruCache<String, Boolean>(192)
     private val ambientPaletteCache = LruCache<String, ArtworkAmbientPalette>(64)
+    private val blurredBackdropCache = LruCache<String, ImageBitmap>(12)
     private val firstArtworkCache = LruCache<String, String>(256)
 
     internal fun isKnownMissing(uriKey: String): Boolean = synchronized(missingArtworkCache) {
@@ -76,6 +79,9 @@ object TrackArtworkLoader {
         }
         synchronized(ambientPaletteCache) {
             ambientPaletteCache.evictAll()
+        }
+        synchronized(blurredBackdropCache) {
+            blurredBackdropCache.evictAll()
         }
         synchronized(firstArtworkCache) {
             firstArtworkCache.evictAll()
@@ -130,6 +136,45 @@ object TrackArtworkLoader {
                 tiny.recycle()
                 putCachedPalette(key, palette)
                 palette
+            } catch (_: Throwable) {
+                null
+            }
+        }
+    }
+
+    suspend fun extractBlurredBackdrop(
+        context: Context,
+        trackUri: String?
+    ): ImageBitmap? {
+        val key = trackUri?.takeIf { it.isNotBlank() } ?: return null
+        synchronized(blurredBackdropCache) {
+            blurredBackdropCache.get(key)?.let { return it }
+        }
+        if (isKnownMissing(key)) return null
+
+        val appContext = context.applicationContext
+        return withContext(Dispatchers.IO) {
+            try {
+                val pic = extractEmbeddedPictureBytes(appContext, key) ?: return@withContext null
+                val decoded = decodeDownsampledBitmap(pic, targetMaxPx = 112) ?: return@withContext null
+                val scaled = Bitmap.createScaledBitmap(decoded, 96, 96, true)
+                if (scaled !== decoded) decoded.recycle()
+                val blurred = fastGaussianBlurBitmap(scaled, radius = 13, passes = 3)
+                if (blurred !== scaled) scaled.recycle()
+                // Subtle Apple Music glass saturation boost so cover colors stay luminous through frost
+                val vibrant = Bitmap.createBitmap(blurred.width, blurred.height, Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(vibrant)
+                val satMatrix = android.graphics.ColorMatrix().apply { setSaturation(1.26f) }
+                val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    colorFilter = android.graphics.ColorMatrixColorFilter(satMatrix)
+                }
+                canvas.drawBitmap(blurred, 0f, 0f, paint)
+                blurred.recycle()
+                val img = vibrant.asImageBitmap()
+                synchronized(blurredBackdropCache) {
+                    blurredBackdropCache.put(key, img)
+                }
+                img
             } catch (_: Throwable) {
                 null
             }
@@ -517,6 +562,61 @@ object TrackArtworkLoader {
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+    }
+
+    private fun fastGaussianBlurBitmap(src: Bitmap, radius: Int, passes: Int): Bitmap {
+        val w = src.width
+        val h = src.height
+        if (w <= 2 || h <= 2 || radius < 1) return src
+        var pixels = IntArray(w * h)
+        var tmp = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        val div = radius * 2 + 1
+
+        repeat(passes) {
+            // Horizontal pass
+            for (y in 0 until h) {
+                val rowOff = y * w
+                var sumR = 0; var sumG = 0; var sumB = 0
+                for (dx in -radius..radius) {
+                    val c = pixels[rowOff + dx.coerceIn(0, w - 1)]
+                    sumR += (c shr 16) and 0xFF
+                    sumG += (c shr 8) and 0xFF
+                    sumB += c and 0xFF
+                }
+                for (x in 0 until w) {
+                    tmp[rowOff + x] = (0xFF shl 24) or ((sumR / div) shl 16) or ((sumG / div) shl 8) or (sumB / div)
+                    val outIdx = rowOff + (x - radius).coerceIn(0, w - 1)
+                    val inIdx = rowOff + (x + radius + 1).coerceIn(0, w - 1)
+                    val cOut = pixels[outIdx]
+                    val cIn = pixels[inIdx]
+                    sumR += ((cIn shr 16) and 0xFF) - ((cOut shr 16) and 0xFF)
+                    sumG += ((cIn shr 8) and 0xFF) - ((cOut shr 8) and 0xFF)
+                    sumB += (cIn and 0xFF) - (cOut and 0xFF)
+                }
+            }
+            // Vertical pass
+            for (x in 0 until w) {
+                var sumR = 0; var sumG = 0; var sumB = 0
+                for (dy in -radius..radius) {
+                    val c = tmp[dy.coerceIn(0, h - 1) * w + x]
+                    sumR += (c shr 16) and 0xFF
+                    sumG += (c shr 8) and 0xFF
+                    sumB += c and 0xFF
+                }
+                for (y in 0 until h) {
+                    pixels[y * w + x] = (0xFF shl 24) or ((sumR / div) shl 16) or ((sumG / div) shl 8) or (sumB / div)
+                    val outIdx = (y - radius).coerceIn(0, h - 1) * w + x
+                    val inIdx = (y + radius + 1).coerceIn(0, h - 1) * w + x
+                    val cOut = tmp[outIdx]
+                    val cIn = tmp[inIdx]
+                    sumR += ((cIn shr 16) and 0xFF) - ((cOut shr 16) and 0xFF)
+                    sumG += ((cIn shr 8) and 0xFF) - ((cOut shr 8) and 0xFF)
+                    sumB += (cIn and 0xFF) - (cOut and 0xFF)
+                }
+            }
+        }
+        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
