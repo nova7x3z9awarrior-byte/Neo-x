@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -24,9 +25,11 @@ import com.example.player.VideoOrientationMode
 import com.example.ui.theme.AccentPreset
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONObject
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -256,7 +259,15 @@ class PlayerPreferencesRepository(private val context: Context) {
         val SHOW_ME_MUSIC_LISTENING_TIME = booleanPreferencesKey("show_me_music_listening_time")
     }
 
-    val settingsFlow: Flow<PlayerSettings> = context.dataStore.data.map { prefs ->
+    val settingsFlow: Flow<PlayerSettings> = context.dataStore.data
+        .catch { e ->
+            if (e is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw e
+            }
+        }
+        .map { prefs ->
         val sizePref = prefs[Keys.FOLDER_VIEW_SIZE]
             ?.let { runCatching { FolderViewSize.valueOf(it) }.getOrNull() }
             ?: FolderViewSize.LIST

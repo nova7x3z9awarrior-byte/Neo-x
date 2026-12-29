@@ -194,7 +194,7 @@ class MainActivity : FragmentActivity() {
             navigationBarStyle = SystemBarStyle.auto(Color.Transparent.toArgb(), Color.Transparent.toArgb())
         )
         handleIncomingIntent(intent)
-        com.example.player.KinoXMpvView.prewarmAssets(applicationContext)
+        runCatching { com.example.player.KinoXMpvView.prewarmAssets(applicationContext) }
 
         setContent {
             val context = LocalContext.current
@@ -227,9 +227,15 @@ class MainActivity : FragmentActivity() {
                     musicViewModel.setSpeedChangerEnabled(settings.musicSpeedChangerEnabled)
                 }
             }
-            LaunchedEffect(isSettingsLoaded, settings.musicPlayOverOtherMedia) {
+            LaunchedEffect(isSettingsLoaded, settings.musicPlayOverOtherMedia, musicEverOpened) {
                 if (isSettingsLoaded) {
-                    musicViewModel.setIgnoreAudioFocus(settings.musicPlayOverOtherMedia)
+                    if (musicEverOpened) {
+                        musicViewModel.setIgnoreAudioFocus(settings.musicPlayOverOtherMedia)
+                    } else {
+                        com.example.music.audio.DspEngineController.updateIgnoreAudioFocus(
+                            settings.musicPlayOverOtherMedia
+                        )
+                    }
                 }
             }
             var prevMusicPlaying by remember { mutableStateOf(false) }
@@ -468,7 +474,7 @@ class MainActivity : FragmentActivity() {
                     .allowHardware(false)
                     .memoryCache {
                         MemoryCache.Builder(context.applicationContext)
-                            .maxSizePercent(0.22)
+                            .maxSizePercent(0.15)
                             .build()
                     }
                     .diskCache {
@@ -1269,10 +1275,14 @@ private fun MainShell(
         if (settings.showMusicTab) musicViewModelProvider() else null
     }
     val musicBarState = musicBarVm?.uiState?.collectAsStateWithLifecycle()?.value
-    val musicSettingsRepo = remember(context) {
-        com.example.music.data.AppSettingsRepository.getInstance(context)
+    val dailyMusicMinutesFlow = remember(context, settings.showMeMusicListeningTime) {
+        if (settings.showMeMusicListeningTime) {
+            com.example.music.data.AppSettingsRepository.getInstance(context).dailyMusicMinutesFlow
+        } else {
+            kotlinx.coroutines.flow.flowOf(emptyMap())
+        }
     }
-    val dailyMusicMinutes by musicSettingsRepo.dailyMusicMinutesFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val dailyMusicMinutes by dailyMusicMinutesFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
     LaunchedEffect(musicBarVm, settings.musicCrossfadeSeconds) {
         musicBarVm?.setCrossfadeSeconds(settings.musicCrossfadeSeconds)
     }

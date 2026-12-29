@@ -68,6 +68,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
@@ -436,32 +437,40 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     init {
         viewModelScope.launch {
-            repo.ensureCleanDspDefaultsOnce()
-            val initial = repo.preferencesFlow.first()
+            runCatching { repo.ensureCleanDspDefaultsOnce() }
+            val initial = try {
+                repo.preferencesFlow.first()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                AppPreferences()
+            }
             latestPrefs = initial
             initialPrefsLoaded = true
             isCustomQueue = initial.lastCustomQueue
             latestTrackPresets.clear()
             latestTrackPresets.putAll(initial.trackPresets)
 
-            DspEngineController.hasInitializedFromPrefs = true
-            DspEngineController.updateQualityMode(initial.dspQualityMode)
-            DspEngineController.updatePreserveFormants(initial.preserveFormants)
-            DspEngineController.updateTempoAndPitch(initial.globalTempoPercent, initial.globalPitchSemitones)
-            DspEngineController.updateReverb(
-                enabled = initial.globalReverbEnabled,
-                preset = initial.globalReverbPreset,
-                wetMix = initial.globalReverbWetMix,
-                dryMix = initial.globalReverbDryMix,
-                roomSize = initial.globalReverbRoomSize
-            )
-            DspEngineController.updateEqualizer(initial.equalizer)
-            DspEngineController.updateBackgroundPlaybackEnabled(initial.backgroundPlaybackEnabled)
-            DspEngineController.updatePauseOnHeadsetUnplug(initial.pauseOnHeadsetUnplug)
-            DspEngineController.updateIgnoreAudioFocus(initial.ignoreAudioFocus)
-            DspEngineController.updateCrossfadeSeconds(initial.crossfadeSeconds)
+            runCatching {
+                DspEngineController.hasInitializedFromPrefs = true
+                DspEngineController.updateQualityMode(initial.dspQualityMode)
+                DspEngineController.updatePreserveFormants(initial.preserveFormants)
+                DspEngineController.updateTempoAndPitch(initial.globalTempoPercent, initial.globalPitchSemitones)
+                DspEngineController.updateReverb(
+                    enabled = initial.globalReverbEnabled,
+                    preset = initial.globalReverbPreset,
+                    wetMix = initial.globalReverbWetMix,
+                    dryMix = initial.globalReverbDryMix,
+                    roomSize = initial.globalReverbRoomSize
+                )
+                DspEngineController.updateEqualizer(initial.equalizer)
+                DspEngineController.updateBackgroundPlaybackEnabled(initial.backgroundPlaybackEnabled)
+                DspEngineController.updatePauseOnHeadsetUnplug(initial.pauseOnHeadsetUnplug)
+                DspEngineController.updateIgnoreAudioFocus(initial.ignoreAudioFocus)
+                DspEngineController.updateCrossfadeSeconds(initial.crossfadeSeconds)
+            }
 
-            val initialPermission = checkAudioPermissionGranted()
+            val initialPermission = runCatching { checkAudioPermissionGranted() }.getOrDefault(false)
             _uiState.update {
                 it.copy(
                     hasAudioPermission = initialPermission,
@@ -508,70 +517,94 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                         .firstOrNull { it.isFavorites }?.trackIds?.toSet().orEmpty()
                 )
             }
-            updateMediaStoreObserver()
-            val seededDemo = seedDemoTrackOnceIfNeeded()
-            if (seededDemo) {
-                latestPrefs = repo.preferencesFlow.first()
+            runCatching { updateMediaStoreObserver() }
+            try {
+                val seededDemo = seedDemoTrackOnceIfNeeded()
+                if (seededDemo) {
+                    latestPrefs = repo.preferencesFlow.first()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
             }
-            exportedTracksCache = scanner.scanAppExports()
+            try {
+                exportedTracksCache = scanner.scanAppExports()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+            }
             if (initialPermission) {
-                deviceTracksCache = repo.loadCachedDeviceTracks()
-            }
-            rebuildAllTracksListSuspend()
-            refreshLibrary(
-                hasPermission = initialPermission,
-                showScanBar = initialPermission && deviceTracksCache.isEmpty()
-            )
-
-            repo.preferencesFlow.collect { prefs ->
-                val minDurChanged = prefs.minTrackDurationSec != latestPrefs.minTrackDurationSec
-                val musicOnlyChanged = prefs.musicFilesOnly != latestPrefs.musicFilesOnly
-                val autoDetectChanged = prefs.autoDetectNewSongs != latestPrefs.autoDetectNewSongs
-                val libraryAffectingChanged =
-                    prefs.sortOrder != latestPrefs.sortOrder ||
-                        prefs.hiddenTrackIds != latestPrefs.hiddenTrackIds ||
-                        prefs.importedTracks != latestPrefs.importedTracks
-                latestPrefs = prefs
-                DspEngineController.updateBackgroundPlaybackEnabled(prefs.backgroundPlaybackEnabled)
-                DspEngineController.updatePauseOnHeadsetUnplug(prefs.pauseOnHeadsetUnplug)
-                DspEngineController.updateIgnoreAudioFocus(prefs.ignoreAudioFocus)
-                DspEngineController.updateCrossfadeSeconds(prefs.crossfadeSeconds)
-
-                _uiState.update {
-                    it.copy(
-                        sliderThicknessDp = prefs.sliderThicknessDp,
-                        dspQualityMode = prefs.dspQualityMode,
-                        preserveFormants = prefs.preserveFormants,
-                        rememberPerTrackEffects = prefs.rememberPerTrackEffects,
-                        linkTempoAndPitch = prefs.linkTempoAndPitch,
-                        seekStepSeconds = prefs.seekStepSeconds,
-                        pitchStepSemitones = prefs.pitchStepSemitones,
-                        backgroundPlaybackEnabled = prefs.backgroundPlaybackEnabled,
-                        pauseOnHeadsetUnplug = prefs.pauseOnHeadsetUnplug,
-                        ignoreAudioFocus = prefs.ignoreAudioFocus,
-                        autoDetectNewSongs = prefs.autoDetectNewSongs,
-                        musicFilesOnly = prefs.musicFilesOnly,
-                        minTrackDurationSec = prefs.minTrackDurationSec,
-                        sortOrder = prefs.sortOrder,
-                        accentTheme = prefs.accentTheme,
-                        customMixPresets = prefs.customMixPresets,
-                        crossfadeSeconds = prefs.crossfadeSeconds,
-                        trackPlayStats = prefs.trackPlayStats,
-                        dailyMusicMinutes = prefs.dailyMusicMinutes,
-                        playlists = ensureFavoritesPlaylist(prefs.playlists),
-                        favoriteTrackIds = ensureFavoritesPlaylist(prefs.playlists)
-                            .firstOrNull { it.isFavorites }?.trackIds?.toSet().orEmpty()
-                    )
-                }
-                if (autoDetectChanged) {
-                    updateMediaStoreObserver()
-                }
-                if ((minDurChanged || musicOnlyChanged) && _uiState.value.hasAudioPermission) {
-                    refreshLibrary(hasPermission = true, showScanBar = false)
-                } else if (libraryAffectingChanged) {
-                    rebuildAllTracksList()
+                try {
+                    deviceTracksCache = repo.loadCachedDeviceTracks()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
                 }
             }
+            try {
+                rebuildAllTracksListSuspend()
+                refreshLibrary(
+                    hasPermission = initialPermission,
+                    showScanBar = initialPermission && deviceTracksCache.isEmpty()
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+            }
+
+            repo.preferencesFlow
+                .catch { /* keep existing UI state if DataStore emits an I/O error */ }
+                .collect { prefs ->
+                    val minDurChanged = prefs.minTrackDurationSec != latestPrefs.minTrackDurationSec
+                    val musicOnlyChanged = prefs.musicFilesOnly != latestPrefs.musicFilesOnly
+                    val autoDetectChanged = prefs.autoDetectNewSongs != latestPrefs.autoDetectNewSongs
+                    val libraryAffectingChanged =
+                        prefs.sortOrder != latestPrefs.sortOrder ||
+                            prefs.hiddenTrackIds != latestPrefs.hiddenTrackIds ||
+                            prefs.importedTracks != latestPrefs.importedTracks
+                    latestPrefs = prefs
+                    runCatching {
+                        DspEngineController.updateBackgroundPlaybackEnabled(prefs.backgroundPlaybackEnabled)
+                        DspEngineController.updatePauseOnHeadsetUnplug(prefs.pauseOnHeadsetUnplug)
+                        DspEngineController.updateIgnoreAudioFocus(prefs.ignoreAudioFocus)
+                        DspEngineController.updateCrossfadeSeconds(prefs.crossfadeSeconds)
+                    }
+
+                    _uiState.update {
+                        it.copy(
+                            sliderThicknessDp = prefs.sliderThicknessDp,
+                            dspQualityMode = prefs.dspQualityMode,
+                            preserveFormants = prefs.preserveFormants,
+                            rememberPerTrackEffects = prefs.rememberPerTrackEffects,
+                            linkTempoAndPitch = prefs.linkTempoAndPitch,
+                            seekStepSeconds = prefs.seekStepSeconds,
+                            pitchStepSemitones = prefs.pitchStepSemitones,
+                            backgroundPlaybackEnabled = prefs.backgroundPlaybackEnabled,
+                            pauseOnHeadsetUnplug = prefs.pauseOnHeadsetUnplug,
+                            ignoreAudioFocus = prefs.ignoreAudioFocus,
+                            autoDetectNewSongs = prefs.autoDetectNewSongs,
+                            musicFilesOnly = prefs.musicFilesOnly,
+                            minTrackDurationSec = prefs.minTrackDurationSec,
+                            sortOrder = prefs.sortOrder,
+                            accentTheme = prefs.accentTheme,
+                            customMixPresets = prefs.customMixPresets,
+                            crossfadeSeconds = prefs.crossfadeSeconds,
+                            trackPlayStats = prefs.trackPlayStats,
+                            dailyMusicMinutes = prefs.dailyMusicMinutes,
+                            playlists = ensureFavoritesPlaylist(prefs.playlists),
+                            favoriteTrackIds = ensureFavoritesPlaylist(prefs.playlists)
+                                .firstOrNull { it.isFavorites }?.trackIds?.toSet().orEmpty()
+                        )
+                    }
+                    if (autoDetectChanged) {
+                        runCatching { updateMediaStoreObserver() }
+                    }
+                    if ((minDurChanged || musicOnlyChanged) && _uiState.value.hasAudioPermission) {
+                        runCatching { refreshLibrary(hasPermission = true, showScanBar = false) }
+                    } else if (libraryAffectingChanged) {
+                        runCatching { rebuildAllTracksList() }
+                    }
+                }
         }
         viewModelScope.launch {
             DspEngineController.sleepTimerRemainingSec.collect { rem ->
@@ -783,8 +816,12 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun connectMediaController() {
         val context = getApplication<Application>()
-        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
+        val future = try {
+            val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+            MediaController.Builder(context, token).buildAsync()
+        } catch (_: Throwable) {
+            return
+        }
         controllerFuture = future
         future.addListener({
             try {

@@ -17,6 +17,7 @@ import com.example.music.audio.ReverbPreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -186,6 +187,7 @@ class AppSettingsRepository(context: Context) {
     }
 
     val dailyMusicMinutesFlow: Flow<Map<String, Int>> = context.dataStore.data
+        .catch { emit(androidx.datastore.preferences.core.emptyPreferences()) }
         .map { prefs -> decodeIntMap(prefs[Keys.MUSIC_TIME_JSON]) }
 
     suspend fun setSliderThickness(dp: Float) {
