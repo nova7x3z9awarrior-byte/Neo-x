@@ -141,6 +141,7 @@ import com.example.music.data.TrackLyrics
 import com.example.music.ui.MusicPlayerUiState
 import com.example.music.ui.components.AudioSeekbar
 import com.example.music.ui.components.CenterOriginSleekSlider
+import com.example.music.ui.components.PlayerGlassBackdrops
 import com.example.music.ui.components.ReverbSquareSwitch
 import com.example.music.ui.components.SharpIconButton
 import com.example.music.ui.components.TrackArtworkBox
@@ -513,12 +514,12 @@ fun FullPlayerScreen(
     var reverbDrawerExpanded by remember { mutableStateOf(false) }
     var headerDragDy by remember { mutableFloatStateOf(0f) }
 
-    // Blurred multi-color glass backdrop extracted from the active track's embedded artwork
-    var blurredBackdrop by remember { mutableStateOf<ImageBitmap?>(null) }
+    // Dual-stage frosted glass backdrop extracted from the active track's embedded artwork
+    var glassBackdrops by remember { mutableStateOf<PlayerGlassBackdrops?>(null) }
     var resolvedArtUri by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(state.currentTrack?.uri) {
         val uri = state.currentTrack?.uri
-        blurredBackdrop = TrackArtworkLoader.extractBlurredBackdrop(context, uri)
+        glassBackdrops = TrackArtworkLoader.extractPlayerGlassBackdrops(context, uri)
         resolvedArtUri = uri
     }
 
@@ -569,7 +570,7 @@ fun FullPlayerScreen(
         else -> 0
     }
     val currentUri = state.currentTrack?.uri
-    val showNoArtworkNote = currentUri.isNullOrBlank() || (resolvedArtUri == currentUri && blurredBackdrop == null)
+    val showNoArtworkNote = currentUri.isNullOrBlank() || (resolvedArtUri == currentUri && glassBackdrops == null)
 
     BoxWithConstraints(
         modifier = modifier
@@ -588,10 +589,10 @@ fun FullPlayerScreen(
                 indication = null
             ) {}
     ) {
-        // Controls sit lower in our player, so keep upper artwork region at ~56% to clear the title cleanly
-        val artworkRegionHeight = (maxHeight * 0.56f).coerceIn(205.dp, 510.dp)
+        // Tall fade runway (~65%) ensures crisp center stays high while S-curve blur reaches 0% well above the title
+        val artworkRegionHeight = (maxHeight * 0.65f).coerceIn(230.dp, 580.dp)
 
-        // Stage 0 only: BitChord-inspired frosted glass blur + crisp upper artwork.
+        // Stage 0 only: full-screen heavy frosted glass backdrop + seamless progressive upper artwork.
         // Hidden cleanly when Speed & FX or Lyrics stage is open so no artwork or note icon shows behind toggles.
         AnimatedVisibility(
             visible = stageMode == 0,
@@ -599,33 +600,33 @@ fun FullPlayerScreen(
             exit = fadeOut(tween(200))
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                val activeBackdrop = blurredBackdrop
-                if (activeBackdrop != null) {
-                    val glassModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val activeGlass = glassBackdrops
+                if (activeGlass != null) {
+                    val heavyGlassModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                scaleX = 1.28f
-                                scaleY = 1.28f
+                                scaleX = 1.32f
+                                scaleY = 1.32f
                             }
-                            .blur(28.dp, BlurredEdgeTreatment.Unbounded)
+                            .blur(44.dp, BlurredEdgeTreatment.Unbounded)
                     } else {
                         Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                scaleX = 1.28f
-                                scaleY = 1.28f
+                                scaleX = 1.32f
+                                scaleY = 1.32f
                             }
                     }
 
                     Image(
-                        bitmap = activeBackdrop,
+                        bitmap = activeGlass.heavy,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = glassModifier
+                        modifier = heavyGlassModifier
                     )
 
-                    // Luminous Apple Music / BitChord frosted tint keeping blurred cover colors vibrant
+                    // Luminous Apple Music / BitChord frosted veil keeping blurred cover colors vibrant
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -633,9 +634,9 @@ fun FullPlayerScreen(
                                 Brush.verticalGradient(
                                     colorStops = arrayOf(
                                         0.00f to Color.Transparent,
-                                        0.38f to Color(0xFF0A0B0E).copy(alpha = 0.12f),
-                                        0.56f to Color(0xFF0A0B0E).copy(alpha = 0.22f),
-                                        0.78f to Color(0xFF0A0B0E).copy(alpha = 0.28f),
+                                        0.36f to Color(0xFF0A0B0E).copy(alpha = 0.12f),
+                                        0.56f to Color(0xFF0A0B0E).copy(alpha = 0.24f),
+                                        0.78f to Color(0xFF0A0B0E).copy(alpha = 0.30f),
                                         1.00f to Color(0xFF0A0B0E).copy(alpha = 0.36f)
                                     )
                                 )
@@ -645,9 +646,9 @@ fun FullPlayerScreen(
 
                 FullBleedPlayerArtwork(
                     trackUri = currentUri,
+                    mediumBlurredArtwork = activeGlass?.medium,
                     fadeBottomColor = midDark,
                     hasArtworkFallbackTint = sheetDark,
-                    useAlphaMaskForGlass = activeBackdrop != null,
                     showNoArtworkNote = showNoArtworkNote,
                     modifier = Modifier
                         .fillMaxWidth()

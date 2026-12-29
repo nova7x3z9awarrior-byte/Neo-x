@@ -42,12 +42,22 @@ data class ArtworkAmbientPalette(
     val bottomColor: Color
 )
 
+/**
+ * Dual-density blurred artwork pair derived from the track's own cover art:
+ * - [medium]: aspect-preserving soft blur for seamless sharp-to-glass transition
+ * - [heavy]: deep luminous liquid frosted glass backdrop filling the entire player
+ */
+data class PlayerGlassBackdrops(
+    val medium: ImageBitmap,
+    val heavy: ImageBitmap
+)
+
 object TrackArtworkLoader {
     @Volatile
     private var cachedLoader: ImageLoader? = null
     private val missingArtworkCache = LruCache<String, Boolean>(192)
     private val ambientPaletteCache = LruCache<String, ArtworkAmbientPalette>(64)
-    private val blurredBackdropCache = LruCache<String, ImageBitmap>(12)
+    private val blurredBackdropCache = LruCache<String, PlayerGlassBackdrops>(12)
     private val firstArtworkCache = LruCache<String, String>(256)
 
     internal fun isKnownMissing(uriKey: String): Boolean = synchronized(missingArtworkCache) {
@@ -142,10 +152,10 @@ object TrackArtworkLoader {
         }
     }
 
-    suspend fun extractBlurredBackdrop(
+    suspend fun extractPlayerGlassBackdrops(
         context: Context,
         trackUri: String?
-    ): ImageBitmap? {
+    ): PlayerGlassBackdrops? {
         val key = trackUri?.takeIf { it.isNotBlank() } ?: return null
         synchronized(blurredBackdropCache) {
             blurredBackdropCache.get(key)?.let { return it }
@@ -156,25 +166,44 @@ object TrackArtworkLoader {
         return withContext(Dispatchers.IO) {
             try {
                 val pic = extractEmbeddedPictureBytes(appContext, key) ?: return@withContext null
-                val decoded = decodeDownsampledBitmap(pic, targetMaxPx = 112) ?: return@withContext null
-                val scaled = Bitmap.createScaledBitmap(decoded, 96, 96, true)
-                if (scaled !== decoded) decoded.recycle()
-                val blurred = fastGaussianBlurBitmap(scaled, radius = 13, passes = 3)
-                if (blurred !== scaled) scaled.recycle()
-                // Subtle Apple Music glass saturation boost so cover colors stay luminous through frost
-                val vibrant = Bitmap.createBitmap(blurred.width, blurred.height, Bitmap.Config.ARGB_8888)
-                val canvas = android.graphics.Canvas(vibrant)
-                val satMatrix = android.graphics.ColorMatrix().apply { setSaturation(1.26f) }
+                val decoded = decodeDownsampledBitmap(pic, targetMaxPx = 220) ?: return@withContext null
+
+                // 1. Medium blur preserving exact artwork aspect ratio for zero-shift progressive edge fade
+                val medMax = 168f
+                val medScale = (medMax / max(decoded.width, decoded.height).coerceAtLeast(1)).coerceAtMost(1f)
+                val medW = (decoded.width * medScale).toInt().coerceAtLeast(24)
+                val medH = (decoded.height * medScale).toInt().coerceAtLeast(24)
+                val medScaled = Bitmap.createScaledBitmap(decoded, medW, medH, true)
+                val medBlurred = fastGaussianBlurBitmap(medScaled, radius = 14, passes = 3)
+                if (medBlurred !== medScaled) medScaled.recycle()
+
+                // 2. Ultra-heavy liquid frosted glass for full-screen lower & ambient backdrop
+                val hvyMax = 68f
+                val hvyScale = (hvyMax / max(decoded.width, decoded.height).coerceAtLeast(1)).coerceAtMost(1f)
+                val hvyW = (decoded.width * hvyScale).toInt().coerceAtLeast(18)
+                val hvyH = (decoded.height * hvyScale).toInt().coerceAtLeast(18)
+                val hvyScaled = Bitmap.createScaledBitmap(decoded, hvyW, hvyH, true)
+                decoded.recycle()
+                val hvyBlurred = fastGaussianBlurBitmap(hvyScaled, radius = 18, passes = 4)
+                if (hvyBlurred !== hvyScaled) hvyScaled.recycle()
+
+                val vibrantHeavy = Bitmap.createBitmap(hvyBlurred.width, hvyBlurred.height, Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(vibrantHeavy)
+                val satMatrix = android.graphics.ColorMatrix().apply { setSaturation(1.28f) }
                 val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                     colorFilter = android.graphics.ColorMatrixColorFilter(satMatrix)
                 }
-                canvas.drawBitmap(blurred, 0f, 0f, paint)
-                blurred.recycle()
-                val img = vibrant.asImageBitmap()
+                canvas.drawBitmap(hvyBlurred, 0f, 0f, paint)
+                hvyBlurred.recycle()
+
+                val pair = PlayerGlassBackdrops(
+                    medium = medBlurred.asImageBitmap(),
+                    heavy = vibrantHeavy.asImageBitmap()
+                )
                 synchronized(blurredBackdropCache) {
-                    blurredBackdropCache.put(key, img)
+                    blurredBackdropCache.put(key, pair)
                 }
-                img
+                pair
             } catch (_: Throwable) {
                 null
             }
