@@ -297,8 +297,6 @@ fun AudioSeekbar(
     val currentOnPreview by rememberUpdatedState(onSeekPreview)
     val currentOnCommit by rememberUpdatedState(onSeekCommit)
     val currentOnCancel by rememberUpdatedState(onSeekCancel)
-    val palette = NexaTheme.colors
-    val accent = LocalAppAccent.current
 
     val displayed = if (isDragging) dragFraction else progress.coerceIn(0f, 1f)
     val trackHeightDp by animateDpAsState(
@@ -359,7 +357,7 @@ fun AudioSeekbar(
 
             if (fillWidth > 0f) {
                 drawRoundRect(
-                    color = accent.primary,
+                    color = Color.White,
                     topLeft = Offset(0f, cy - h / 2f),
                     size = Size(fillWidth.coerceAtLeast(h.coerceAtMost(size.width)), h),
                     cornerRadius = corner

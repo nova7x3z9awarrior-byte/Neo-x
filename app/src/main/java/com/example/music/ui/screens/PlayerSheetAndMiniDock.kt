@@ -39,6 +39,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,6 +49,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -64,26 +67,9 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Equalizer
-import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.FastRewind
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -104,6 +90,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
@@ -146,7 +133,6 @@ import com.example.music.ui.components.ReverbSquareSwitch
 import com.example.music.ui.components.SharpIconButton
 import com.example.music.ui.components.TrackArtworkBox
 import com.example.music.ui.components.TrackArtworkLoader
-import com.example.music.ui.components.TransportShuffleOffIcon
 import com.example.music.ui.components.UnipolarSleekSlider
 import com.example.music.ui.components.premiumClickable
 import com.example.music.ui.theme.BorderSheet
@@ -454,7 +440,6 @@ private fun MiniProgressStrip(progressFlow: StateFlow<PlaybackProgress>) {
 fun FullPlayerScreen(
     state: MusicPlayerUiState,
     progressFlow: StateFlow<PlaybackProgress>,
-    onCollapseClick: () -> Unit,
     onHeaderDragDownDelta: (Float) -> Unit,
     onHeaderDragDownEnd: (Boolean) -> Unit,
     onLoadAudioClick: () -> Unit,
@@ -490,8 +475,6 @@ fun FullPlayerScreen(
     onCycleRepeat: () -> Unit,
     onPreviousTrack: () -> Unit,
     onNextTrack: () -> Unit,
-    onRewindStep: () -> Unit,
-    onForwardStep: () -> Unit,
     onToggleShuffle: () -> Unit,
     isCurrentFavorite: Boolean = false,
     onToggleFavoriteCurrent: () -> Unit = {},
@@ -560,7 +543,9 @@ fun FullPlayerScreen(
     val isSleepEndOfTrack = state.sleepTimerSelectedMinutes == DspEngineController.SLEEP_TIMER_END_OF_TRACK
     val sleepActive = isSleepEndOfTrack || state.sleepTimerRemainingSec > 0
     val dismissDragPx = with(LocalDensity.current) { 56.dp.toPx() }
-    val presetControlBg = Color.White.copy(alpha = 0.10f)
+    val presetControlBg = Color.White.copy(alpha = 0.14f)
+    val softWhitePillBg = Color.White.copy(alpha = 0.88f)
+    val darkOnWhitePill = Color(0xFF141518)
     val whitePrimary = Color.White
     val whiteSecondary = Color.White.copy(alpha = 0.72f)
 
@@ -589,55 +574,173 @@ fun FullPlayerScreen(
                 indication = null
             ) {}
     ) {
-        // Tall fade runway (~65%) ensures crisp center stays high while S-curve blur reaches 0% well above the title
-        val artworkRegionHeight = (maxHeight * 0.65f).coerceIn(230.dp, 580.dp)
+        val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val aspectRatio = glassBackdrops?.aspectRatio ?: 1f
+        val heroBottomLimit = (maxHeight * 0.56f).coerceIn(220.dp, 520.dp)
+        val headerClearance = statusBarTop + 36.dp
+        val dragHandleTop = statusBarTop + 8.dp
+        val naturalFullWidthHeight = maxWidth / aspectRatio
 
-        // Stage 0 only: full-screen heavy frosted glass backdrop + seamless progressive upper artwork.
+        val isWideLandscape = aspectRatio > 1.18f
+        val isUltraTall = aspectRatio < 0.68f
+
+        // Shape-aware hero framing:
+        // - Square & moderate portrait covers keep full-bleed edge-to-edge width from the top edge
+        // - Ultra-tall posters start at the drag handle line above "Now Playing" so the full image fits cleanly
+        // - Wide landscape (16:9) thumbnails show full width with zero side cropping, melted top & bottom
+        val artworkTop = when {
+            isWideLandscape -> {
+                val band = (heroBottomLimit - headerClearance).coerceAtLeast(naturalFullWidthHeight)
+                headerClearance + ((band - naturalFullWidthHeight) * 0.40f).coerceAtLeast(0.dp)
+            }
+            isUltraTall -> dragHandleTop
+            else -> 0.dp
+        }
+        val artworkHeight = when {
+            isWideLandscape -> naturalFullWidthHeight.coerceAtMost((heroBottomLimit - headerClearance).coerceAtLeast(160.dp))
+            isUltraTall -> (heroBottomLimit - dragHandleTop).coerceAtLeast(220.dp)
+            else -> naturalFullWidthHeight.coerceIn(240.dp, heroBottomLimit)
+        }
+        val artworkContentScale = if (isUltraTall) ContentScale.Fit else ContentScale.Crop
+        val artworkAlignment = if (isUltraTall) Alignment.Center else Alignment.TopCenter
+        val mirrorOverlap = 72.dp
+        val lowerMirrorTop = (artworkTop + artworkHeight * 0.66f).coerceAtLeast(0.dp)
+        val lowerMirrorHeight = (maxHeight - lowerMirrorTop).coerceAtLeast(140.dp)
+        val topMirrorHeight = (artworkTop + mirrorOverlap).coerceAtMost(maxHeight)
+        val artworkWidth = if (isUltraTall) {
+            (artworkHeight * aspectRatio).coerceIn(160.dp, maxWidth)
+        } else {
+            maxWidth
+        }
+        val extraScrim = glassBackdrops?.extraScrimAlpha ?: 0f
+
+        // Stage 0 only: BitChord-style vertically mirrored luminous liquid glass + shape-aware hero artwork.
         // Hidden cleanly when Speed & FX or Lyrics stage is open so no artwork or note icon shows behind toggles.
         AnimatedVisibility(
             visible = stageMode == 0,
             enter = fadeIn(tween(240)),
             exit = fadeOut(tween(200))
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+            ) {
                 val activeGlass = glassBackdrops
                 if (activeGlass != null) {
-                    val heavyGlassModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    // 1. Deep full-screen ambient base so zero dark gap ever appears during transitions
+                    val ambientModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                scaleX = 1.32f
-                                scaleY = 1.32f
+                                scaleX = 1.18f
+                                scaleY = 1.18f
                             }
-                            .blur(44.dp, BlurredEdgeTreatment.Unbounded)
+                            .blur(36.dp, BlurredEdgeTreatment.Unbounded)
                     } else {
                         Modifier
                             .fillMaxSize()
                             .graphicsLayer {
-                                scaleX = 1.32f
-                                scaleY = 1.32f
+                                scaleX = 1.18f
+                                scaleY = 1.18f
                             }
                     }
-
                     Image(
                         bitmap = activeGlass.heavy,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = heavyGlassModifier
+                        modifier = ambientModifier
                     )
 
-                    // Luminous Apple Music / BitChord frosted veil keeping blurred cover colors vibrant
+                    // 2. Top vertically mirrored liquid glass extension (seamless above wide/tall covers)
+                    if (artworkTop > 0.dp) {
+                        val baseTopMirror = Modifier
+                            .fillMaxWidth()
+                            .height(topMirrorHeight)
+                            .align(Alignment.TopCenter)
+                            .graphicsLayer {
+                                scaleX = 1.08f
+                                scaleY = -1.08f
+                                compositingStrategy = CompositingStrategy.Offscreen
+                            }
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0.00f to Color.Transparent,
+                                            0.28f to Color.Black,
+                                            1.00f to Color.Black
+                                        )
+                                    ),
+                                    blendMode = BlendMode.DstIn
+                                )
+                            }
+                        val topMirrorModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            baseTopMirror.blur(22.dp, BlurredEdgeTreatment.Unbounded)
+                        } else {
+                            baseTopMirror
+                        }
+                        Image(
+                            bitmap = activeGlass.heavy,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            alignment = Alignment.Center,
+                            modifier = topMirrorModifier
+                        )
+                    }
+
+                    // 3. Lower vertically mirrored liquid glass reflection continuing seamlessly down to the bottom edge
+                    // Bottom edge of the cover continues behind the title, center behind seekbar/controls, top sky glows at bottom dock
+                    val baseLowerMirror = Modifier
+                        .fillMaxWidth()
+                        .height(lowerMirrorHeight)
+                        .offset(y = lowerMirrorTop)
+                        .align(Alignment.TopCenter)
+                        .graphicsLayer {
+                            scaleX = 1.08f
+                            scaleY = -1.08f
+                            compositingStrategy = CompositingStrategy.Offscreen
+                        }
+                        .drawWithContent {
+                            drawContent()
+                            // Remember scaleY is flipped: bottom of unflipped canvas maps to the top edge under the artwork
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0.00f to Color.Black,
+                                        0.84f to Color.Black,
+                                        1.00f to Color.Transparent
+                                    )
+                                ),
+                                blendMode = BlendMode.DstIn
+                            )
+                        }
+                    val lowerMirrorModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        baseLowerMirror.blur(26.dp, BlurredEdgeTreatment.Unbounded)
+                    } else {
+                        baseLowerMirror
+                    }
+                    Image(
+                        bitmap = activeGlass.heavy,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alignment = Alignment.Center,
+                        modifier = lowerMirrorModifier
+                    )
+
+                    // 4. Luminous adaptive veil — keeps vibrant BitChord colors alive while guaranteeing white text legibility
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
                                     colorStops = arrayOf(
-                                        0.00f to Color.Transparent,
-                                        0.36f to Color(0xFF0A0B0E).copy(alpha = 0.12f),
-                                        0.56f to Color(0xFF0A0B0E).copy(alpha = 0.24f),
-                                        0.78f to Color(0xFF0A0B0E).copy(alpha = 0.30f),
-                                        1.00f to Color(0xFF0A0B0E).copy(alpha = 0.36f)
+                                        0.00f to Color(0xFF0A0B0E).copy(alpha = 0.04f),
+                                        0.38f to Color(0xFF0A0B0E).copy(alpha = 0.02f + extraScrim * 0.45f),
+                                        0.56f to Color(0xFF0A0B0E).copy(alpha = 0.06f + extraScrim * 0.85f),
+                                        0.78f to Color(0xFF0A0B0E).copy(alpha = 0.12f + extraScrim),
+                                        1.00f to Color(0xFF0A0B0E).copy(alpha = 0.18f + extraScrim)
                                     )
                                 )
                             )
@@ -648,11 +751,16 @@ fun FullPlayerScreen(
                     trackUri = currentUri,
                     mediumBlurredArtwork = activeGlass?.medium,
                     fadeBottomColor = midDark,
-                    hasArtworkFallbackTint = sheetDark,
+                    hasArtworkFallbackTint = if (activeGlass != null) Color.Transparent else sheetDark,
                     showNoArtworkNote = showNoArtworkNote,
+                    contentScale = artworkContentScale,
+                    contentAlignment = artworkAlignment,
+                    fadeTopEdge = isWideLandscape || isUltraTall,
+                    fadeSideEdges = isUltraTall,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(artworkRegionHeight)
+                        .width(artworkWidth)
+                        .height(artworkHeight)
+                        .offset(y = artworkTop)
                         .align(Alignment.TopCenter)
                 )
             }
@@ -700,13 +808,9 @@ fun FullPlayerScreen(
                 Spacer(modifier = Modifier.height(6.dp))
                 Box(
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
                         .clip(CircleShape)
                         .background(if (sleepActive) accent.primary.copy(alpha = 0.24f) else Color.Transparent)
                         .testTag("player_header_status_pill")
-                        .premiumClickable(pressScale = 0.94f) {
-                            onOpenSleepTimerDialog()
-                        }
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -901,45 +1005,6 @@ fun FullPlayerScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (speedChangerEnabled) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Box(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("player_speed_badge")
-                                    .premiumClickable(pressScale = 0.95f) {
-                                        val next = !showEffectsPanel
-                                        showEffectsPanel = next
-                                        if (next) showLyricsPanel = false
-                                    },
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(if (effectsActive) accent.primary else presetControlBg)
-                                        .padding(horizontal = 11.dp, vertical = 4.dp)
-                                ) {
-                                    val badgeText = buildString {
-                                        append("${state.tempoPercent.roundToInt()}% · ${formatPitch(state.pitchSemitones)} st")
-                                        if (state.reverbEnabled) append(" · ${state.reverbPreset.label}")
-                                        if (state.equalizer.enabled) append(" · EQ")
-                                    }
-                                    Text(
-                                        text = badgeText,
-                                        style = TextStyle(
-                                            fontFamily = InterFont,
-                                            fontWeight = if (effectsActive) FontWeight.Bold else FontWeight.Medium,
-                                            fontSize = 12.sp,
-                                            color = if (effectsActive) accent.onPrimary else whitePrimary,
-                                            fontFeatureSettings = "tnum"
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
                     }
 
                     Spacer(modifier = Modifier.width(6.dp))
@@ -1003,19 +1068,6 @@ fun FullPlayerScreen(
                                 containerColor = SurfaceMenu,
                                 shape = RoundedCornerShape(16.dp)
                             ) {
-                                DropdownMenuItem(
-                                    text = {
-                                        MenuRowLabel(
-                                            label = "Equalizer",
-                                            badge = if (state.equalizer.enabled) "ON" else null,
-                                            accentColor = accent.primary
-                                        )
-                                    },
-                                    onClick = {
-                                        topMenuExpanded = false
-                                        onOpenEqualizerSheet()
-                                    }
-                                )
                                 DropdownMenuItem(
                                     text = {
                                         MenuRowLabel(
@@ -1205,12 +1257,12 @@ fun FullPlayerScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(if (state.shuffleEnabled) accent.primary.copy(alpha = 0.22f) else Color.Transparent),
+                                .background(if (state.shuffleEnabled) presetControlBg else Color.Transparent),
                             contentAlignment = Alignment.Center
                         ) {
                             PlayerShuffleIcon(
                                 isShuffleOn = state.shuffleEnabled,
-                                color = if (state.shuffleEnabled) accent.primary else whiteSecondary,
+                                color = if (state.shuffleEnabled) whitePrimary else whiteSecondary,
                                 size = 21.dp
                             )
                         }
@@ -1238,18 +1290,24 @@ fun FullPlayerScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(if (state.repeatMode != RepeatModeState.OFF) accent.primary.copy(alpha = 0.22f) else Color.Transparent),
+                                .background(if (state.repeatMode != RepeatModeState.OFF) presetControlBg else Color.Transparent),
                             contentAlignment = Alignment.Center
                         ) {
                             PlayerRepeatIcon(
                                 mode = state.repeatMode,
-                                color = if (state.repeatMode != RepeatModeState.OFF) accent.primary else whiteSecondary,
+                                color = if (state.repeatMode != RepeatModeState.OFF) whitePrimary else whiteSecondary,
                                 size = 21.dp
                             )
                         }
                     }
 
                     if (speedChangerEnabled) {
+                        val effectsPillBg = when {
+                            showEffectsPanel -> softWhitePillBg
+                            effectsActive -> Color.White.copy(alpha = 0.24f)
+                            else -> presetControlBg
+                        }
+                        val effectsPillContent = if (showEffectsPanel) darkOnWhitePill else whitePrimary
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -1260,7 +1318,7 @@ fun FullPlayerScreen(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .clip(CircleShape)
-                                    .background(if (effectsActive) accent.primary else presetControlBg)
+                                    .background(effectsPillBg)
                                     .testTag("effects_toggle_button")
                                     .semantics {
                                         role = Role.Button
@@ -1281,15 +1339,15 @@ fun FullPlayerScreen(
                                     Icon(
                                         imageVector = if (showEffectsPanel) Icons.Rounded.Album else Icons.Rounded.Tune,
                                         contentDescription = null,
-                                        tint = if (effectsActive) accent.onPrimary else whitePrimary,
+                                        tint = effectsPillContent,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Text(
                                         text = if (showEffectsPanel) "Artwork" else "Speed & FX",
                                         fontFamily = InterFont,
-                                        fontWeight = if (effectsActive) FontWeight.Bold else FontWeight.Medium,
+                                        fontWeight = if (showEffectsPanel || effectsActive) FontWeight.SemiBold else FontWeight.Medium,
                                         fontSize = 12.sp,
-                                        color = if (effectsActive) accent.onPrimary else whitePrimary,
+                                        color = effectsPillContent,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )

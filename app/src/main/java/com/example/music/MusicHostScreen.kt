@@ -830,7 +830,6 @@ fun MusicFullPlayerOverlay(
                         state = state,
                         progressFlow = viewModel.progressState,
                         speedChangerEnabled = speedChangerEnabled,
-                        onCollapseClick = onCollapseRequested,
                         onHeaderDragDownDelta = { dragDownPx ->
                             val dragRange = (containerHeightPx * 0.55f).coerceAtLeast(1f)
                             onDragProgress((1f - (dragDownPx / dragRange)).coerceIn(0f, 1f))
@@ -889,8 +888,6 @@ fun MusicFullPlayerOverlay(
                         onCycleRepeat = { viewModel.cycleRepeatMode() },
                         onPreviousTrack = { viewModel.skipToPrevious() },
                         onNextTrack = { viewModel.skipToNext() },
-                        onRewindStep = { viewModel.seekRelative(-state.seekStepSeconds) },
-                        onForwardStep = { viewModel.seekRelative(state.seekStepSeconds) },
                         onToggleShuffle = { viewModel.toggleShuffle() },
                         isCurrentFavorite = state.currentTrack?.let { state.isFavorite(it.id) } == true,
                         onToggleFavoriteCurrent = {

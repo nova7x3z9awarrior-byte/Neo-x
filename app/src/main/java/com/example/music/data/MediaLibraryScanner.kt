@@ -48,8 +48,54 @@ class MediaLibraryScanner(private val context: Context) {
         val title: String?,
         val artist: String?,
         val album: String?,
-        val durationMs: Long
+        val durationMs: Long,
+        val hasVideo: Boolean = false
     )
+
+    private val videoExtensions = setOf(
+        "mp4", "m4v", "mkv", "avi", "mov", "wmv", "flv",
+        "ts", "m2ts", "mts", "mpg", "mpeg", "ogv", "vob",
+        "f4v", "divx", "asf", "rm", "rmvb", "3g2"
+    )
+
+    private val ambiguousExtensions = setOf(
+        "3gp", "3gpp", "webm", "ogg"
+    )
+
+    private fun extractExtension(nameOrPath: String?): String =
+        nameOrPath?.substringAfterLast('/')?.substringAfterLast('.', "")?.lowercase().orEmpty()
+
+    private fun hasVideoTrack(uri: Uri): Boolean {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            if (uri.scheme == "file" && uri.path != null) {
+                retriever.setDataSource(uri.path)
+            } else {
+                retriever.setDataSource(context, uri)
+            }
+            val hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)
+            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            hasVideo.equals("yes", ignoreCase = true) || width > 0
+        } catch (_: Throwable) {
+            false
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun isExcludedVideo(uri: Uri, mimeType: String?, displayName: String?, filePath: String? = null): Boolean {
+        if (mimeType?.startsWith("video/", ignoreCase = true) == true) return true
+        val nameExt = extractExtension(displayName)
+        val pathExt = extractExtension(filePath)
+        if (nameExt in videoExtensions || pathExt in videoExtensions) return true
+        if (nameExt in ambiguousExtensions || pathExt in ambiguousExtensions || mimeType.equals("audio/webm", ignoreCase = true)) {
+            if (hasVideoTrack(uri)) return true
+        }
+        return false
+    }
 
     private val localFileMetaCache = LruCache<String, ExtractedMeta>(512)
 
@@ -102,6 +148,7 @@ class MediaLibraryScanner(private val context: Context) {
         selectionBuilder.append(" AND (${MediaStore.Audio.Media.IS_RINGTONE} = 0 OR ${MediaStore.Audio.Media.IS_RINGTONE} IS NULL)")
         selectionBuilder.append(" AND (${MediaStore.Audio.Media.IS_ALARM} = 0 OR ${MediaStore.Audio.Media.IS_ALARM} IS NULL)")
         selectionBuilder.append(" AND (${MediaStore.Audio.Media.IS_NOTIFICATION} = 0 OR ${MediaStore.Audio.Media.IS_NOTIFICATION} IS NULL)")
+        selectionBuilder.append(" AND (${MediaStore.Audio.Media.MIME_TYPE} IS NULL OR ${MediaStore.Audio.Media.MIME_TYPE} NOT LIKE 'video/%')")
         if (musicFilesOnly) {
             selectionBuilder.append(" AND ${MediaStore.Audio.Media.IS_MUSIC} != 0")
         }
@@ -155,6 +202,7 @@ class MediaLibraryScanner(private val context: Context) {
                         val album = rawAlbum ?: "Unknown Album"
                         val sizeBytes = cursor.getLong(sizeCol).coerceAtLeast(0L)
                         val mime = cursor.getString(mimeCol) ?: "audio/*"
+                        if (isExcludedVideo(contentUri, mime, displayName, filePath)) continue
                         if (filePath != null) {
                             seenPathsOrNames.add(filePath.lowercase())
                         } else if (!displayName.isNullOrBlank()) {
@@ -276,7 +324,7 @@ class MediaLibraryScanner(private val context: Context) {
                     queue.add(child to (depth + 1))
                 } else if (child.isFile && child.length() > 8_192L) {
                     val ext = child.extension.lowercase()
-                    if (ext !in audioExtensions) continue
+                    if (ext !in audioExtensions || ext in videoExtensions) continue
                     val lowerPath = child.absolutePath.lowercase()
                     val nameKey = "${name.lowercase()}:${child.length()}"
                     if (lowerPath in seenPathsOrNames || nameKey in seenPathsOrNames) continue
@@ -291,6 +339,7 @@ class MediaLibraryScanner(private val context: Context) {
                                 putCachedMeta(cacheKey, extracted)
                             }
                         }
+                    if (meta.hasVideo) continue
                     if (meta.durationMs in 1 until minDurationMs) continue
                     val mime = when (ext) {
                         "mp3" -> "audio/mpeg"
@@ -726,7 +775,12 @@ class MediaLibraryScanner(private val context: Context) {
             } catch (_: Throwable) {
             }
 
+            if (mimeType.startsWith("video/", ignoreCase = true) || extractExtension(displayName) in videoExtensions) {
+                return@withContext null
+            }
+
             val meta = extractMetadata(uri)
+            if (meta.hasVideo) return@withContext null
             val cleanTitle = meta.title?.takeIf { it.isNotBlank() }
                 ?: displayName?.substringBeforeLast('.')
                 ?: uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.')
@@ -810,13 +864,17 @@ class MediaLibraryScanner(private val context: Context) {
                             continue
                         }
 
-                        val isAudio = mime.startsWith("audio/") ||
-                            name.endsWith(".mp3", true) ||
-                            name.endsWith(".wav", true) ||
-                            name.endsWith(".m4a", true) ||
-                            name.endsWith(".flac", true) ||
-                            name.endsWith(".ogg", true) ||
-                            name.endsWith(".aac", true)
+                        val nameExt = extractExtension(name)
+                        val isAudio = !mime.startsWith("video/", ignoreCase = true) &&
+                            nameExt !in videoExtensions && (
+                                mime.startsWith("audio/") ||
+                                name.endsWith(".mp3", true) ||
+                                name.endsWith(".wav", true) ||
+                                name.endsWith(".m4a", true) ||
+                                name.endsWith(".flac", true) ||
+                                name.endsWith(".ogg", true) ||
+                                name.endsWith(".aac", true)
+                            )
 
                         if (isAudio) {
                             candidates.add(
@@ -845,6 +903,7 @@ class MediaLibraryScanner(private val context: Context) {
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
                         val meta = extractMetadata(item.docUri)
+                        if (meta.hasVideo) return@withPermit null
                         AudioTrackItem(
                             id = stableUriId(item.docUri),
                             title = meta.title?.takeIf { it.isNotBlank() } ?: item.fileName.substringBeforeLast('.'),
@@ -863,7 +922,7 @@ class MediaLibraryScanner(private val context: Context) {
                         )
                     }
                 }
-            }.awaitAll()
+            }.awaitAll().filterNotNull()
         }
     }
 
@@ -873,6 +932,7 @@ class MediaLibraryScanner(private val context: Context) {
         var artist: String? = null
         var album: String? = null
         var dur = 0L
+        var hasVideo = false
         try {
             if (uri.scheme == "file" && uri.path != null) {
                 retriever.setDataSource(uri.path)
@@ -883,6 +943,9 @@ class MediaLibraryScanner(private val context: Context) {
             artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
             album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
             dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            val hasVideoTag = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)
+            val videoWidth = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            hasVideo = hasVideoTag.equals("yes", ignoreCase = true) || videoWidth > 0
         } catch (_: Throwable) {
         } finally {
             try {
@@ -902,6 +965,9 @@ class MediaLibraryScanner(private val context: Context) {
                 for (i in 0 until extractor.trackCount) {
                     val format = extractor.getTrackFormat(i)
                     val mime = format.getString(MediaFormat.KEY_MIME) ?: ""
+                    if (mime.startsWith("video/")) {
+                        hasVideo = true
+                    }
                     if (mime.startsWith("audio/") && format.containsKey(MediaFormat.KEY_DURATION)) {
                         val us = format.getLong(MediaFormat.KEY_DURATION)
                         if (us > 0L) {
@@ -918,7 +984,7 @@ class MediaLibraryScanner(private val context: Context) {
                 }
             }
         }
-        return ExtractedMeta(title, artist, album, dur.coerceAtLeast(0L))
+        return ExtractedMeta(title, artist, album, dur.coerceAtLeast(0L), hasVideo)
     }
 
     private fun stableUriId(uri: Uri): String {

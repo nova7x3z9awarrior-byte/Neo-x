@@ -45,10 +45,11 @@ import com.example.music.ui.components.TrackArtworkLoader
 import com.example.music.ui.components.TrackArtworkRequest
 
 /**
- * Full-bleed edge-to-edge hero artwork covering the upper section of the audio player.
- * Uses a multi-stage S-curve progressive blur bridge ([mediumBlurredArtwork] behind crisp
- * artwork) that finishes cleanly to 0% alpha well before the bottom edge, melting invisibly
- * into the full-screen heavy frosted glass backdrop with zero hard lines or visible edges.
+ * Shape-aware hero artwork covering the upper section of the audio player.
+ * Uses a silky S-curve progressive blur bridge ([mediumBlurredArtwork] behind crisp artwork)
+ * that melts invisibly into the full-screen vertically mirrored liquid glass backdrop with
+ * zero hard edges, zero excessive zooming, and optional top/side feathering for wide 16:9 or
+ * ultra-tall covers.
  * When a track has no embedded thumbnail, renders ONLY the plain theme-colored surface
  * and a clean centered music note icon (no rings, waves, or decorative arcs).
  */
@@ -59,6 +60,10 @@ fun FullBleedPlayerArtwork(
     fadeBottomColor: Color,
     hasArtworkFallbackTint: Color,
     showNoArtworkNote: Boolean = false,
+    contentScale: ContentScale = ContentScale.Crop,
+    contentAlignment: Alignment = Alignment.TopCenter,
+    fadeTopEdge: Boolean = false,
+    fadeSideEdges: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -85,66 +90,112 @@ fun FullBleedPlayerArtwork(
         }
 
         if (hasTrackUri) {
-            // Stage 1 (Transition Bridge): aspect-matched soft frosted blur taking over smoothly
-            // from the sharp center and dissolving completely before the container edge
+            val verticalMaskBrush = remember(fadeTopEdge) {
+                if (fadeTopEdge) {
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.00f to Color.Transparent,
+                            0.05f to Color.Black.copy(alpha = 0.35f),
+                            0.14f to Color.Black.copy(alpha = 0.90f),
+                            0.20f to Color.Black,
+                            0.68f to Color.Black,
+                            0.79f to Color.Black.copy(alpha = 0.78f),
+                            0.88f to Color.Black.copy(alpha = 0.40f),
+                            0.95f to Color.Black.copy(alpha = 0.10f),
+                            1.00f to Color.Transparent
+                        )
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.00f to Color.Black,
+                            0.62f to Color.Black,
+                            0.74f to Color.Black.copy(alpha = 0.82f),
+                            0.84f to Color.Black.copy(alpha = 0.46f),
+                            0.92f to Color.Black.copy(alpha = 0.14f),
+                            0.97f to Color.Black.copy(alpha = 0.03f),
+                            1.00f to Color.Transparent
+                        )
+                    )
+                }
+            }
+
+            val bridgeMaskBrush = remember(fadeTopEdge) {
+                if (fadeTopEdge) {
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.00f to Color.Transparent,
+                            0.10f to Color.Black.copy(alpha = 0.65f),
+                            0.22f to Color.Black,
+                            0.76f to Color.Black,
+                            0.89f to Color.Black.copy(alpha = 0.48f),
+                            0.96f to Color.Black.copy(alpha = 0.12f),
+                            1.00f to Color.Transparent
+                        )
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.00f to Color.Black,
+                            0.72f to Color.Black,
+                            0.84f to Color.Black.copy(alpha = 0.68f),
+                            0.93f to Color.Black.copy(alpha = 0.24f),
+                            1.00f to Color.Transparent
+                        )
+                    )
+                }
+            }
+
+            val sideFeatherBrush = remember {
+                Brush.horizontalGradient(
+                    colorStops = arrayOf(
+                        0.00f to Color.Transparent,
+                        0.08f to Color.Black.copy(alpha = 0.72f),
+                        0.15f to Color.Black,
+                        0.85f to Color.Black,
+                        0.92f to Color.Black.copy(alpha = 0.72f),
+                        1.00f to Color.Transparent
+                    )
+                )
+            }
+
+            // Stage 1 (Transition Bridge): aspect-matched soft frosted blur melting smoothly into the mirror below
             if (mediumBlurredArtwork != null) {
                 val baseBridge = Modifier
                     .fillMaxSize()
                     .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                     .drawWithContent {
                         drawContent()
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.00f to Color.Black,
-                                    0.46f to Color.Black,
-                                    0.60f to Color.Black.copy(alpha = 0.84f),
-                                    0.72f to Color.Black.copy(alpha = 0.50f),
-                                    0.82f to Color.Black.copy(alpha = 0.18f),
-                                    0.89f to Color.Black.copy(alpha = 0.04f),
-                                    0.93f to Color.Transparent,
-                                    1.00f to Color.Transparent
-                                )
-                            ),
-                            blendMode = BlendMode.DstIn
-                        )
+                        drawRect(brush = bridgeMaskBrush, blendMode = BlendMode.DstIn)
+                        if (fadeSideEdges) {
+                            drawRect(brush = sideFeatherBrush, blendMode = BlendMode.DstIn)
+                        }
                     }
                 val bridgeModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    baseBridge.blur(18.dp, BlurredEdgeTreatment.Unbounded)
+                    baseBridge.blur(16.dp, BlurredEdgeTreatment.Unbounded)
                 } else {
                     baseBridge
                 }
                 Image(
                     bitmap = mediumBlurredArtwork,
                     contentDescription = null,
-                    contentScale = ContentScale.Crop,
+                    contentScale = contentScale,
+                    alignment = contentAlignment,
                     modifier = bridgeModifier
                 )
             }
 
-            // Stage 2 (Crisp Center): dissolves earliest via smooth S-curve into the soft blur
-            // bridge so the thumbnail's bottom edge never touches or hints at a line
+            // Stage 2 (Crisp Hero Artwork): dissolves smoothly via S-curve so edges never leave a hard line
             val sharpModifier = if (hasGlassBridge) {
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
                     .drawWithContent {
                         drawContent()
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.00f to Color.Black,
-                                    0.36f to Color.Black,
-                                    0.47f to Color.Black.copy(alpha = 0.84f),
-                                    0.56f to Color.Black.copy(alpha = 0.50f),
-                                    0.65f to Color.Black.copy(alpha = 0.18f),
-                                    0.71f to Color.Black.copy(alpha = 0.04f),
-                                    0.75f to Color.Transparent,
-                                    1.00f to Color.Transparent
-                                )
-                            ),
-                            blendMode = BlendMode.DstIn
-                        )
+                        drawRect(brush = verticalMaskBrush, blendMode = BlendMode.DstIn)
+                        if (fadeSideEdges) {
+                            drawRect(brush = sideFeatherBrush, blendMode = BlendMode.DstIn)
+                        }
                     }
             } else {
                 Modifier.fillMaxSize()
@@ -157,26 +208,29 @@ fun FullBleedPlayerArtwork(
                     .build(),
                 imageLoader = customLoader,
                 contentDescription = "Album artwork",
-                contentScale = ContentScale.Crop,
+                contentScale = contentScale,
+                alignment = contentAlignment,
                 modifier = sharpModifier
             )
         }
 
-        // Subtle top scrim so status bar icons & top drag handle stay effortlessly legible
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(104.dp)
-                .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = 0.34f),
-                            Color.Transparent
+        // Subtle top scrim only when artwork touches the top status bar edge
+        if (!fadeTopEdge) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(92.dp)
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.28f),
+                                Color.Transparent
+                            )
                         )
                     )
-                )
-        )
+            )
+        }
 
         // Fallback bottom fade only when no frosted glass backdrop is rendered beneath
         if (!hasGlassBridge) {
@@ -197,76 +251,6 @@ fun FullBleedPlayerArtwork(
                     )
             )
         }
-    }
-}
-
-/**
- * Bold frameless rounded Previous Track (|<) glyph matching the hero Play/Pause proportions and rounding.
- */
-@Composable
-fun ScreenshotSkipPrevIcon(
-    color: Color,
-    size: Dp = 40.dp,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val barW = w * 0.165f
-        val barH = h * 0.68f
-        val barTop = (h - barH) * 0.5f
-        val corner = CornerRadius(barW * 0.44f, barW * 0.44f)
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(w * 0.15f, barTop),
-            size = Size(barW, barH),
-            cornerRadius = corner
-        )
-
-        val strokeW = w * 0.10f
-        val triPath = Path().apply {
-            moveTo(w * 0.36f, h * 0.50f)
-            lineTo(w * 0.82f, h * 0.19f)
-            lineTo(w * 0.82f, h * 0.81f)
-            close()
-        }
-        drawPath(triPath, color = color, style = Fill)
-        drawPath(triPath, color = color, style = Stroke(width = strokeW, join = StrokeJoin.Round))
-    }
-}
-
-/**
- * Bold frameless rounded Next Track (>|) glyph matching the hero Play/Pause proportions and rounding.
- */
-@Composable
-fun ScreenshotSkipNextIcon(
-    color: Color,
-    size: Dp = 40.dp,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier.size(size)) {
-        val w = this.size.width
-        val h = this.size.height
-        val strokeW = w * 0.10f
-        val triPath = Path().apply {
-            moveTo(w * 0.64f, h * 0.50f)
-            lineTo(w * 0.18f, h * 0.19f)
-            lineTo(w * 0.18f, h * 0.81f)
-            close()
-        }
-        drawPath(triPath, color = color, style = Fill)
-        drawPath(triPath, color = color, style = Stroke(width = strokeW, join = StrokeJoin.Round))
-
-        val barW = w * 0.165f
-        val barH = h * 0.68f
-        val barTop = (h - barH) * 0.5f
-        val corner = CornerRadius(barW * 0.44f, barW * 0.44f)
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(w * 0.685f, barTop),
-            size = Size(barW, barH),
-            cornerRadius = corner
-        )
     }
 }
 

@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.util.LruCache
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toDrawable
@@ -23,7 +22,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.max
-import kotlin.math.min
 
 /**
  * Unique request key per audio track so two tracks in the same folder or with
@@ -35,28 +33,21 @@ data class TrackArtworkRequest(
 )
 
 /**
- * Two-tone ambient gradient extracted strictly from a track's own embedded artwork.
- */
-data class ArtworkAmbientPalette(
-    val topColor: Color,
-    val bottomColor: Color
-)
-
-/**
  * Dual-density blurred artwork pair derived from the track's own cover art:
  * - [medium]: aspect-preserving soft blur for seamless sharp-to-glass transition
  * - [heavy]: deep luminous liquid frosted glass backdrop filling the entire player
  */
 data class PlayerGlassBackdrops(
     val medium: ImageBitmap,
-    val heavy: ImageBitmap
+    val heavy: ImageBitmap,
+    val aspectRatio: Float,
+    val extraScrimAlpha: Float
 )
 
 object TrackArtworkLoader {
     @Volatile
     private var cachedLoader: ImageLoader? = null
     private val missingArtworkCache = LruCache<String, Boolean>(192)
-    private val ambientPaletteCache = LruCache<String, ArtworkAmbientPalette>(64)
     private val blurredBackdropCache = LruCache<String, PlayerGlassBackdrops>(12)
     private val firstArtworkCache = LruCache<String, String>(256)
 
@@ -76,19 +67,9 @@ object TrackArtworkLoader {
         }
     }
 
-    internal fun getCachedPalette(uriKey: String): ArtworkAmbientPalette? =
-        synchronized(ambientPaletteCache) { ambientPaletteCache.get(uriKey) }
-
-    internal fun putCachedPalette(uriKey: String, palette: ArtworkAmbientPalette) {
-        synchronized(ambientPaletteCache) { ambientPaletteCache.put(uriKey, palette) }
-    }
-
     fun clearAllCaches() {
         synchronized(missingArtworkCache) {
             missingArtworkCache.evictAll()
-        }
-        synchronized(ambientPaletteCache) {
-            ambientPaletteCache.evictAll()
         }
         synchronized(blurredBackdropCache) {
             blurredBackdropCache.evictAll()
@@ -129,29 +110,6 @@ object TrackArtworkLoader {
         }
     }
 
-    suspend fun extractAmbientPalette(
-        context: Context,
-        trackUri: String?
-    ): ArtworkAmbientPalette? {
-        val key = trackUri?.takeIf { it.isNotBlank() } ?: return null
-        getCachedPalette(key)?.let { return it }
-        if (isKnownMissing(key)) return null
-
-        val appContext = context.applicationContext
-        return withContext(Dispatchers.IO) {
-            try {
-                val pic = extractEmbeddedPictureBytes(appContext, key) ?: return@withContext null
-                val tiny = decodeDownsampledBitmap(pic, targetMaxPx = 24) ?: return@withContext null
-                val palette = computeAmbientPalette(tiny)
-                tiny.recycle()
-                putCachedPalette(key, palette)
-                palette
-            } catch (_: Throwable) {
-                null
-            }
-        }
-    }
-
     suspend fun extractPlayerGlassBackdrops(
         context: Context,
         trackUri: String?
@@ -166,39 +124,46 @@ object TrackArtworkLoader {
         return withContext(Dispatchers.IO) {
             try {
                 val pic = extractEmbeddedPictureBytes(appContext, key) ?: return@withContext null
-                val decoded = decodeDownsampledBitmap(pic, targetMaxPx = 220) ?: return@withContext null
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(pic, 0, pic.size, boundsOpts)
+                val aspectRatio = if (boundsOpts.outWidth > 0 && boundsOpts.outHeight > 0) {
+                    (boundsOpts.outWidth.toFloat() / boundsOpts.outHeight.toFloat()).coerceIn(0.45f, 2.4f)
+                } else {
+                    1f
+                }
 
-                // 1. Medium blur preserving exact artwork aspect ratio for zero-shift progressive edge fade
-                val medMax = 168f
+                val decoded = decodeDownsampledBitmap(pic, targetMaxPx = 240) ?: return@withContext null
+                val extraScrimAlpha = computeAdaptiveScrimAlpha(decoded)
+
+                // 1. Medium blur preserving exact artwork aspect ratio for silky sharp-to-glass edge fade
+                val medMax = 210f
                 val medScale = (medMax / max(decoded.width, decoded.height).coerceAtLeast(1)).coerceAtMost(1f)
-                val medW = (decoded.width * medScale).toInt().coerceAtLeast(24)
-                val medH = (decoded.height * medScale).toInt().coerceAtLeast(24)
+                val medW = (decoded.width * medScale).toInt().coerceAtLeast(28)
+                val medH = (decoded.height * medScale).toInt().coerceAtLeast(28)
                 val medScaled = Bitmap.createScaledBitmap(decoded, medW, medH, true)
-                val medBlurred = fastGaussianBlurBitmap(medScaled, radius = 14, passes = 3)
-                if (medBlurred !== medScaled) medScaled.recycle()
+                val medRawBlur = fastGaussianBlurBitmap(medScaled, radius = 11, passes = 3)
+                if (medRawBlur !== medScaled) medScaled.recycle()
+                val medBlurred = boostSaturation(medRawBlur, saturation = 1.12f)
+                medRawBlur.recycle()
 
-                // 2. Ultra-heavy liquid frosted glass for full-screen lower & ambient backdrop
-                val hvyMax = 68f
+                // 2. Luminous creamy frosted glass for vertically mirrored lower reflection (keeps artwork color structure!)
+                val hvyMax = 128f
                 val hvyScale = (hvyMax / max(decoded.width, decoded.height).coerceAtLeast(1)).coerceAtMost(1f)
-                val hvyW = (decoded.width * hvyScale).toInt().coerceAtLeast(18)
-                val hvyH = (decoded.height * hvyScale).toInt().coerceAtLeast(18)
+                val hvyW = (decoded.width * hvyScale).toInt().coerceAtLeast(24)
+                val hvyH = (decoded.height * hvyScale).toInt().coerceAtLeast(24)
                 val hvyScaled = Bitmap.createScaledBitmap(decoded, hvyW, hvyH, true)
                 decoded.recycle()
-                val hvyBlurred = fastGaussianBlurBitmap(hvyScaled, radius = 18, passes = 4)
+                val hvyBlurred = fastGaussianBlurBitmap(hvyScaled, radius = 11, passes = 3)
                 if (hvyBlurred !== hvyScaled) hvyScaled.recycle()
 
-                val vibrantHeavy = Bitmap.createBitmap(hvyBlurred.width, hvyBlurred.height, Bitmap.Config.ARGB_8888)
-                val canvas = android.graphics.Canvas(vibrantHeavy)
-                val satMatrix = android.graphics.ColorMatrix().apply { setSaturation(1.28f) }
-                val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                    colorFilter = android.graphics.ColorMatrixColorFilter(satMatrix)
-                }
-                canvas.drawBitmap(hvyBlurred, 0f, 0f, paint)
+                val vibrantHeavy = boostSaturation(hvyBlurred, saturation = 1.24f)
                 hvyBlurred.recycle()
 
                 val pair = PlayerGlassBackdrops(
                     medium = medBlurred.asImageBitmap(),
-                    heavy = vibrantHeavy.asImageBitmap()
+                    heavy = vibrantHeavy.asImageBitmap(),
+                    aspectRatio = aspectRatio,
+                    extraScrimAlpha = extraScrimAlpha
                 )
                 synchronized(blurredBackdropCache) {
                     blurredBackdropCache.put(key, pair)
@@ -208,6 +173,44 @@ object TrackArtworkLoader {
                 null
             }
         }
+    }
+
+    private fun boostSaturation(src: Bitmap, saturation: Float): Bitmap {
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(out)
+        val satMatrix = android.graphics.ColorMatrix().apply { setSaturation(saturation) }
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            colorFilter = android.graphics.ColorMatrixColorFilter(satMatrix)
+        }
+        canvas.drawBitmap(src, 0f, 0f, paint)
+        return out
+    }
+
+    private fun computeAdaptiveScrimAlpha(src: Bitmap): Float {
+        val w = src.width
+        val h = src.height
+        if (w <= 0 || h <= 0) return 0.10f
+        val stepX = (w / 14).coerceAtLeast(1)
+        val stepY = (h / 14).coerceAtLeast(1)
+        var lumSum = 0.0
+        var count = 0
+        var y = 0
+        while (y < h) {
+            var x = 0
+            while (x < w) {
+                val c = src.getPixel(x, y)
+                val r = ((c shr 16) and 0xFF) / 255.0
+                val g = ((c shr 8) and 0xFF) / 255.0
+                val b = (c and 0xFF) / 255.0
+                lumSum += 0.2126 * r + 0.7152 * g + 0.0722 * b
+                count++
+                x += stepX
+            }
+            y += stepY
+        }
+        val avgLum = if (count > 0) (lumSum / count).toFloat() else 0.35f
+        // Keep rich dark/colorful covers luminous; add extra legibility veil only for bright light covers
+        return ((avgLum - 0.32f) * 0.62f).coerceIn(0.0f, 0.34f)
     }
 
     /**
@@ -508,69 +511,6 @@ object TrackArtworkLoader {
             return true
         }
         return false
-    }
-
-    private fun computeAmbientPalette(bitmap: Bitmap): ArtworkAmbientPalette {
-        val w = bitmap.width
-        val h = bitmap.height
-        var topR = 0L; var topG = 0L; var topB = 0L; var topW = 0L
-        var botR = 0L; var botG = 0L; var botB = 0L; var botW = 0L
-
-        val midY = h / 2
-        for (y in 0 until h) {
-            for (x in 0 until w) {
-                val px = bitmap.getPixel(x, y)
-                val r = (px shr 16) and 0xFF
-                val g = (px shr 8) and 0xFF
-                val b = px and 0xFF
-                val maxC = max(r, max(g, b))
-                val minC = min(r, min(g, b))
-                val sat = maxC - minC
-                // Favor rich chromatic pixels over pure black/white borders
-                val weight = 1L + (sat * 2L) / 255L + (if (maxC in 28..235) 1L else 0L)
-                if (y < midY) {
-                    topR += r * weight; topG += g * weight; topB += b * weight; topW += weight
-                } else {
-                    botR += r * weight; botG += g * weight; botB += b * weight; botW += weight
-                }
-            }
-        }
-
-        val c1 = toneDownForDarkBackdrop(
-            r = if (topW > 0) (topR / topW).toInt() else 44,
-            g = if (topW > 0) (topG / topW).toInt() else 44,
-            b = if (topW > 0) (topB / topW).toInt() else 48,
-            targetMin = 0.24f,
-            targetMax = 0.74f,
-            boostSat = 1.38f,
-            maxSat = 0.90f
-        )
-        val c2 = toneDownForDarkBackdrop(
-            r = if (botW > 0) (botR / botW).toInt() else 26,
-            g = if (botW > 0) (botG / botW).toInt() else 26,
-            b = if (botW > 0) (botB / botW).toInt() else 30,
-            targetMin = 0.18f,
-            targetMax = 0.58f,
-            boostSat = 1.28f,
-            maxSat = 0.85f
-        )
-        return ArtworkAmbientPalette(topColor = c1, bottomColor = c2)
-    }
-
-    private fun toneDownForDarkBackdrop(
-        r: Int,
-        g: Int,
-        b: Int,
-        targetMin: Float,
-        targetMax: Float,
-        boostSat: Float,
-        maxSat: Float
-    ): Color {
-        val hsv = FloatArray(3)
-        android.graphics.Color.RGBToHSV(r, g, b, hsv)
-        hsv[1] = (hsv[1] * boostSat).coerceIn(0f, maxSat)
-        hsv[2] = hsv[2].coerceIn(targetMin, targetMax)
-        return Color(android.graphics.Color.HSVToColor(hsv))
     }
 
     internal fun decodeDownsampledBitmap(bytes: ByteArray, targetMaxPx: Int): Bitmap? {
