@@ -39,8 +39,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,7 +47,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -574,44 +571,24 @@ fun FullPlayerScreen(
                 indication = null
             ) {}
     ) {
-        val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val aspectRatio = glassBackdrops?.aspectRatio ?: 1f
-        val heroBottomLimit = (maxHeight * 0.56f).coerceIn(220.dp, 520.dp)
-        val headerClearance = statusBarTop + 36.dp
-        val dragHandleTop = statusBarTop + 8.dp
-        val naturalFullWidthHeight = maxWidth / aspectRatio
-
+        val heroBottomLimit = (maxHeight * 0.58f).coerceIn(260.dp, 540.dp)
         val isWideLandscape = aspectRatio > 1.18f
-        val isUltraTall = aspectRatio < 0.68f
+        val isSquareCover = aspectRatio in 0.88f..1.18f
 
-        // Shape-aware hero framing:
-        // - Square & moderate portrait covers keep full-bleed edge-to-edge width from the top edge
-        // - Ultra-tall posters start at the drag handle line above "Now Playing" so the full image fits cleanly
-        // - Wide landscape (16:9) thumbnails show full width with zero side cropping, melted top & bottom
-        val artworkTop = when {
-            isWideLandscape -> {
-                val band = (heroBottomLimit - headerClearance).coerceAtLeast(naturalFullWidthHeight)
-                headerClearance + ((band - naturalFullWidthHeight) * 0.40f).coerceAtLeast(0.dp)
-            }
-            isUltraTall -> dragHandleTop
-            else -> 0.dp
-        }
+        // Balanced shape-aware hero framing (all anchored flush from the top edge):
+        // - Wide/landscape (16:9): gentle ~1.4x zoom filling ~38-41% height (neither tiny strip nor 2.5x over-cropped)
+        // - Square (1:1): slightly zoomed (~1.22x) so it fills the entire upper half down to the blur/title zone
+        // - Portrait: full-bleed portrait framing anchored at TopCenter so heads/composition look natural
         val artworkHeight = when {
-            isWideLandscape -> naturalFullWidthHeight.coerceAtMost((heroBottomLimit - headerClearance).coerceAtLeast(160.dp))
-            isUltraTall -> (heroBottomLimit - dragHandleTop).coerceAtLeast(220.dp)
-            else -> naturalFullWidthHeight.coerceIn(240.dp, heroBottomLimit)
+            isWideLandscape -> (maxWidth / 1.22f).coerceIn(260.dp, maxHeight * 0.43f)
+            isSquareCover -> (maxHeight * 0.57f).coerceAtLeast(maxWidth * 1.16f).coerceAtMost(maxHeight * 0.60f)
+            else -> heroBottomLimit
         }
-        val artworkContentScale = if (isUltraTall) ContentScale.Fit else ContentScale.Crop
-        val artworkAlignment = if (isUltraTall) Alignment.Center else Alignment.TopCenter
-        val mirrorOverlap = 72.dp
-        val lowerMirrorTop = (artworkTop + artworkHeight * 0.66f).coerceAtLeast(0.dp)
+        val artworkContentScale = ContentScale.Crop
+        val artworkAlignment = if (isWideLandscape) Alignment.Center else Alignment.TopCenter
+        val lowerMirrorTop = (artworkHeight * 0.64f).coerceAtLeast(0.dp)
         val lowerMirrorHeight = (maxHeight - lowerMirrorTop).coerceAtLeast(140.dp)
-        val topMirrorHeight = (artworkTop + mirrorOverlap).coerceAtMost(maxHeight)
-        val artworkWidth = if (isUltraTall) {
-            (artworkHeight * aspectRatio).coerceIn(160.dp, maxWidth)
-        } else {
-            maxWidth
-        }
         val extraScrim = glassBackdrops?.extraScrimAlpha ?: 0f
 
         // Stage 0 only: BitChord-style vertically mirrored luminous liquid glass + shape-aware hero artwork.
@@ -652,45 +629,7 @@ fun FullPlayerScreen(
                         modifier = ambientModifier
                     )
 
-                    // 2. Top vertically mirrored liquid glass extension (seamless above wide/tall covers)
-                    if (artworkTop > 0.dp) {
-                        val baseTopMirror = Modifier
-                            .fillMaxWidth()
-                            .height(topMirrorHeight)
-                            .align(Alignment.TopCenter)
-                            .graphicsLayer {
-                                scaleX = 1.08f
-                                scaleY = -1.08f
-                                compositingStrategy = CompositingStrategy.Offscreen
-                            }
-                            .drawWithContent {
-                                drawContent()
-                                drawRect(
-                                    brush = Brush.verticalGradient(
-                                        colorStops = arrayOf(
-                                            0.00f to Color.Transparent,
-                                            0.28f to Color.Black,
-                                            1.00f to Color.Black
-                                        )
-                                    ),
-                                    blendMode = BlendMode.DstIn
-                                )
-                            }
-                        val topMirrorModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            baseTopMirror.blur(22.dp, BlurredEdgeTreatment.Unbounded)
-                        } else {
-                            baseTopMirror
-                        }
-                        Image(
-                            bitmap = activeGlass.heavy,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            alignment = Alignment.Center,
-                            modifier = topMirrorModifier
-                        )
-                    }
-
-                    // 3. Lower vertically mirrored liquid glass reflection continuing seamlessly down to the bottom edge
+                    // 2. Lower vertically mirrored liquid glass reflection continuing seamlessly down to the bottom edge
                     // Bottom edge of the cover continues behind the title, center behind seekbar/controls, top sky glows at bottom dock
                     val baseLowerMirror = Modifier
                         .fillMaxWidth()
@@ -755,12 +694,11 @@ fun FullPlayerScreen(
                     showNoArtworkNote = showNoArtworkNote,
                     contentScale = artworkContentScale,
                     contentAlignment = artworkAlignment,
-                    fadeTopEdge = isWideLandscape || isUltraTall,
-                    fadeSideEdges = isUltraTall,
+                    fadeTopEdge = false,
+                    fadeSideEdges = false,
                     modifier = Modifier
-                        .width(artworkWidth)
+                        .fillMaxWidth()
                         .height(artworkHeight)
-                        .offset(y = artworkTop)
                         .align(Alignment.TopCenter)
                 )
             }
@@ -1407,11 +1345,11 @@ fun FullPlayerScreen(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(if (state.equalizer.enabled) accent.primary.copy(alpha = 0.22f) else Color.Transparent),
+                                .background(if (state.equalizer.enabled) presetControlBg else Color.Transparent),
                             contentAlignment = Alignment.Center
                         ) {
                             PlayerEqualizerIcon(
-                                color = if (state.equalizer.enabled) accent.primary else whiteSecondary,
+                                color = if (state.equalizer.enabled) whitePrimary else whiteSecondary,
                                 size = 21.dp
                             )
                         }

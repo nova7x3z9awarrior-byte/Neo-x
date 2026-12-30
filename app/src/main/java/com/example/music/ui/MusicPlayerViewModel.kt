@@ -1031,11 +1031,40 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun scheduleAutoDetectRescan() {
         if (!latestPrefs.autoDetectNewSongs || !_uiState.value.hasAudioPermission) return
+        if (!hasCompletedDeviceScan) return
         mediaObserverDebounceJob?.cancel()
         mediaObserverDebounceJob = viewModelScope.launch {
-            delay(900L)
-            refreshLibrary(hasPermission = true, showScanBar = false)
+            delay(1500L)
+            syncNewSongsIncrementally()
         }
+    }
+
+    private suspend fun syncNewSongsIncrementally() {
+        if (!latestPrefs.autoDetectNewSongs || !_uiState.value.hasAudioPermission) return
+        val minMs = (latestPrefs.minTrackDurationSec.coerceAtLeast(1)) * 1000L
+        val knownMediaStoreIds = deviceTracksCache.mapNotNullTo(HashSet()) { track ->
+            if (track.id.startsWith("ms_")) track.id.removePrefix("ms_").toLongOrNull() else null
+        }
+        val diff = scanner.scanNewMediaStoreTracksSince(
+            knownMediaStoreIds = knownMediaStoreIds,
+            minDurationMs = minMs,
+            musicFilesOnly = latestPrefs.musicFilesOnly
+        )
+        if (diff.added.isEmpty() && diff.removedIds.isEmpty()) return
+
+        val updatedCache = buildList(deviceTracksCache.size + diff.added.size) {
+            addAll(diff.added)
+            for (existing in deviceTracksCache) {
+                if (existing.id !in diff.removedIds) {
+                    add(existing)
+                }
+            }
+        }
+        deviceTracksCache = updatedCache
+        persistScope.launch {
+            repo.saveCachedDeviceTracks(updatedCache)
+        }
+        rebuildAllTracksListSuspend()
     }
 
     private suspend fun seedDemoTrackOnceIfNeeded(): Boolean {
@@ -1088,6 +1117,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             }
             if (announceCount) {
                 TrackArtworkLoader.clearAllCaches()
+                scanner.clearRejectedMediaStoreCache()
             }
             val previousDeviceCache = deviceTracksCache
             val previousExportedCache = exportedTracksCache

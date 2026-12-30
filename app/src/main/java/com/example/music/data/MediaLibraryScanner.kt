@@ -42,6 +42,11 @@ sealed class RenameFileResult {
     data class Failed(val reason: String) : RenameFileResult()
 }
 
+data class IncrementalMediaScanResult(
+    val added: List<AudioTrackItem>,
+    val removedIds: Set<String>
+)
+
 class MediaLibraryScanner(private val context: Context) {
 
     private data class ExtractedMeta(
@@ -98,6 +103,13 @@ class MediaLibraryScanner(private val context: Context) {
     }
 
     private val localFileMetaCache = LruCache<String, ExtractedMeta>(512)
+    private val rejectedMediaStoreIds = HashSet<Long>()
+
+    fun clearRejectedMediaStoreCache() {
+        synchronized(rejectedMediaStoreIds) {
+            rejectedMediaStoreIds.clear()
+        }
+    }
 
     private fun getCachedMeta(key: String): ExtractedMeta? = synchronized(localFileMetaCache) {
         localFileMetaCache.get(key)
@@ -279,6 +291,197 @@ class MediaLibraryScanner(private val context: Context) {
         }
 
         result
+    }
+
+    /**
+     * Ultra-lightweight incremental sync for MediaStore content changes.
+     * Queries only `_ID` first (zero metadata decoding, zero directory traversal),
+     * then fetches full row metadata exclusively for brand-new IDs.
+     */
+    suspend fun scanNewMediaStoreTracksSince(
+        knownMediaStoreIds: Set<Long>,
+        minDurationMs: Long = 1000L,
+        musicFilesOnly: Boolean = false
+    ): IncrementalMediaScanResult = withContext(Dispatchers.IO) {
+        val minMs = minDurationMs.coerceAtLeast(500L)
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        } else {
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        }
+
+        val baseSelection = buildString {
+            append("(${MediaStore.Audio.Media.DURATION} >= ? OR ${MediaStore.Audio.Media.DURATION} IS NULL OR ${MediaStore.Audio.Media.DURATION} = 0)")
+            append(" AND (${MediaStore.Audio.Media.IS_RINGTONE} = 0 OR ${MediaStore.Audio.Media.IS_RINGTONE} IS NULL)")
+            append(" AND (${MediaStore.Audio.Media.IS_ALARM} = 0 OR ${MediaStore.Audio.Media.IS_ALARM} IS NULL)")
+            append(" AND (${MediaStore.Audio.Media.IS_NOTIFICATION} = 0 OR ${MediaStore.Audio.Media.IS_NOTIFICATION} IS NULL)")
+            append(" AND (${MediaStore.Audio.Media.MIME_TYPE} IS NULL OR ${MediaStore.Audio.Media.MIME_TYPE} NOT LIKE 'video/%')")
+            if (musicFilesOnly) {
+                append(" AND ${MediaStore.Audio.Media.IS_MUSIC} != 0")
+            }
+        }
+        val baseArgs = arrayOf(minMs.toString())
+
+        val currentIds = HashSet<Long>()
+        val idQuerySucceeded = try {
+            context.contentResolver.query(
+                collection,
+                arrayOf(MediaStore.Audio.Media._ID),
+                baseSelection,
+                baseArgs,
+                null
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                while (cursor.moveToNext()) {
+                    currentIds.add(cursor.getLong(idCol))
+                }
+                true
+            } ?: false
+        } catch (_: Throwable) {
+            false
+        }
+
+        if (!idQuerySucceeded) {
+            return@withContext IncrementalMediaScanResult(emptyList(), emptySet())
+        }
+
+        val candidateNewIds = synchronized(rejectedMediaStoreIds) {
+            rejectedMediaStoreIds.retainAll(currentIds)
+            currentIds.filter { it !in knownMediaStoreIds && it !in rejectedMediaStoreIds }
+        }
+        val removedTrackIds = knownMediaStoreIds
+            .filter { it !in currentIds }
+            .mapTo(HashSet()) { "ms_$it" }
+
+        if (candidateNewIds.isEmpty()) {
+            return@withContext IncrementalMediaScanResult(emptyList(), removedTrackIds)
+        }
+
+        val projectionList = mutableListOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.DATE_ADDED,
+            MediaStore.Audio.Media.MIME_TYPE,
+            MediaStore.Audio.Media.SIZE,
+            @Suppress("DEPRECATION")
+            MediaStore.Audio.Media.DATA
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            projectionList.add(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME)
+            projectionList.add(MediaStore.Audio.Media.RELATIVE_PATH)
+        }
+
+        val added = mutableListOf<AudioTrackItem>()
+        for (chunk in candidateNewIds.chunked(100)) {
+            val placeholders = chunk.joinToString(",") { "?" }
+            val selection = "${MediaStore.Audio.Media._ID} IN ($placeholders)"
+            val args = chunk.map { it.toString() }.toTypedArray()
+            try {
+                context.contentResolver.query(
+                    collection,
+                    projectionList.toTypedArray(),
+                    selection,
+                    args,
+                    "${MediaStore.Audio.Media.DATE_ADDED} DESC"
+                )?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                    val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                    val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+                    val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                    val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+                    val durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                    val dateCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
+                    val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE)
+                    val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
+                    @Suppress("DEPRECATION")
+                    val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+                    val bucketCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        cursor.getColumnIndex(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME)
+                    } else -1
+                    val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        cursor.getColumnIndex(MediaStore.Audio.Media.RELATIVE_PATH)
+                    } else -1
+
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(idCol)
+                        val filePath = if (dataCol >= 0) cursor.getString(dataCol) else null
+                        val contentUri = ContentUris.withAppendedId(
+                            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                            id
+                        )
+                        val displayName = cursor.getString(nameCol)
+                        val mime = cursor.getString(mimeCol) ?: "audio/*"
+                        if (isExcludedVideo(contentUri, mime, displayName, filePath)) {
+                            synchronized(rejectedMediaStoreIds) {
+                                rejectedMediaStoreIds.add(id)
+                            }
+                            continue
+                        }
+                        val rawTitle = cursor.getString(titleCol)?.takeIf { it.isNotBlank() }
+                            ?: displayName?.substringBeforeLast('.')
+                            ?: "Audio $id"
+                        val artist = cursor.getString(artistCol)?.takeIf { it.isNotBlank() && it != "<unknown>" }
+                            ?: "Unknown Artist"
+                        val rawAlbum = cursor.getString(albumCol)?.takeIf { it.isNotBlank() && it != "<unknown>" }
+                            ?: "Unknown Album"
+                        val sizeBytes = cursor.getLong(sizeCol).coerceAtLeast(0L)
+                        var isAppExported = false
+                        val folder: String
+                        val folderPath: String
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            val bucket = if (bucketCol >= 0) cursor.getString(bucketCol) else null
+                            val rel = if (relPathCol >= 0) cursor.getString(relPathCol) else null
+                            if (bucket.equals("Music Speed", ignoreCase = true) ||
+                                (rel?.contains("Music Speed", ignoreCase = true) == true)
+                            ) {
+                                isAppExported = true
+                            }
+                            folder = bucket?.takeIf { it.isNotBlank() }
+                                ?: rel?.trimEnd('/')?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+                                ?: filePath?.let { File(it).parentFile?.name }?.takeIf { it.isNotBlank() }
+                                ?: "Music"
+                            folderPath = rel?.trim('/')?.takeIf { it.isNotBlank() }
+                                ?: filePath?.let { File(it).parentFile?.absolutePath }?.takeIf { it.isNotBlank() }
+                                ?: folder
+                        } else {
+                            val parentFile = filePath?.let { File(it).parentFile }
+                            val parentName = parentFile?.name
+                            if (parentName.equals("Music Speed", ignoreCase = true)) {
+                                isAppExported = true
+                            }
+                            folder = parentName?.takeIf { it.isNotBlank() } ?: "Music"
+                            folderPath = parentFile?.absolutePath?.takeIf { it.isNotBlank() } ?: folder
+                        }
+                        val dateAdded = if (dateCol >= 0) cursor.getLong(dateCol) else 0L
+                        added.add(
+                            AudioTrackItem(
+                                id = "ms_$id",
+                                title = rawTitle,
+                                artist = artist,
+                                album = rawAlbum,
+                                folderName = folder,
+                                uri = contentUri.toString(),
+                                durationMs = cursor.getLong(durCol).coerceAtLeast(0L),
+                                dateAddedSec = dateAdded,
+                                isImported = false,
+                                isExported = isAppExported,
+                                albumArtUri = null,
+                                mimeType = mime,
+                                sizeBytes = sizeBytes,
+                                folderPath = folderPath
+                            )
+                        )
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+
+        IncrementalMediaScanResult(added = added, removedIds = removedTrackIds)
     }
 
     private fun scanExternalStorageAudio(

@@ -109,11 +109,11 @@ fun FullBleedPlayerArtwork(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
                             0.00f to Color.Black,
-                            0.62f to Color.Black,
-                            0.74f to Color.Black.copy(alpha = 0.82f),
-                            0.84f to Color.Black.copy(alpha = 0.46f),
-                            0.92f to Color.Black.copy(alpha = 0.14f),
-                            0.97f to Color.Black.copy(alpha = 0.03f),
+                            0.68f to Color.Black,
+                            0.78f to Color.Black.copy(alpha = 0.80f),
+                            0.87f to Color.Black.copy(alpha = 0.44f),
+                            0.94f to Color.Black.copy(alpha = 0.12f),
+                            0.98f to Color.Black.copy(alpha = 0.02f),
                             1.00f to Color.Transparent
                         )
                     )
