@@ -59,17 +59,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -98,7 +95,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -123,16 +119,13 @@ import com.example.music.data.PlaybackProgress
 import com.example.music.data.RepeatModeState
 import com.example.music.data.TrackLyrics
 import com.example.music.ui.MusicPlayerUiState
-import com.example.music.ui.components.AudioOutputKind
 import com.example.music.ui.components.AudioSeekbar
 import com.example.music.ui.components.CenterOriginSleekSlider
 import com.example.music.ui.components.ReverbSquareSwitch
 import com.example.music.ui.components.SharpIconButton
 import com.example.music.ui.components.TrackArtworkBox
 import com.example.music.ui.components.UnipolarSleekSlider
-import com.example.music.ui.components.openMediaOutputSwitcher
 import com.example.music.ui.components.premiumClickable
-import com.example.music.ui.components.rememberAudioOutputRoute
 import com.example.music.ui.theme.BorderSheet
 import com.example.music.ui.theme.InterFont
 import com.example.music.ui.theme.LocalAppAccent
@@ -484,7 +477,6 @@ fun FullPlayerScreen(
 ) {
     val palette = NexaTheme.colors
     val accent = LocalAppAccent.current
-    val context = LocalContext.current
     var topMenuExpanded by remember { mutableStateOf(false) }
     var showEffectsPanel by remember { mutableStateOf(false) }
     var showLyricsPanel by remember { mutableStateOf(false) }
@@ -568,13 +560,6 @@ fun FullPlayerScreen(
             ) {}
     ) {
         val isWideLayout = maxWidth > maxHeight && maxWidth >= 560.dp
-        val outputRoute = rememberAudioOutputRoute()
-        val outputDisplayLabel = when (outputRoute.kind) {
-            AudioOutputKind.SPEAKER -> stringResource(R.string.output_this_phone)
-            AudioOutputKind.WIRED -> stringResource(R.string.output_wired_audio)
-            AudioOutputKind.BLUETOOTH -> outputRoute.label.ifBlank { stringResource(R.string.output_bluetooth) }
-        }
-        val outputContentDesc = stringResource(R.string.output_switcher_desc, outputDisplayLabel)
         val nowPlayingStr = stringResource(R.string.now_playing)
         val speedAndEffectsStr = stringResource(R.string.speed_and_effects)
         val speedAndFxShortStr = stringResource(R.string.speed_and_fx_short)
@@ -607,7 +592,7 @@ fun FullPlayerScreen(
                             }
                         )
                     }
-                    .padding(top = 8.dp, bottom = 4.dp),
+                    .padding(top = 6.dp, bottom = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
@@ -620,7 +605,7 @@ fun FullPlayerScreen(
                             else palette.inkPrimary.copy(alpha = 0.20f)
                         )
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -866,7 +851,7 @@ fun FullPlayerScreen(
                         else -> BoxWithConstraints(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = if (isWideLayout) 12.dp else 28.dp, vertical = 14.dp)
+                                .padding(horizontal = if (isWideLayout) 12.dp else 20.dp, vertical = 8.dp)
                                 .pointerInput(Unit) {
                                     detectVerticalDragGestures(
                                         onDragStart = { headerDragDy = 0f },
@@ -909,7 +894,7 @@ fun FullPlayerScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp)
-                    .padding(top = 6.dp, bottom = if (isWideLayout) 12.dp else 10.dp)
+                    .padding(top = 4.dp, bottom = if (isWideLayout) 12.dp else 14.dp)
             ) {
                 // Title & Artist on Left + Favorite & Add-to-Playlist circles on Right (no speed/pitch pill!)
                 Row(
@@ -994,7 +979,7 @@ fun FullPlayerScreen(
                                 contentDescriptionText = if (isCurrentFavorite) "Remove from Favorites" else "Add to Favorites",
                                 testTagName = "player_favorite_button",
                                 touchSize = 48.dp,
-                                visualCircleSize = 40.dp,
+                                visualCircleSize = 36.dp,
                                 visualCircleColor = circleButtonBg,
                                 visualCircleBorderColor = circleBorderColor
                             ) {
@@ -1007,7 +992,7 @@ fun FullPlayerScreen(
                                     PlayerFavoriteIcon(
                                         filled = isCurrentFavorite,
                                         color = if (isCurrentFavorite) accent.primary else primaryInk,
-                                        size = 20.dp
+                                        size = 18.dp
                                     )
                                 }
                             }
@@ -1016,20 +1001,20 @@ fun FullPlayerScreen(
                                 contentDescriptionText = "Add to Playlist",
                                 testTagName = "player_add_playlist_button",
                                 touchSize = 48.dp,
-                                visualCircleSize = 40.dp,
+                                visualCircleSize = 36.dp,
                                 visualCircleColor = circleButtonBg,
                                 visualCircleBorderColor = circleBorderColor
                             ) {
                                 PlayerPlaylistAddIcon(
                                     color = primaryInk,
-                                    size = 20.dp
+                                    size = 18.dp
                                 )
                             }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 // Accent dot seekbar + elapsed / remaining timestamps matching screenshot
                 PlayerSeekbarSection(
@@ -1038,10 +1023,10 @@ fun FullPlayerScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 // 5-button transport row matching screenshot:
-                // << (Seek Backward), |< (Previous), Big Accent Circle Play/Pause, >| (Next), >> (Seek Forward)
+                // << (Seek Backward), |< (Previous), Accent Circle Play/Pause, >| (Next), >> (Seek Forward)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1059,7 +1044,7 @@ fun FullPlayerScreen(
                     ) {
                         ScreenshotDoublePrevIcon(
                             color = primaryInk,
-                            size = 26.dp
+                            size = 21.dp
                         )
                     }
 
@@ -1067,17 +1052,17 @@ fun FullPlayerScreen(
                         onClick = onPreviousTrack,
                         contentDescriptionText = "Previous Track",
                         testTagName = "prev_track_button",
-                        touchSize = 52.dp
+                        touchSize = 48.dp
                     ) {
                         ScreenshotSkipPrevIcon(
                             color = primaryInk,
-                            size = 28.dp
+                            size = 22.dp
                         )
                     }
 
                     Box(
                         modifier = Modifier
-                            .size(74.dp)
+                            .size(62.dp)
                             .shadow(
                                 elevation = if (palette.isDark) 10.dp else 8.dp,
                                 shape = CircleShape,
@@ -1111,9 +1096,9 @@ fun FullPlayerScreen(
                             label = "playPauseMorph"
                         ) { playing ->
                             if (playing) {
-                                ScreenshotPauseIcon(color = playButtonInk, size = 32.dp)
+                                ScreenshotPauseIcon(color = playButtonInk, size = 24.dp)
                             } else {
-                                ScreenshotPlayIcon(color = playButtonInk, size = 32.dp)
+                                ScreenshotPlayIcon(color = playButtonInk, size = 24.dp)
                             }
                         }
                     }
@@ -1122,11 +1107,11 @@ fun FullPlayerScreen(
                         onClick = onNextTrack,
                         contentDescriptionText = "Next Track",
                         testTagName = "next_track_button",
-                        touchSize = 52.dp
+                        touchSize = 48.dp
                     ) {
                         ScreenshotSkipNextIcon(
                             color = primaryInk,
-                            size = 28.dp
+                            size = 22.dp
                         )
                     }
 
@@ -1148,12 +1133,12 @@ fun FullPlayerScreen(
                     ) {
                         ScreenshotDoubleNextIcon(
                             color = primaryInk,
-                            size = 26.dp
+                            size = 21.dp
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(22.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
                 // Bottom utility dock preserving current Shuffle, Repeat, Speed & FX, Lyrics, Equalizer & Queue customization
                 Row(
@@ -1362,50 +1347,6 @@ fun FullPlayerScreen(
                         PlayerQueueIcon(
                             color = primaryInk,
                             size = 22.dp
-                        )
-                    }
-                }
-
-                // Live audio output switcher below utility dock
-                Spacer(modifier = Modifier.height(2.dp))
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(CircleShape)
-                            .testTag("audio_output_switcher_button")
-                            .semantics {
-                                role = Role.Button
-                                contentDescription = outputContentDesc
-                            }
-                            .premiumClickable(pressScale = 0.93f) {
-                                openMediaOutputSwitcher(context)
-                            }
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = when (outputRoute.kind) {
-                                AudioOutputKind.BLUETOOTH -> Icons.Rounded.BluetoothAudio
-                                AudioOutputKind.WIRED -> Icons.Rounded.Headphones
-                                AudioOutputKind.SPEAKER -> Icons.Rounded.Speaker
-                            },
-                            contentDescription = null,
-                            tint = secondaryInk,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = outputDisplayLabel,
-                            fontFamily = InterFont,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 12.sp,
-                            color = secondaryInk,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
