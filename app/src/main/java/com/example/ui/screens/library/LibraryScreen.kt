@@ -24,17 +24,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -304,7 +301,7 @@ fun LibraryScreen(
 
     val hasCollapsibleHeader = hasMediaPermission &&
         (isHomeRoot || (activeQuickFilter != HomeQuickFilter.PLAYLISTS && selectedPlaylist == null))
-    val subHeaderLockedOpen = searchExpanded || isAnySelectionMode || browseDropdownExpanded
+    val subHeaderLockedOpen = searchExpanded || browseDropdownExpanded
     val canCollapseSubHeader = hasCollapsibleHeader && !subHeaderLockedOpen &&
         if (isShowingFoldersList) folders.size > 4 else currentVisibleVideos.size > 4
 
@@ -363,13 +360,7 @@ fun LibraryScreen(
             .background(palette.bgPlain)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(
-                    if (selectedFolder != null || selectedPlaylist != null) {
-                        Modifier.windowInsetsPadding(WindowInsets.navigationBars)
-                    } else Modifier
-                )
+            modifier = Modifier.fillMaxSize()
         ) {
             // --- TOP HEADER OR SELECTION TOOLBAR (STICKY) ---
             if (isAnySelectionMode) {
@@ -1621,7 +1612,6 @@ fun LibraryScreen(
             !sortSheetOpen &&
             actionTarget == null &&
             !isAnySelectionMode
-        val isSubScreen = selectedFolder != null || selectedPlaylist != null
         AnimatedVisibility(
             visible = showResumeFab,
             enter = scaleIn(
@@ -1636,15 +1626,7 @@ fun LibraryScreen(
             ) + fadeOut(animationSpec = tween(durationMillis = 150)),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .then(
-                    if (isSubScreen) {
-                        Modifier
-                            .windowInsetsPadding(WindowInsets.navigationBars)
-                            .padding(end = 20.dp, bottom = 47.dp)
-                    } else {
-                        Modifier.padding(end = 20.dp, bottom = 16.dp)
-                    }
-                )
+                .padding(end = 20.dp, bottom = 16.dp)
         ) {
             val candidate = resumeCandidate
             if (candidate != null) {
@@ -1676,6 +1658,14 @@ fun LibraryScreen(
                 currentOrder = settings.sortOrder,
                 accentColor = accentColor,
                 onSelectOrder = { order ->
+                    val targetScrollKey = when {
+                        selectedFolder != null -> "folder_${selectedFolder.treeUri}"
+                        selectedPlaylist != null -> "playlist_${selectedPlaylist.id}"
+                        activeQuickFilter != null -> "filter_${activeQuickFilter.name}"
+                        showAllVideos -> "all_videos"
+                        else -> "folders_list"
+                    }
+                    onSaveScroll("${targetScrollKey}_${order.name}", 0, 0)
                     sortResetNonce++
                     subHeaderCollapsePx = 0f
                     isListAtTop = true

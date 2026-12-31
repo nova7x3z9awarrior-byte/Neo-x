@@ -1025,13 +1025,25 @@ fun FullPlayerScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // 5-button transport row matching screenshot:
-                // << (Seek Backward), |< (Previous), Accent Circle Play/Pause, >| (Next), >> (Seek Forward)
+                // 5-button transport row:
+                // |< (Previous), << (Seek Backward), Accent Circle Play/Pause, >> (Seek Forward), >| (Next)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
+                    SharpIconButton(
+                        onClick = onPreviousTrack,
+                        contentDescriptionText = "Previous Track",
+                        testTagName = "prev_track_button",
+                        touchSize = 48.dp
+                    ) {
+                        ScreenshotSkipPrevIcon(
+                            color = primaryInk,
+                            size = 22.dp
+                        )
+                    }
+
                     SharpIconButton(
                         onClick = {
                             val currentPos = progressFlow.value.positionMs
@@ -1045,18 +1057,6 @@ fun FullPlayerScreen(
                         ScreenshotDoublePrevIcon(
                             color = primaryInk,
                             size = 21.dp
-                        )
-                    }
-
-                    SharpIconButton(
-                        onClick = onPreviousTrack,
-                        contentDescriptionText = "Previous Track",
-                        testTagName = "prev_track_button",
-                        touchSize = 48.dp
-                    ) {
-                        ScreenshotSkipPrevIcon(
-                            color = primaryInk,
-                            size = 22.dp
                         )
                     }
 
@@ -1104,18 +1104,6 @@ fun FullPlayerScreen(
                     }
 
                     SharpIconButton(
-                        onClick = onNextTrack,
-                        contentDescriptionText = "Next Track",
-                        testTagName = "next_track_button",
-                        touchSize = 48.dp
-                    ) {
-                        ScreenshotSkipNextIcon(
-                            color = primaryInk,
-                            size = 22.dp
-                        )
-                    }
-
-                    SharpIconButton(
                         onClick = {
                             val progress = progressFlow.value
                             val maxPos = progress.durationMs.coerceAtLeast(0L)
@@ -1134,6 +1122,18 @@ fun FullPlayerScreen(
                         ScreenshotDoubleNextIcon(
                             color = primaryInk,
                             size = 21.dp
+                        )
+                    }
+
+                    SharpIconButton(
+                        onClick = onNextTrack,
+                        contentDescriptionText = "Next Track",
+                        testTagName = "next_track_button",
+                        touchSize = 48.dp
+                    ) {
+                        ScreenshotSkipNextIcon(
+                            color = primaryInk,
+                            size = 22.dp
                         )
                     }
                 }

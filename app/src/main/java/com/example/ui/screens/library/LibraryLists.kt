@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -156,8 +157,8 @@ internal fun FoldersContent(
 
     key(scrollKey, sortOrder) {
         val sortScopedKey = "${scrollKey}_${sortOrder.name}"
-        val initialScroll = remember(sortScopedKey, sortResetNonce) {
-            if (sortResetNonce > 0) 0 to 0 else onGetSavedScroll(sortScopedKey)
+        val initialScroll = remember(sortScopedKey) {
+            onGetSavedScroll(sortScopedKey)
         }
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isWide = maxWidth >= 600.dp
@@ -167,23 +168,12 @@ internal fun FoldersContent(
                         initialFirstVisibleItemIndex = initialScroll.first,
                         initialFirstVisibleItemScrollOffset = initialScroll.second
                     )
-                    var resetPending by remember(sortScopedKey, sortResetNonce) {
-                        mutableStateOf(sortResetNonce > 0 || (initialScroll.first == 0 && initialScroll.second == 0))
-                    }
+                    var handledSortNonce by remember(sortScopedKey) { mutableIntStateOf(sortResetNonce) }
                     LaunchedEffect(sortScopedKey, sortResetNonce) {
-                        if (sortResetNonce > 0) {
-                            resetPending = true
+                        if (sortResetNonce != handledSortNonce) {
+                            handledSortNonce = sortResetNonce
                             listState.scrollToItem(0, 0)
                             onSaveScroll(sortScopedKey, 0, 0)
-                        }
-                    }
-                    LaunchedEffect(sortScopedKey, sortResetNonce, folderOrderSignature) {
-                        if (resetPending && folders.isNotEmpty()) {
-                            listState.scrollToItem(0, 0)
-                            onSaveScroll(sortScopedKey, 0, 0)
-                            delay(220L)
-                            listState.scrollToItem(0, 0)
-                            resetPending = false
                         }
                     }
                     LaunchedEffect(sortScopedKey, listState) {
@@ -196,7 +186,7 @@ internal fun FoldersContent(
                                     lastAtTop = atTop
                                     onAtTopChanged(atTop)
                                 }
-                                if (!resetPending) {
+                                if (folders.isNotEmpty()) {
                                     onSaveScroll(sortScopedKey, idx, off)
                                 }
                             }
@@ -248,23 +238,12 @@ internal fun FoldersContent(
                         initialFirstVisibleItemIndex = initialScroll.first,
                         initialFirstVisibleItemScrollOffset = initialScroll.second
                     )
-                    var resetPending by remember(sortScopedKey, sortResetNonce) {
-                        mutableStateOf(sortResetNonce > 0 || (initialScroll.first == 0 && initialScroll.second == 0))
-                    }
+                    var handledSortNonce by remember(sortScopedKey) { mutableIntStateOf(sortResetNonce) }
                     LaunchedEffect(sortScopedKey, sortResetNonce) {
-                        if (sortResetNonce > 0) {
-                            resetPending = true
+                        if (sortResetNonce != handledSortNonce) {
+                            handledSortNonce = sortResetNonce
                             gridState.scrollToItem(0, 0)
                             onSaveScroll(sortScopedKey, 0, 0)
-                        }
-                    }
-                    LaunchedEffect(sortScopedKey, sortResetNonce, folderOrderSignature) {
-                        if (resetPending && folders.isNotEmpty()) {
-                            gridState.scrollToItem(0, 0)
-                            onSaveScroll(sortScopedKey, 0, 0)
-                            delay(220L)
-                            gridState.scrollToItem(0, 0)
-                            resetPending = false
                         }
                     }
                     LaunchedEffect(sortScopedKey, gridState) {
@@ -277,7 +256,7 @@ internal fun FoldersContent(
                                     lastAtTop = atTop
                                     onAtTopChanged(atTop)
                                 }
-                                if (!resetPending) {
+                                if (folders.isNotEmpty()) {
                                     onSaveScroll(sortScopedKey, idx, off)
                                 }
                             }
@@ -508,30 +487,19 @@ internal fun VideoFlatList(
 
     key(scrollKey, sortOrder) {
         val sortScopedKey = "${scrollKey}_${sortOrder.name}"
-        val initialScroll = remember(sortScopedKey, sortResetNonce) {
-            if (sortResetNonce > 0) 0 to 0 else onGetSavedScroll(sortScopedKey)
+        val initialScroll = remember(sortScopedKey) {
+            onGetSavedScroll(sortScopedKey)
         }
         val listState = rememberLazyListState(
             initialFirstVisibleItemIndex = initialScroll.first,
             initialFirstVisibleItemScrollOffset = initialScroll.second
         )
-        var resetPending by remember(sortScopedKey, sortResetNonce) {
-            mutableStateOf(sortResetNonce > 0 || (initialScroll.first == 0 && initialScroll.second == 0))
-        }
+        var handledSortNonce by remember(sortScopedKey) { mutableIntStateOf(sortResetNonce) }
         LaunchedEffect(sortScopedKey, sortResetNonce) {
-            if (sortResetNonce > 0) {
-                resetPending = true
+            if (sortResetNonce != handledSortNonce) {
+                handledSortNonce = sortResetNonce
                 listState.scrollToItem(0, 0)
                 onSaveScroll(sortScopedKey, 0, 0)
-            }
-        }
-        LaunchedEffect(sortScopedKey, sortResetNonce, videoOrderSignature) {
-            if (resetPending && videos.isNotEmpty()) {
-                listState.scrollToItem(0, 0)
-                onSaveScroll(sortScopedKey, 0, 0)
-                delay(220L)
-                listState.scrollToItem(0, 0)
-                resetPending = false
             }
         }
         LaunchedEffect(sortScopedKey, listState) {
@@ -544,7 +512,7 @@ internal fun VideoFlatList(
                         lastAtTop = atTop
                         onAtTopChanged(atTop)
                     }
-                    if (!resetPending) {
+                    if (videos.isNotEmpty()) {
                         onSaveScroll(sortScopedKey, idx, off)
                     }
                 }

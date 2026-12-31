@@ -187,6 +187,23 @@ internal fun PlayerGestureLayer(
                         if (latestLongPress2x) continue
 
                         val s = latestSettings
+                        val stats = mpvView.playbackState.value.stats
+                        val vw = stats.width
+                        val vh = stats.height
+                        val containerW = size.width.toFloat().coerceAtLeast(1f)
+                        val containerH = size.height.toFloat().coerceAtLeast(1f)
+                        val (baseDispW, baseDispH) = if (vw > 0 && vh > 0) {
+                            val containerRatio = containerW / containerH
+                            val videoRatio = vw.toFloat() / vh.toFloat()
+                            if (videoRatio > containerRatio) {
+                                containerW to (containerW / videoRatio).coerceAtLeast(1f)
+                            } else {
+                                (containerH * videoRatio).coerceAtLeast(1f) to containerH
+                            }
+                        } else {
+                            containerW to containerH
+                        }
+
                         if (pressed.size >= 2 && s.gesturePinchZoomEnabled) {
                             if (!didPinch) {
                                 didPinch = true
@@ -209,16 +226,14 @@ internal fun PlayerGestureLayer(
                             val pan = event.calculatePan()
                             if (zoom != 1f || pan != Offset.Zero) {
                                 val nextScale = (workingScale * zoom).coerceIn(0.5f, 4.0f)
-                                val nextOffset = if (nextScale <= 1.02f) {
-                                    Offset.Zero
-                                } else {
-                                    val maxPanX = size.width * ((nextScale - 1f) * 0.55f + 0.08f)
-                                    val maxPanY = size.height * ((nextScale - 1f) * 0.55f + 0.08f)
-                                    Offset(
-                                        x = (workingOffset.x + pan.x).coerceIn(-maxPanX, maxPanX),
-                                        y = (workingOffset.y + pan.y).coerceIn(-maxPanY, maxPanY)
-                                    )
-                                }
+                                val deltaFracX = pan.x / (baseDispW * nextScale)
+                                val deltaFracY = pan.y / (baseDispH * nextScale)
+                                val maxPanFrac = (((nextScale - 1f).coerceAtLeast(0f) / nextScale) * 0.5f + 0.45f)
+                                    .coerceIn(0.45f, 1.35f)
+                                val nextOffset = Offset(
+                                    x = (workingOffset.x + deltaFracX).coerceIn(-maxPanFrac, maxPanFrac),
+                                    y = (workingOffset.y + deltaFracY).coerceIn(-maxPanFrac, maxPanFrac)
+                                )
                                 workingScale = nextScale
                                 workingOffset = nextOffset
                                 onScaleOffsetChange(nextScale, nextOffset)
@@ -228,6 +243,23 @@ internal fun PlayerGestureLayer(
                                     timedAutoHide = true
                                 )
                                 event.changes.forEach { it.consume() }
+                            }
+                        } else if (didPinch && pressed.size == 1 && s.gesturePinchZoomEnabled) {
+                            val change = pressed.first()
+                            val dx = change.position.x - change.previousPosition.x
+                            val dy = change.position.y - change.previousPosition.y
+                            if (dx != 0f || dy != 0f) {
+                                val deltaFracX = dx / (baseDispW * workingScale)
+                                val deltaFracY = dy / (baseDispH * workingScale)
+                                val maxPanFrac = (((workingScale - 1f).coerceAtLeast(0f) / workingScale) * 0.5f + 0.45f)
+                                    .coerceIn(0.45f, 1.35f)
+                                val nextOffset = Offset(
+                                    x = (workingOffset.x + deltaFracX).coerceIn(-maxPanFrac, maxPanFrac),
+                                    y = (workingOffset.y + deltaFracY).coerceIn(-maxPanFrac, maxPanFrac)
+                                )
+                                workingOffset = nextOffset
+                                onScaleOffsetChange(workingScale, nextOffset)
+                                change.consume()
                             }
                         } else if (!didPinch && pressed.size == 1) {
                             val change = pressed.first()
@@ -245,9 +277,11 @@ internal fun PlayerGestureLayer(
                                         startPos.y > size.height - verticalEdgeExclusionPx
                                     val isOuterSideStrip = startPos.x < size.width * 0.18f ||
                                         startPos.x > size.width * 0.82f
-                                    val isZoomedIn = workingScale > 1.02f && s.gesturePinchZoomEnabled
+                                    val isZoomedOrPanned = (abs(workingScale - 1f) > 0.02f ||
+                                        abs(workingOffset.x) > 0.01f ||
+                                        abs(workingOffset.y) > 0.01f) && s.gesturePinchZoomEnabled
 
-                                    if (isZoomedIn && !(isOuterSideStrip && abs(totalDragY) > abs(totalDragX))) {
+                                    if (isZoomedOrPanned && !(isOuterSideStrip && abs(totalDragY) > abs(totalDragX))) {
                                         isPanningZoom = true
                                         workingOffset = latestOffset
                                     } else {
@@ -268,11 +302,13 @@ internal fun PlayerGestureLayer(
                             }
 
                             if (isPanningZoom) {
-                                val maxPanX = size.width * ((workingScale - 1f) * 0.55f + 0.08f)
-                                val maxPanY = size.height * ((workingScale - 1f) * 0.55f + 0.08f)
+                                val deltaFracX = dx / (baseDispW * workingScale)
+                                val deltaFracY = dy / (baseDispH * workingScale)
+                                val maxPanFrac = (((workingScale - 1f).coerceAtLeast(0f) / workingScale) * 0.5f + 0.45f)
+                                    .coerceIn(0.45f, 1.35f)
                                 val nextOffset = Offset(
-                                    x = (workingOffset.x + dx).coerceIn(-maxPanX, maxPanX),
-                                    y = (workingOffset.y + dy).coerceIn(-maxPanY, maxPanY)
+                                    x = (workingOffset.x + deltaFracX).coerceIn(-maxPanFrac, maxPanFrac),
+                                    y = (workingOffset.y + deltaFracY).coerceIn(-maxPanFrac, maxPanFrac)
                                 )
                                 workingOffset = nextOffset
                                 onScaleOffsetChange(workingScale, nextOffset)

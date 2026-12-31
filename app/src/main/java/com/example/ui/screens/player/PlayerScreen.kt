@@ -522,6 +522,7 @@ fun PlayerScreen(
         } else {
             videoScale = 1f
             videoOffset = Offset.Zero
+            mpvView.setVideoZoomAndPan(1f, 0f, 0f)
             if (!settings.rememberAspectRatio) {
                 mpvView.setAspectMode(AspectMode.FIT)
             }
@@ -534,6 +535,7 @@ fun PlayerScreen(
         if (settings.rememberBrightness) onSaveBrightness(currentBrightness)
         videoScale = 1f
         videoOffset = Offset.Zero
+        mpvView.setVideoZoomAndPan(1f, 0f, 0f)
         if (!settings.rememberAspectRatio) {
             mpvView.setAspectMode(AspectMode.FIT)
         }
@@ -1620,23 +1622,17 @@ fun PlayerScreen(
         }
     ) {
         val isLandscapeScreen = maxWidth >= maxHeight
+        LaunchedEffect(mpvView, videoScale, videoOffset, isMinimized, isInPipMode) {
+            if (isMinimized || isInPipMode) {
+                mpvView.setVideoZoomAndPan(1f, 0f, 0f)
+            } else {
+                mpvView.setVideoZoomAndPan(videoScale, videoOffset.x, videoOffset.y)
+            }
+        }
+
         AndroidView(
             factory = { mpvView },
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    if (!isMinimized && !isInPipMode) {
-                        scaleX = videoScale
-                        scaleY = videoScale
-                        translationX = videoOffset.x
-                        translationY = videoOffset.y
-                    } else {
-                        scaleX = 1f
-                        scaleY = 1f
-                        translationX = 0f
-                        translationY = 0f
-                    }
-                }
+            modifier = Modifier.fillMaxSize()
         )
 
         if (!isMinimized) {
@@ -2261,10 +2257,11 @@ fun PlayerScreen(
                 videoScale = 1f
                 videoOffset = Offset.Zero
             },
-            onZoomChange = { videoScale = it.coerceIn(0.5f, 3.0f) },
+            onZoomChange = { videoScale = it.coerceIn(0.5f, 4.0f) },
             onResetAspectZoom = {
                 videoScale = 1f
                 videoOffset = Offset.Zero
+                mpvView.setVideoZoomAndPan(1f, 0f, 0f)
             },
             onSelectRotation = { videoRotationDeg = it },
             onToggleMirror = { mirrorFlip = it },
@@ -2304,6 +2301,7 @@ fun PlayerScreen(
             onResetPicture = {
                 videoScale = 1f
                 videoOffset = Offset.Zero
+                mpvView.setVideoZoomAndPan(1f, 0f, 0f)
                 videoRotationDeg = 0
                 mirrorFlip = false
                 nightMode = false

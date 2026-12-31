@@ -1662,10 +1662,10 @@ class PlaybackService : MediaSessionService() {
                 .setSessionCommand(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
                 .build()
 
-            val repeatIcon = if (player.repeatMode == Player.REPEAT_MODE_ONE) {
-                R.drawable.ic_notif_repeat_one
-            } else {
-                R.drawable.ic_notif_repeat
+            val repeatIcon = when (player.repeatMode) {
+                Player.REPEAT_MODE_ONE -> R.drawable.ic_notif_repeat_one
+                Player.REPEAT_MODE_ALL -> R.drawable.ic_notif_repeat
+                else -> R.drawable.ic_notif_repeat_off
             }
             val repeatLabel = when (player.repeatMode) {
                 Player.REPEAT_MODE_ALL -> "Repeat All"

@@ -211,6 +211,7 @@ internal fun PlayerSheetHost(
         ActivePlayerSheet.ASPECT_ZOOM,
         ActivePlayerSheet.EQUALIZER,
         ActivePlayerSheet.PICTURE_ROTATE,
+        ActivePlayerSheet.SUBTITLES,
         ActivePlayerSheet.SUBTITLE_STYLE,
         ActivePlayerSheet.SLEEP_TIMER
     )
@@ -354,22 +355,21 @@ internal fun PlayerSheetHost(
             }
 
             val maxBodyHeight: Dp = when (activeSheet) {
-                ActivePlayerSheet.TOOLS -> minOf(maxHeight * 0.85f, 270.dp)
+                ActivePlayerSheet.TOOLS -> minOf(maxHeight * 0.85f, 240.dp)
                 ActivePlayerSheet.DECODER, ActivePlayerSheet.SPEED -> maxHeight * 0.88f
                 ActivePlayerSheet.ASPECT_ZOOM,
                 ActivePlayerSheet.PICTURE_ROTATE,
+                ActivePlayerSheet.SUBTITLES,
                 ActivePlayerSheet.SUBTITLE_STYLE,
                 ActivePlayerSheet.SLEEP_TIMER,
                 ActivePlayerSheet.BOOKMARKS -> maxHeight * 0.85f
                 ActivePlayerSheet.AUDIO,
-                ActivePlayerSheet.SUBTITLES,
                 ActivePlayerSheet.EQUALIZER,
                 ActivePlayerSheet.PLAYLIST_PICKER,
                 ActivePlayerSheet.MEDIA_INFO -> maxHeight * 0.90f
                 else -> maxHeight * 0.85f
             }
-            val isSelfScrollingSheet = activeSheet == ActivePlayerSheet.AUDIO ||
-                activeSheet == ActivePlayerSheet.SUBTITLES
+            val isSelfScrollingSheet = activeSheet == ActivePlayerSheet.AUDIO
 
             val hPad = if (isCompactLayout) 16.dp else 24.dp
             val topPad = when {

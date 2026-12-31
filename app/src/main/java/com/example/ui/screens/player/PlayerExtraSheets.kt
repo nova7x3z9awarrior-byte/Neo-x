@@ -1107,7 +1107,7 @@ private fun SheetCheckboxRow(
 }
 
 @Composable
-private fun SheetActionButton(
+internal fun SheetActionButton(
     label: String,
     accentColor: Color,
     filled: Boolean,

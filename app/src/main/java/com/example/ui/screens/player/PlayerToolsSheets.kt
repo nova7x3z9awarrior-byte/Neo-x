@@ -187,13 +187,14 @@ internal fun ToolsGridSheetContent(
         )
     )
 
-    OverlaySheetTitle(title = "Playback tools", bottomSpacing = 12.dp)
+    OverlaySheetTitle(title = "Playback tools", bottomSpacing = 10.dp)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        items.chunked(4).forEach { rowItems ->
+        val rows = items.chunked(4)
+        rows.forEachIndexed { rowIdx, rowItems ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(0.dp)
@@ -211,7 +212,7 @@ internal fun ToolsGridSheetContent(
                             .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
                             .clickable(onClick = item.onClick)
-                            .padding(horizontal = 2.dp, vertical = 8.dp),
+                            .padding(horizontal = 2.dp, vertical = 7.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Box(
@@ -252,6 +253,9 @@ internal fun ToolsGridSheetContent(
                 repeat(4 - rowItems.size) {
                     Spacer(modifier = Modifier.weight(1f))
                 }
+            }
+            if (rowIdx == 1 && rows.size > 2) {
+                Spacer(modifier = Modifier.height(10.dp))
             }
         }
     }

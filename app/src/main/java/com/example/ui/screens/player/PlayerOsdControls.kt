@@ -182,7 +182,7 @@ internal fun PlayerOsdOverlay(
     val titleFadeMask = remember {
         Brush.horizontalGradient(
             0.0f to Color.Black,
-            0.84f to Color.Black,
+            0.88f to Color.Black,
             1.0f to Color.Transparent
         )
     }
@@ -223,6 +223,43 @@ internal fun PlayerOsdOverlay(
         val iconClusterGap = if (isLandscape) 6.dp else 2.dp
         val edgeInsetHorizontal = if (isLandscape) 20.dp else 4.dp
 
+        val toolsTransform = hudLayout.toolRow
+        val effectiveToolScale = if (isLandscape) toolsTransform.scale else minOf(toolsTransform.scale, 0.96f)
+        val effectiveToolOffsetX = if (isLandscape) {
+            toolsTransform.offsetXDp
+        } else {
+            (toolsTransform.offsetXDp - 35f).coerceIn(-10f, 0f)
+        }
+        val effectiveToolOffsetY = if (isLandscape) {
+            toolsTransform.offsetYDp
+        } else {
+            (toolsTransform.offsetYDp * 0.72f).coerceIn(-24f, 26f)
+        }
+
+        // Exact horizontal alignment anchors derived from bottom Progress Bar & Playback Tools transforms:
+        // 1) Back chevron visual left tip (19.2.dp inside 48.dp IconButton) aligns directly above bottom seekbar left start
+        // 2) Right-edge action button center (Rotate in landscape; stack in portrait) aligns directly above bottom Tools icon center
+        val safeW = maxWidth
+        val barBoxMaxW = (safeW - hPadding * 2).coerceAtLeast(120.dp)
+        val baseBarWidth = (barBoxMaxW - edgeInsetHorizontal * 2).coerceAtLeast(120.dp)
+        val progressT = hudLayout.progressBar
+        val effectiveBarWidthFactor = if (isLandscape) {
+            progressT.widthFactor.coerceIn(0.40f, 1.08f)
+        } else {
+            (progressT.widthFactor * 0.92f).coerceIn(0.40f, 0.99f)
+        }
+        val effectiveBarOffsetX = if (isLandscape) progressT.offsetXDp else progressT.offsetXDp.coerceIn(-8f, 8f)
+        val barWidth = baseBarWidth * effectiveBarWidthFactor
+        val seekBarLeftFromSafeStart = hPadding + (barBoxMaxW - barWidth) / 2f + effectiveBarOffsetX.dp
+        val backChevronTipInButtonDp = 19.2.dp
+        val topTitleShiftXDp = (seekBarLeftFromSafeStart - backChevronTipInButtonDp).value + hudLayout.topTitle.offsetXDp
+
+        val toolsRightFromSafeEnd = hPadding + edgeInsetHorizontal - effectiveToolOffsetX.dp +
+            24.dp * (effectiveToolScale - 1f)
+        val topRightEndPadding = toolsRightFromSafeEnd.coerceAtLeast(0.dp)
+        val topRightExtraShiftXDp = (if (toolsRightFromSafeEnd < 0.dp) -toolsRightFromSafeEnd.value else 0f) +
+            hudLayout.topActions.offsetXDp
+
         if (showMainControls) {
             // Contrast Scrims matching HTML reference
             Box(
@@ -248,11 +285,12 @@ internal fun PlayerOsdOverlay(
             val density = LocalDensity.current
             fun Modifier.applyHudTransform(
                 t: HudControlTransform,
-                origin: TransformOrigin = TransformOrigin.Center
+                origin: TransformOrigin = TransformOrigin.Center,
+                overrideOffsetXDp: Float = t.offsetXDp
             ): Modifier = this.graphicsLayer {
                 scaleX = t.scale
                 scaleY = t.scale
-                translationX = with(density) { t.offsetXDp.dp.toPx() }
+                translationX = with(density) { overrideOffsetXDp.dp.toPx() }
                 translationY = with(density) { t.offsetYDp.dp.toPx() }
                 transformOrigin = origin
             }
@@ -263,14 +301,18 @@ internal fun PlayerOsdOverlay(
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .windowInsetsPadding(topBarInsets)
-                    .padding(start = hPadding - 4.dp, end = hPadding, top = topPadding),
+                    .padding(start = 0.dp, end = topRightEndPadding, top = topPadding),
                 verticalAlignment = if (isLandscape) Alignment.CenterVertically else Alignment.Top
             ) {
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
-                        .applyHudTransform(hudLayout.topTitle, TransformOrigin(0f, 0.5f)),
+                        .applyHudTransform(
+                            t = hudLayout.topTitle,
+                            origin = TransformOrigin(0f, 0.5f),
+                            overrideOffsetXDp = topTitleShiftXDp
+                        ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
@@ -319,7 +361,7 @@ internal fun PlayerOsdOverlay(
 
                     Spacer(modifier = Modifier.width(6.dp))
 
-                    // Single-line Video Title with smooth right fade ending right at the Screenshot icon
+                    // Single-line Video Title with smooth right fade ending right before the Screenshot icon
                     val fullTitle = if (sleepTimerMinutes != null) {
                         "${video.title} · ${sleepTimerMinutes}m"
                     } else {
@@ -337,7 +379,7 @@ internal fun PlayerOsdOverlay(
                         overflow = TextOverflow.Clip,
                         modifier = Modifier
                             .weight(1f)
-                            .padding(end = if (isLandscape) 10.dp else 4.dp)
+                            .padding(end = 2.dp)
                             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                             .drawWithContent {
                                 drawContent()
@@ -384,7 +426,11 @@ internal fun PlayerOsdOverlay(
 
                 if (isLandscape) {
                     Row(
-                        modifier = Modifier.applyHudTransform(hudLayout.topActions, TransformOrigin(1f, 0.5f)),
+                        modifier = Modifier.applyHudTransform(
+                            t = hudLayout.topActions,
+                            origin = TransformOrigin(1f, 0.5f),
+                            overrideOffsetXDp = topRightExtraShiftXDp
+                        ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(iconClusterGap)
                     ) {
@@ -392,7 +438,11 @@ internal fun PlayerOsdOverlay(
                     }
                 } else {
                     Column(
-                        modifier = Modifier.applyHudTransform(hudLayout.topActions, TransformOrigin(1f, 0f)),
+                        modifier = Modifier.applyHudTransform(
+                            t = hudLayout.topActions,
+                            origin = TransformOrigin(1f, 0f),
+                            overrideOffsetXDp = topRightExtraShiftXDp
+                        ),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy((-4).dp)
                     ) {
@@ -405,20 +455,8 @@ internal fun PlayerOsdOverlay(
         // --- BOTTOM REGION ---
         // Row 1 (above-bar-row): 6 Playback tools (right)
         // Row 2 (bottom-progress-area): Full-width pure white seekbar (no inline timestamps)
-        // Row 3 (below-bar-row): Elapsed above Lock (left) + Prev/Play-Pause/Next (center) + Remaining above Aspect Ratio (right)
+        // Row 3 (below-bar-row): Elapsed time above Lock (left) + Prev/Play-Pause/Next (center) + Remaining above Aspect Ratio (right)
         val toolDensity = LocalDensity.current
-        val toolsTransform = hudLayout.toolRow
-        val effectiveToolScale = if (isLandscape) toolsTransform.scale else minOf(toolsTransform.scale, 0.96f)
-        val effectiveToolOffsetX = if (isLandscape) {
-            toolsTransform.offsetXDp
-        } else {
-            (toolsTransform.offsetXDp - 35f).coerceIn(-10f, 0f)
-        }
-        val effectiveToolOffsetY = if (isLandscape) {
-            toolsTransform.offsetYDp
-        } else {
-            (toolsTransform.offsetYDp * 0.72f).coerceIn(-24f, 26f)
-        }
         val toolVisualTopShiftPx = with(toolDensity) { effectiveToolOffsetY.coerceAtLeast(0f).dp.toPx() }.roundToInt()
 
         Column(

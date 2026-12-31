@@ -24,6 +24,7 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.log2
 
 class KinoXMpvView @JvmOverloads constructor(
     context: Context,
@@ -378,6 +379,11 @@ class KinoXMpvView @JvmOverloads constructor(
     fun prepareMediaSwitch(nextUri: String) {
         _subtitleText.value = ""
         awaitLoadResultForCurrentFile = false
+        withMpv("reset-zoom-switch") {
+            mpv.setPropertyDouble("video-zoom", 0.0)
+            mpv.setPropertyDouble("video-pan-x", 0.0)
+            mpv.setPropertyDouble("video-pan-y", 0.0)
+        }
         _playbackState.update {
             it.copy(
                 activeMediaUri = nextUri,
@@ -498,6 +504,9 @@ class KinoXMpvView @JvmOverloads constructor(
                         "none"
                     }
                     mpv.setPropertyString("start", startOpt)
+                    mpv.setPropertyDouble("video-zoom", 0.0)
+                    mpv.setPropertyDouble("video-pan-x", 0.0)
+                    mpv.setPropertyDouble("video-pan-y", 0.0)
                     mpv.command("loadfile", targetPath)
                     mpv.setPropertyBoolean("pause", false)
                     pendingFilePath = null
@@ -893,8 +902,24 @@ class KinoXMpvView @JvmOverloads constructor(
                     mpv.setPropertyString("video-unscaled", "yes")
                 }
             }
+            mpv.setPropertyDouble("video-zoom", 0.0)
+            mpv.setPropertyDouble("video-pan-x", 0.0)
+            mpv.setPropertyDouble("video-pan-y", 0.0)
         }
         _playbackState.update { it.copy(aspectMode = mode) }
+    }
+
+    fun setVideoZoomAndPan(scale: Float, panXFrac: Float, panYFrac: Float) {
+        if (!isEngineInitialized || isDestroyed) return
+        val clampedScale = scale.coerceIn(0.5f, 4.0f)
+        val zoomLog2 = log2(clampedScale.toDouble())
+        val clampedPanX = panXFrac.toDouble().coerceIn(-1.5, 1.5)
+        val clampedPanY = panYFrac.toDouble().coerceIn(-1.5, 1.5)
+        withMpv("video-zoom-pan") {
+            mpv.setPropertyDouble("video-zoom", zoomLog2)
+            mpv.setPropertyDouble("video-pan-x", clampedPanX)
+            mpv.setPropertyDouble("video-pan-y", clampedPanY)
+        }
     }
 
     fun cycleAspectMode(): AspectMode {

@@ -1,20 +1,26 @@
 package com.example.ui.screens.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -27,7 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.player.TrackItem
@@ -36,6 +42,7 @@ import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.InkSecondary
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.SignalCoral
+import com.example.ui.theme.SurfaceBorder
 import com.example.ui.theme.SurfaceCarbon
 import com.example.ui.theme.SurfaceElevated
 import java.util.Locale
@@ -382,7 +389,7 @@ private fun EqSliderRow(
 }
 
 @Composable
-internal fun ColumnScope.SubtitleSheetContent(
+internal fun SubtitleSheetContent(
     tracks: List<TrackItem>,
     subDelaySec: Double,
     subSpeedPercent: Int,
@@ -393,22 +400,50 @@ internal fun ColumnScope.SubtitleSheetContent(
     onSubSpeedChange: (Int) -> Unit,
     onOpenStyleSheet: () -> Unit
 ) {
-    OverlaySheetTitle(title = "Subtitle", bottomSpacing = 14.dp)
+    val activeTrack = tracks.firstOrNull { it.isSelected }
+    val statusText = when {
+        activeTrack == null -> "Off"
+        activeTrack.isExternal -> "[EXT] ${activeTrack.title}"
+        else -> activeTrack.title
+    }
+
+    CompactSheetTitle(
+        title = "Subtitles",
+        trailing = {
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = if (activeTrack != null) accentColor else InkSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    )
+
+    Spacer(modifier = Modifier.height(10.dp))
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .weight(1f, fill = false)
+            .heightIn(max = 180.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(SurfaceCarbon)
+            .border(1.dp, SurfaceBorder, RoundedCornerShape(14.dp))
             .verticalScroll(rememberScrollState())
+            .padding(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        OverlayRadioRow(
-            label = "Disable",
-            selected = tracks.none { it.isSelected },
+        SubtitleTrackRow(
+            label = "Off (Disable subtitles)",
+            selected = activeTrack == null,
             accentColor = accentColor,
             onClick = { onSelectTrack(-1) }
         )
         tracks.forEach { track ->
-            OverlayRadioRow(
+            SubtitleTrackRow(
                 label = if (track.isExternal) "[EXT] ${track.title}" else track.title,
                 selected = track.isSelected,
                 accentColor = accentColor,
@@ -417,33 +452,189 @@ internal fun ColumnScope.SubtitleSheetContent(
         }
     }
 
-    Spacer(modifier = Modifier.height(14.dp))
+    Spacer(modifier = Modifier.height(12.dp))
 
-    OverlayStepperRow(
-        label = "Synchronization",
-        valueText = String.format(Locale.US, "%.2fs", subDelaySec).let {
-            if (subDelaySec > 0.005) "+$it" else it
-        },
-        onMinus = { onSubDelayChange(subDelaySec - 0.1) },
-        onReset = { onSubDelayChange(0.0) },
-        onPlus = { onSubDelayChange(subDelaySec + 0.1) }
-    )
-
-    Spacer(modifier = Modifier.height(4.dp))
-
-    OverlayStepperRow(
-        label = "Subtitle Speed",
-        valueText = "$subSpeedPercent%",
-        onMinus = { onSubSpeedChange((subSpeedPercent - 1).coerceIn(50, 200)) },
-        onReset = { onSubSpeedChange(100) },
-        onPlus = { onSubSpeedChange((subSpeedPercent + 1).coerceIn(50, 200)) }
-    )
-
-    OverlayFooterLinks(
-        leftLabel = "Open subtitle",
-        rightLabel = "Style & Reset",
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Subtitle Sync / Delay",
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+            color = InkPrimary
+        )
+        Text(
+            text = String.format(Locale.US, "%.2fs", subDelaySec).let {
+                if (subDelaySec > 0.005) "+$it" else it
+            },
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.Bold
+            ),
+            color = if (abs(subDelaySec) > 0.01) accentColor else InkSecondary
+        )
+    }
+    KinoXThinSlider(
+        value = subDelaySec.toFloat().coerceIn(-5f, 5f),
+        valueRange = -5f..5f,
         accentColor = accentColor,
-        onLeftClick = onAddExternalSubtitle,
-        onRightClick = onOpenStyleSheet
+        onValueChange = { onSubDelayChange(((it * 10f).roundToInt() / 10f).toDouble()) },
+        modifier = Modifier.fillMaxWidth()
     )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        SheetChip(
+            label = "-0.5s",
+            selected = false,
+            accentColor = accentColor,
+            height = 32.dp,
+            cornerRadius = 10.dp,
+            onClick = { onSubDelayChange(subDelaySec - 0.5) },
+            modifier = Modifier.weight(1f)
+        )
+        SheetChip(
+            label = "-0.1s",
+            selected = false,
+            accentColor = accentColor,
+            height = 32.dp,
+            cornerRadius = 10.dp,
+            onClick = { onSubDelayChange(subDelaySec - 0.1) },
+            modifier = Modifier.weight(1f)
+        )
+        SheetChip(
+            label = "Reset",
+            selected = abs(subDelaySec) < 0.01,
+            accentColor = accentColor,
+            height = 32.dp,
+            cornerRadius = 10.dp,
+            onClick = { onSubDelayChange(0.0) },
+            modifier = Modifier.weight(1f)
+        )
+        SheetChip(
+            label = "+0.1s",
+            selected = false,
+            accentColor = accentColor,
+            height = 32.dp,
+            cornerRadius = 10.dp,
+            onClick = { onSubDelayChange(subDelaySec + 0.1) },
+            modifier = Modifier.weight(1f)
+        )
+        SheetChip(
+            label = "+0.5s",
+            selected = false,
+            accentColor = accentColor,
+            height = 32.dp,
+            cornerRadius = 10.dp,
+            onClick = { onSubDelayChange(subDelaySec + 0.5) },
+            modifier = Modifier.weight(1f)
+        )
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Subtitle Speed",
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+            color = InkPrimary
+        )
+        Text(
+            text = "$subSpeedPercent%",
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.Bold
+            ),
+            color = if (subSpeedPercent != 100) accentColor else InkSecondary
+        )
+    }
+    KinoXThinSlider(
+        value = subSpeedPercent.toFloat().coerceIn(50f, 200f),
+        valueRange = 50f..200f,
+        accentColor = accentColor,
+        onValueChange = { onSubSpeedChange(it.roundToInt().coerceIn(50, 200)) },
+        modifier = Modifier.fillMaxWidth()
+    )
+
+    Spacer(modifier = Modifier.height(8.dp))
+    HorizontalDivider(color = SurfaceBorder, thickness = 1.dp)
+    Spacer(modifier = Modifier.height(10.dp))
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        SheetActionButton(
+            label = "Load Subtitle",
+            accentColor = accentColor,
+            filled = false,
+            height = 40.dp,
+            onClick = onAddExternalSubtitle,
+            modifier = Modifier.weight(1f)
+        )
+        SheetActionButton(
+            label = "Subtitle Style",
+            accentColor = accentColor,
+            filled = true,
+            height = 40.dp,
+            onClick = onOpenStyleSheet,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun SubtitleTrackRow(
+    label: String,
+    selected: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) accentColor.copy(alpha = 0.16f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(16.dp)
+                .border(
+                    width = 1.8.dp,
+                    color = if (selected) accentColor else InkSecondary.copy(alpha = 0.7f),
+                    shape = CircleShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(accentColor)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 13.5.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+            ),
+            color = if (selected) Color.White else InkPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
