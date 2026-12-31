@@ -56,6 +56,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Refresh
@@ -519,6 +520,11 @@ fun PlayerScreen(
         if (audioOnly) {
             onMinimizeToBackground()
         } else {
+            videoScale = 1f
+            videoOffset = Offset.Zero
+            if (!settings.rememberAspectRatio) {
+                mpvView.setAspectMode(AspectMode.FIT)
+            }
             onExitPlayer()
         }
     }
@@ -526,6 +532,11 @@ fun PlayerScreen(
     fun closeFromSleepTimer() {
         saveCurrentProgress(force = true)
         if (settings.rememberBrightness) onSaveBrightness(currentBrightness)
+        videoScale = 1f
+        videoOffset = Offset.Zero
+        if (!settings.rememberAspectRatio) {
+            mpvView.setAspectMode(AspectMode.FIT)
+        }
         onExitPlayer()
     }
 
@@ -1605,6 +1616,7 @@ fun PlayerScreen(
             Modifier
                 .fillMaxSize()
                 .background(Color.Black)
+                .clipToBounds()
         }
     ) {
         val isLandscapeScreen = maxWidth >= maxHeight
@@ -1945,7 +1957,6 @@ fun PlayerScreen(
             accentColor = accentColor,
             audioOnly = audioOnly,
             sleepTimerMinutes = sleepTimerMinutes,
-            videoScale = videoScale,
             showRemainingTime = showRemainingTime,
             hasPrevious = queue.hasPrevious,
             hasNext = queue.hasNext,
@@ -1979,11 +1990,6 @@ fun PlayerScreen(
                 toggleAudioOnlyMode(closeSheet = false)
             },
             onEnterPip = ::enterPipMode,
-            onResetZoom = {
-                videoScale = 1f
-                videoOffset = Offset.Zero
-                bumpInteraction()
-            },
             onToggleRemainingTime = { showRemainingTime = !showRemainingTime },
             onSeekPreview = { targetSec ->
                 mpvView.seekPreview(targetSec)

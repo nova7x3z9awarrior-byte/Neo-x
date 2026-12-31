@@ -597,47 +597,6 @@ fun LibraryScreen(
                         ) {
                             DropdownMenuItem(
                                 text = {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Equalizer",
-                                            fontFamily = InterFamily,
-                                            fontSize = 14.sp,
-                                            fontWeight = if (state.equalizer.enabled) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (state.equalizer.enabled) accent.primary else palette.inkPrimary
-                                        )
-                                        if (state.equalizer.enabled) {
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                text = "ON",
-                                                fontFamily = InterFamily,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = accent.primary
-                                            )
-                                        }
-                                    }
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Equalizer,
-                                        contentDescription = null,
-                                        tint = if (state.equalizer.enabled) accent.primary else palette.inkSecondary,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                },
-                                modifier = Modifier.testTag("library_menu_equalizer"),
-                                onClick = {
-                                    libMenuExpanded = false
-                                    onOpenEqualizer()
-                                }
-                            )
-                            HorizontalDivider(thickness = 0.75.dp, color = palette.lineSubtle)
-                            DropdownMenuItem(
-                                text = {
                                     Text(
                                         text = "Scan Device Library",
                                         fontFamily = InterFamily,
@@ -657,53 +616,6 @@ fun LibraryScreen(
                                 onClick = {
                                     libMenuExpanded = false
                                     onScanDeviceLibrary()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "Load Local Audio",
-                                        fontFamily = InterFamily,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = palette.inkPrimary
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.LibraryMusic,
-                                        contentDescription = null,
-                                        tint = palette.inkSecondary,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                },
-                                onClick = {
-                                    libMenuExpanded = false
-                                    onLoadLocalAudio()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = "Add Music Folder",
-                                        fontFamily = InterFamily,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = palette.inkPrimary
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CreateNewFolder,
-                                        contentDescription = null,
-                                        tint = palette.inkSecondary,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                },
-                                modifier = Modifier.testTag("library_menu_add_folder"),
-                                onClick = {
-                                    libMenuExpanded = false
-                                    onAddMusicFolder()
                                 }
                             )
                             DropdownMenuItem(

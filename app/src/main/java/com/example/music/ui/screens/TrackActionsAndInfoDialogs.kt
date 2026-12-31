@@ -4,6 +4,9 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.os.Build
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import androidx.core.net.toUri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -731,7 +734,8 @@ fun DeleteConfirmDialog(
 private data class AudioTechMetadata(
     val sampleRateHz: Int? = null,
     val bitrateKbps: Int? = null,
-    val channelCount: Int? = null
+    val channelCount: Int? = null,
+    val locationPath: String? = null
 )
 
 @Composable
@@ -811,10 +815,13 @@ fun TrackInfoDialog(
                 bitrateBps = ((track.sizeBytes * 8000L) / track.durationMs).toInt()
             }
 
+            val resolvedDir = resolveTrackDirectoryPath(context, track.uri)
+
             AudioTechMetadata(
                 sampleRateHz = sampleRate?.takeIf { it > 0 },
                 bitrateKbps = bitrateBps?.takeIf { it > 0 }?.let { (it / 1000.0).roundToInt() },
-                channelCount = channels?.takeIf { it > 0 }
+                channelCount = channels?.takeIf { it > 0 },
+                locationPath = resolvedDir
             )
         }
     }
@@ -849,7 +856,7 @@ fun TrackInfoDialog(
                 InfoLine("Name", track.title)
                 InfoLine("Artist", track.artist)
                 InfoLine("Album", track.album)
-                InfoLine("Location", track.folderName)
+                InfoLine("Location", techMeta.locationPath ?: track.folderName)
                 InfoLine("Duration", formatTimeMs(track.durationMs))
                 techMeta.sampleRateHz?.let { sr ->
                     InfoLine("Sample Rate", "${String.format(Locale.US, "%.1f", sr / 1000f)} kHz")
@@ -890,6 +897,60 @@ fun TrackInfoDialog(
             }
         }
     }
+}
+
+private fun resolveTrackDirectoryPath(context: android.content.Context, uriStr: String): String? {
+    val parsed = runCatching { uriStr.toUri() }.getOrNull() ?: return null
+    when (parsed.scheme?.lowercase()) {
+        "file" -> return parsed.path?.let { File(it).parent?.takeIf { p -> p.isNotBlank() } }
+        "content" -> {
+            if (parsed.authority == MediaStore.AUTHORITY) {
+                val projection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    arrayOf(MediaStore.MediaColumns.DATA, MediaStore.MediaColumns.RELATIVE_PATH)
+                } else {
+                    arrayOf(MediaStore.MediaColumns.DATA)
+                }
+                runCatching {
+                    context.contentResolver.query(parsed, projection, null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val dataIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                            if (dataIdx >= 0) {
+                                val dataPath = cursor.getString(dataIdx)
+                                if (!dataPath.isNullOrBlank()) {
+                                    File(dataPath).parent?.takeIf { it.isNotBlank() }?.let { return it }
+                                }
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                val relIdx = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                                if (relIdx >= 0) {
+                                    val relPath = cursor.getString(relIdx)?.trim('/')
+                                    val base = Environment.getExternalStorageDirectory().absolutePath
+                                    return if (relPath.isNullOrEmpty()) base else "$base/$relPath"
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (parsed.authority == "com.android.externalstorage.documents") {
+                val docId = runCatching { DocumentsContract.getDocumentId(parsed) }.getOrNull()
+                if (!docId.isNullOrBlank()) {
+                    val colon = docId.indexOf(':')
+                    if (colon >= 0) {
+                        val vol = docId.substring(0, colon)
+                        val rel = docId.substring(colon + 1).trim('/')
+                        val root = if (vol.equals("primary", ignoreCase = true)) {
+                            Environment.getExternalStorageDirectory().absolutePath
+                        } else {
+                            "/storage/$vol"
+                        }
+                        val full = if (rel.isEmpty()) root else "$root/$rel"
+                        return File(full).parent?.takeIf { it.isNotBlank() } ?: full
+                    }
+                }
+            }
+        }
+    }
+    return null
 }
 
 @Composable

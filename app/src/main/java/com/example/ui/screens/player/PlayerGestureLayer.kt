@@ -157,16 +157,19 @@ internal fun PlayerGestureLayer(
                     val totalDurationSec = mpvView.playbackState.value.durationSec
                     var pendingSeekTarget = startPosSec
                     var dragMode: GestureHudType? = null
+                    var isPanningZoom = false
                     var totalDragX = 0f
                     var totalDragY = 0f
                     var didPinch = false
+                    var workingScale = latestScale
+                    var workingOffset = latestOffset
                     val dragRangePx = (size.height * 0.72f).coerceIn(minRangePx, maxRangePx)
 
                     while (true) {
                         val event = awaitPointerEvent()
                         val pressed = event.changes.filter { it.pressed }
                         if (pressed.isEmpty()) {
-                            if (dragMode == GestureHudType.SEEK && totalDurationSec > 0.0) {
+                            if (!didPinch && dragMode == GestureHudType.SEEK && totalDurationSec > 0.0) {
                                 mpvView.seekTo(pendingSeekTarget)
                             }
                             if (dragMode == GestureHudType.BRIGHTNESS && latestSettings.rememberBrightness) {
@@ -185,7 +188,16 @@ internal fun PlayerGestureLayer(
 
                         val s = latestSettings
                         if (pressed.size >= 2 && s.gesturePinchZoomEnabled) {
-                            didPinch = true
+                            if (!didPinch) {
+                                didPinch = true
+                                if (dragMode != null) {
+                                    dragMode = null
+                                    hudState.clear()
+                                }
+                                isPanningZoom = false
+                                workingScale = latestScale
+                                workingOffset = latestOffset
+                            }
                             val rawZoom = event.calculateZoom()
                             val sensFactor = when (s.pinchZoomSensitivity.uppercase()) {
                                 "LOW", "SLOW" -> 1.0f
@@ -196,15 +208,19 @@ internal fun PlayerGestureLayer(
                             val zoom = 1f + (rawZoom - 1f) * sensFactor
                             val pan = event.calculatePan()
                             if (zoom != 1f || pan != Offset.Zero) {
-                                val nextScale = (latestScale * zoom).coerceIn(0.5f, 4.0f)
+                                val nextScale = (workingScale * zoom).coerceIn(0.5f, 4.0f)
                                 val nextOffset = if (nextScale <= 1.02f) {
                                     Offset.Zero
                                 } else {
+                                    val maxPanX = size.width * ((nextScale - 1f) * 0.55f + 0.08f)
+                                    val maxPanY = size.height * ((nextScale - 1f) * 0.55f + 0.08f)
                                     Offset(
-                                        x = (latestOffset.x + pan.x).coerceIn(-size.width * 0.7f, size.width * 0.7f),
-                                        y = (latestOffset.y + pan.y).coerceIn(-size.height * 0.7f, size.height * 0.7f)
+                                        x = (workingOffset.x + pan.x).coerceIn(-maxPanX, maxPanX),
+                                        y = (workingOffset.y + pan.y).coerceIn(-maxPanY, maxPanY)
                                     )
                                 }
+                                workingScale = nextScale
+                                workingOffset = nextOffset
                                 onScaleOffsetChange(nextScale, nextOffset)
                                 hudState.update(
                                     type = GestureHudType.ZOOM,
@@ -220,29 +236,48 @@ internal fun PlayerGestureLayer(
                             totalDragX += dx
                             totalDragY += dy
 
-                            if (dragMode == null) {
+                            if (dragMode == null && !isPanningZoom) {
                                 val touchSlop = viewConfiguration.touchSlop * 1.4f
                                 if (abs(totalDragX) > touchSlop || abs(totalDragY) > touchSlop) {
                                     val isLeftHalf = startPos.x < size.width * 0.5f
                                     val isVolumeSide = if (s.volumeSwipeOnRight) !isLeftHalf else isLeftHalf
                                     val isInVerticalEdgeZone = startPos.y < verticalEdgeExclusionPx ||
                                         startPos.y > size.height - verticalEdgeExclusionPx
-                                    dragMode = when {
-                                        abs(totalDragX) > abs(totalDragY) && s.gestureSeekEnabled ->
-                                            GestureHudType.SEEK
-                                        !isInVerticalEdgeZone && !isVolumeSide && s.gestureBrightnessEnabled ->
-                                            GestureHudType.BRIGHTNESS
-                                        !isInVerticalEdgeZone && isVolumeSide && s.gestureVolumeEnabled ->
-                                            GestureHudType.VOLUME
-                                        else -> null
-                                    }
-                                    if (dragMode == GestureHudType.BRIGHTNESS || dragMode == GestureHudType.VOLUME) {
-                                        onHideControlsForDrag()
+                                    val isOuterSideStrip = startPos.x < size.width * 0.18f ||
+                                        startPos.x > size.width * 0.82f
+                                    val isZoomedIn = workingScale > 1.02f && s.gesturePinchZoomEnabled
+
+                                    if (isZoomedIn && !(isOuterSideStrip && abs(totalDragY) > abs(totalDragX))) {
+                                        isPanningZoom = true
+                                        workingOffset = latestOffset
+                                    } else {
+                                        dragMode = when {
+                                            abs(totalDragX) > abs(totalDragY) && s.gestureSeekEnabled ->
+                                                GestureHudType.SEEK
+                                            !isInVerticalEdgeZone && !isVolumeSide && s.gestureBrightnessEnabled ->
+                                                GestureHudType.BRIGHTNESS
+                                            !isInVerticalEdgeZone && isVolumeSide && s.gestureVolumeEnabled ->
+                                                GestureHudType.VOLUME
+                                            else -> null
+                                        }
+                                        if (dragMode == GestureHudType.BRIGHTNESS || dragMode == GestureHudType.VOLUME) {
+                                            onHideControlsForDrag()
+                                        }
                                     }
                                 }
                             }
 
-                            when (dragMode) {
+                            if (isPanningZoom) {
+                                val maxPanX = size.width * ((workingScale - 1f) * 0.55f + 0.08f)
+                                val maxPanY = size.height * ((workingScale - 1f) * 0.55f + 0.08f)
+                                val nextOffset = Offset(
+                                    x = (workingOffset.x + dx).coerceIn(-maxPanX, maxPanX),
+                                    y = (workingOffset.y + dy).coerceIn(-maxPanY, maxPanY)
+                                )
+                                workingOffset = nextOffset
+                                onScaleOffsetChange(workingScale, nextOffset)
+                                change.consume()
+                            } else when (dragMode) {
                                 GestureHudType.BRIGHTNESS -> {
                                     val delta = (-totalDragY / dragRangePx) * s.volBrightSensitivity.coerceIn(0.5f, 4.0f)
                                     val next = (startBrightness + delta).coerceIn(0.01f, 1.0f)

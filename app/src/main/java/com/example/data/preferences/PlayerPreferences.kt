@@ -67,7 +67,7 @@ data class PlayerSettings(
     val subtitleEncoding: String = "UTF-8",
     val defaultDecoder: DecoderMode = DecoderMode.HW,
     val defaultAspectMode: AspectMode = AspectMode.FIT,
-    val rememberAspectRatio: Boolean = true,
+    val rememberAspectRatio: Boolean = false,
     val orientationMode: VideoOrientationMode = VideoOrientationMode.VIDEO_AUTO,
     val defaultSpeed: Float = 1.0f,
     val doubleTapSeekSeconds: Int = 10,
@@ -305,7 +305,7 @@ class PlayerPreferencesRepository(private val context: Context) {
             subtitleEncoding = prefs[Keys.SUBTITLE_ENCODING] ?: "UTF-8",
             defaultDecoder = prefs[Keys.DEFAULT_DECODER]?.let { runCatching { DecoderMode.valueOf(it) }.getOrNull() } ?: DecoderMode.HW,
             defaultAspectMode = prefs[Keys.DEFAULT_ASPECT]?.let { runCatching { AspectMode.valueOf(it) }.getOrNull() } ?: AspectMode.FIT,
-            rememberAspectRatio = prefs[Keys.REMEMBER_ASPECT_RATIO] ?: true,
+            rememberAspectRatio = prefs[Keys.REMEMBER_ASPECT_RATIO] ?: false,
             orientationMode = prefs[Keys.ORIENTATION_MODE]?.let { runCatching { VideoOrientationMode.valueOf(it) }.getOrNull() } ?: VideoOrientationMode.VIDEO_AUTO,
             defaultSpeed = prefs[Keys.DEFAULT_SPEED] ?: 1.0f,
             doubleTapSeekSeconds = prefs[Keys.DOUBLE_TAP_SEEK_SEC] ?: 10,
@@ -699,7 +699,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         it[Keys.SUBTITLE_ENCODING] = "UTF-8"
         it[Keys.DEFAULT_DECODER] = DecoderMode.HW.name
         it[Keys.DEFAULT_ASPECT] = AspectMode.FIT.name
-        it[Keys.REMEMBER_ASPECT_RATIO] = true
+        it[Keys.REMEMBER_ASPECT_RATIO] = false
         it[Keys.ORIENTATION_MODE] = VideoOrientationMode.VIDEO_AUTO.name
         it[Keys.DEFAULT_SPEED] = 1.0f
         it[Keys.DOUBLE_TAP_SEEK_SEC] = 10

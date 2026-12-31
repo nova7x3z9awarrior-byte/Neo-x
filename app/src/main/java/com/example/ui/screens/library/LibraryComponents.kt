@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.player.HomeQuickFilter
 import com.example.ui.theme.InterFamily
+import com.example.ui.theme.NexaFolderLockIcon
 import com.example.ui.theme.NexaFolderPermissionIcon
 import com.example.ui.theme.NexaQuickFilterIcon
 import com.example.ui.theme.NexaSearchIcon
@@ -145,11 +146,18 @@ private fun QuickFilterTile(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                NexaQuickFilterIcon(
-                    filter = filter,
-                    tint = iconTint,
-                    modifier = Modifier.size(16.dp)
-                )
+                if (filter == HomeQuickFilter.PRIVATE_VAULT) {
+                    NexaFolderLockIcon(
+                        tint = iconTint,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else {
+                    NexaQuickFilterIcon(
+                        filter = filter,
+                        tint = iconTint,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
                 Text(
                     text = label,
                     fontFamily = InterFamily,

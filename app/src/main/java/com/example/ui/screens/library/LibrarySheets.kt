@@ -1,5 +1,11 @@
 package com.example.ui.screens.library
 
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -63,6 +69,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -85,9 +92,12 @@ import com.example.ui.theme.onAccentColor
 import com.example.utils.formatDurationMs
 import com.example.utils.formatFileSize
 import com.example.utils.formatResolutionTag
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -649,14 +659,63 @@ internal fun ItemPropertiesDialog(
     onDismiss: () -> Unit
 ) {
     val palette = NexaTheme.colors
+    val context = LocalContext.current
     val dateFmt = remember { SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.getDefault()) }
 
-    val rows = remember(target) {
+    val fallbackLocation = remember(target) {
+        when (target) {
+            is PropertiesDialogTarget.SingleTarget -> when (val single = target.target) {
+                is ActionSheetTarget.FolderTarget ->
+                    single.folder.treeUri
+                        .takeIf { it.startsWith("/") || it.startsWith("file://") }
+                        ?.removePrefix("file://")
+                        ?: single.folder.name
+                is ActionSheetTarget.VideoTarget ->
+                    single.folderName.ifBlank { "Device Storage" }
+            }
+            is PropertiesDialogTarget.BatchFoldersTarget ->
+                if (target.folders.size == 1) target.folders.first().name else "Multiple folders"
+            is PropertiesDialogTarget.BatchVideosTarget ->
+                target.folderLabel.ifBlank { "Device Storage" }
+        }
+    }
+
+    var resolvedLocation by remember(target) { mutableStateOf(fallbackLocation) }
+
+    LaunchedEffect(target) {
+        resolvedLocation = withContext(Dispatchers.IO) {
+            when (target) {
+                is PropertiesDialogTarget.SingleTarget -> when (val single = target.target) {
+                    is ActionSheetTarget.FolderTarget ->
+                        resolveFolderLocationPath(context, single.folder.treeUri, single.folder.name)
+                    is ActionSheetTarget.VideoTarget ->
+                        resolveVideoLocationPath(context, single.video, single.folderName)
+                }
+                is PropertiesDialogTarget.BatchFoldersTarget ->
+                    if (target.folders.size == 1) {
+                        val f = target.folders.first()
+                        resolveFolderLocationPath(context, f.treeUri, f.name)
+                    } else {
+                        "Multiple folders"
+                    }
+                is PropertiesDialogTarget.BatchVideosTarget -> {
+                    val distinctFolders = target.videos.mapNotNull { it.folderUri }.distinct()
+                    if (distinctFolders.size == 1 && target.videos.isNotEmpty()) {
+                        resolveVideoLocationPath(context, target.videos.first(), target.folderLabel)
+                    } else {
+                        target.folderLabel.ifBlank { "Device Storage" }
+                    }
+                }
+            }
+        }
+    }
+
+    val rows = remember(target, resolvedLocation) {
         when (target) {
             is PropertiesDialogTarget.SingleTarget -> when (val single = target.target) {
                 is ActionSheetTarget.FolderTarget -> listOf(
                     "Name" to single.folder.name,
-                    "Location" to (single.folder.treeUri.ifBlank { "Device Storage/${single.folder.name}" }),
+                    "Location" to resolvedLocation,
                     "Date" to (if (single.folder.addedAt > 0L) dateFmt.format(Date(single.folder.addedAt)) else "—"),
                     "Size" to formatFileSize(single.sizeBytes.coerceAtLeast(0L)),
                     "Files" to "${single.folder.videoCount} video${if (single.folder.videoCount == 1) "" else "s"}"
@@ -667,7 +726,7 @@ internal fun ItemPropertiesDialog(
                     }
                     listOf(
                         "Name" to single.video.title,
-                        "Location" to (single.folderName.ifBlank { "Device Storage" }),
+                        "Location" to resolvedLocation,
                         "Date" to (if (single.video.addedAt > 0L) dateFmt.format(Date(single.video.addedAt)) else "—"),
                         "Size" to formatFileSize(single.video.sizeBytes.coerceAtLeast(0L)),
                         "Duration" to (if (single.video.durationMs > 0L) formatDurationMs(single.video.durationMs) else "—"),
@@ -680,7 +739,7 @@ internal fun ItemPropertiesDialog(
                 val latestDate = target.folders.maxOfOrNull { it.addedAt } ?: 0L
                 listOf(
                     "Selected" to "${target.folders.size} folder${if (target.folders.size == 1) "" else "s"}",
-                    "Location" to (if (target.folders.size == 1) target.folders.first().name else "Multiple folders"),
+                    "Location" to resolvedLocation,
                     "Date" to (if (latestDate > 0L) dateFmt.format(Date(latestDate)) else "—"),
                     "Size" to formatFileSize(target.totalSizeBytes.coerceAtLeast(0L)),
                     "Files" to "$totalVideos video${if (totalVideos == 1) "" else "s"}"
@@ -692,7 +751,7 @@ internal fun ItemPropertiesDialog(
                 val latestDate = target.videos.maxOfOrNull { it.addedAt } ?: 0L
                 listOf(
                     "Selected" to "${target.videos.size} video${if (target.videos.size == 1) "" else "s"}",
-                    "Location" to target.folderLabel.ifBlank { "Device Storage" },
+                    "Location" to resolvedLocation,
                     "Date" to (if (latestDate > 0L) dateFmt.format(Date(latestDate)) else "—"),
                     "Size" to formatFileSize(totalSize),
                     "Duration" to (if (totalDur > 0L) formatDurationMs(totalDur) else "—")
@@ -756,6 +815,129 @@ internal fun ItemPropertiesDialog(
             }
         }
     }
+}
+
+private fun decodeSafStoragePath(docId: String?): String? {
+    if (docId.isNullOrBlank()) return null
+    val colon = docId.indexOf(':')
+    if (colon < 0) return null
+    val volume = docId.substring(0, colon)
+    val rel = docId.substring(colon + 1).trim('/')
+    val root = if (volume.equals("primary", ignoreCase = true)) {
+        Environment.getExternalStorageDirectory().absolutePath
+    } else {
+        "/storage/$volume"
+    }
+    return if (rel.isEmpty()) root else "$root/$rel"
+}
+
+private fun resolveFolderLocationPath(context: Context, treeUri: String, fallbackName: String): String {
+    if (treeUri.startsWith("mediastore://")) {
+        val bucketId = treeUri.removePrefix("mediastore://")
+        val projection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            arrayOf(MediaStore.Video.Media.DATA, MediaStore.Video.Media.RELATIVE_PATH)
+        } else {
+            arrayOf(MediaStore.Video.Media.DATA)
+        }
+        runCatching {
+            context.contentResolver.query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                "${MediaStore.Video.Media.BUCKET_ID} = ?",
+                arrayOf(bucketId),
+                "${MediaStore.Video.Media.DATE_MODIFIED} DESC"
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val dataIdx = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
+                    if (dataIdx >= 0) {
+                        val dataPath = cursor.getString(dataIdx)
+                        if (!dataPath.isNullOrBlank()) {
+                            File(dataPath).parent?.takeIf { it.isNotBlank() }?.let { return it }
+                        }
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val relIdx = cursor.getColumnIndex(MediaStore.Video.Media.RELATIVE_PATH)
+                        if (relIdx >= 0) {
+                            val relPath = cursor.getString(relIdx)?.trim('/')
+                            val base = Environment.getExternalStorageDirectory().absolutePath
+                            return if (relPath.isNullOrEmpty()) base else "$base/$relPath"
+                        }
+                    }
+                }
+            }
+        }
+    } else if (treeUri.startsWith("content://")) {
+        val parsed = runCatching { Uri.parse(treeUri) }.getOrNull()
+        if (parsed != null) {
+            val docId = runCatching { DocumentsContract.getTreeDocumentId(parsed) }.getOrNull()
+            decodeSafStoragePath(docId)?.let { return it }
+        }
+    } else if (treeUri.startsWith("file://")) {
+        return Uri.parse(treeUri).path ?: fallbackName
+    } else if (treeUri.startsWith("/")) {
+        return treeUri
+    }
+    return fallbackName.ifBlank { "Device Storage" }
+}
+
+private fun resolveVideoLocationPath(context: Context, video: VideoEntity, fallbackFolderName: String): String {
+    val parsed = runCatching { Uri.parse(video.uri) }.getOrNull()
+    if (parsed != null) {
+        when (parsed.scheme?.lowercase()) {
+            "file" -> {
+                parsed.path?.let { path ->
+                    File(path).parent?.takeIf { it.isNotBlank() }?.let { return it }
+                }
+            }
+            "content" -> {
+                if (parsed.authority?.contains("vault", ignoreCase = true) == true) {
+                    return "Private Vault"
+                }
+                if (parsed.authority == MediaStore.AUTHORITY) {
+                    val projection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        arrayOf(MediaStore.MediaColumns.DATA, MediaStore.MediaColumns.RELATIVE_PATH)
+                    } else {
+                        arrayOf(MediaStore.MediaColumns.DATA)
+                    }
+                    runCatching {
+                        context.contentResolver.query(parsed, projection, null, null, null)?.use { cursor ->
+                            if (cursor.moveToFirst()) {
+                                val dataIdx = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                                if (dataIdx >= 0) {
+                                    val dataPath = cursor.getString(dataIdx)
+                                    if (!dataPath.isNullOrBlank()) {
+                                        File(dataPath).parent?.takeIf { it.isNotBlank() }?.let { return it }
+                                    }
+                                }
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    val relIdx = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                                    if (relIdx >= 0) {
+                                        val relPath = cursor.getString(relIdx)?.trim('/')
+                                        val base = Environment.getExternalStorageDirectory().absolutePath
+                                        return if (relPath.isNullOrEmpty()) base else "$base/$relPath"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (parsed.authority == "com.android.externalstorage.documents") {
+                    val docId = runCatching { DocumentsContract.getDocumentId(parsed) }.getOrNull()
+                    decodeSafStoragePath(docId)?.let { full ->
+                        File(full).parent?.takeIf { it.isNotBlank() }?.let { return it }
+                    }
+                }
+            }
+        }
+    } else if (video.uri.startsWith("/")) {
+        File(video.uri).parent?.takeIf { it.isNotBlank() }?.let { return it }
+    }
+
+    val folderUri = video.folderUri
+    if (!folderUri.isNullOrBlank()) {
+        val resolved = resolveFolderLocationPath(context, folderUri, fallbackFolderName)
+        if (resolved.isNotBlank()) return resolved
+    }
+    return fallbackFolderName.ifBlank { "Device Storage" }
 }
 
 @Composable

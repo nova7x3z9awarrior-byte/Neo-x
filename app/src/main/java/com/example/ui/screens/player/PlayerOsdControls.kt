@@ -132,7 +132,6 @@ internal fun PlayerOsdOverlay(
     accentColor: Color,
     audioOnly: Boolean,
     sleepTimerMinutes: Int?,
-    videoScale: Float,
     showRemainingTime: Boolean,
     hasPrevious: Boolean,
     hasNext: Boolean,
@@ -144,7 +143,6 @@ internal fun PlayerOsdOverlay(
     onRotate: () -> Unit,
     onToggleAudioOnly: () -> Unit,
     onEnterPip: () -> Unit,
-    onResetZoom: () -> Unit,
     onToggleRemainingTime: () -> Unit,
     onSeekPreview: (Double) -> Unit,
     onSeekCommit: (Double) -> Unit,
@@ -400,31 +398,6 @@ internal fun PlayerOsdOverlay(
                     ) {
                         actionButtons()
                     }
-                }
-            }
-
-            // Reset Zoom Pill
-            if (abs(videoScale - 1f) > 0.05f) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .windowInsetsPadding(topBarInsets)
-                        .padding(
-                            top = if (isLandscape) 62.dp else 56.dp,
-                            end = if (isLandscape) hPadding else hPadding + 52.dp
-                        )
-                        .clip(RoundedCornerShape(50))
-                        .background(accentColor)
-                        .clickable(onClick = onResetZoom)
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = "${(videoScale * 100f).roundToInt()}% · Reset",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = onAccentColor(accentColor),
-                        maxLines = 1,
-                        softWrap = false
-                    )
                 }
             }
         }
