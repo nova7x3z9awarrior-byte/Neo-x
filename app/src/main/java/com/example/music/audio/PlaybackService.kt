@@ -2,6 +2,7 @@ package com.example.music.audio
 
 import android.app.Notification
 import android.app.PendingIntent
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -17,6 +18,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.util.Log
 import android.util.LruCache
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
@@ -45,8 +47,12 @@ import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.example.MainActivity
+import com.example.R
 import com.example.music.data.AppSettingsRepository
+import com.example.music.ui.components.TrackArtworkLoader
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -641,7 +647,8 @@ internal class EmbeddedTrackBitmapLoader(context: Context) : BitmapLoader {
                 }
                 onLoaded(bitmap)
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w("PlaybackService", "Failed scheduling embedded artwork load for $key", t)
             onLoaded(null)
         }
     }
@@ -703,7 +710,8 @@ internal class EmbeddedTrackBitmapLoader(context: Context) : BitmapLoader {
             if (raw.isBlank()) return null
             return try {
                 Uri.parse(raw)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w("PlaybackService", "Invalid sentinel artwork URI: $raw", t)
                 null
             }
         }
@@ -913,13 +921,15 @@ internal class EmbeddedArtworkNotificationProvider(
     private fun cloneWithLargeIcon(source: Notification, bitmap: Bitmap): Notification {
         try {
             source.extras?.remove(NotificationCompat.EXTRA_LARGE_ICON_BIG)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w("PlaybackService", "Could not strip EXTRA_LARGE_ICON_BIG from notification", t)
         }
         return try {
             val builder = Notification.Builder.recoverBuilder(appContext, source)
                 .setLargeIcon(bitmap)
             builder.build()
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w("PlaybackService", "recoverBuilder failed for notification large icon", t)
             @Suppress("DEPRECATION")
             source.largeIcon = bitmap
             source
@@ -1360,6 +1370,9 @@ class PlaybackService : MediaSessionService() {
     private var sleepTimerJob: Job? = null
     private var crossfadeMonitorJob: Job? = null
     private var crossfadeFadeInJob: Job? = null
+    private var replayGainJob: Job? = null
+    @Volatile
+    private var currentReplayGainVolume: Float = 1f
     @Volatile
     private var sleepTimerEndOfTrackActive = false
     private val historyTracker = ShuffleHistoryTracker()
@@ -1489,6 +1502,7 @@ class PlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 historyTracker.onMediaItemTransition(mediaItem?.mediaId)
+                refreshReplayGainForMediaItem(mediaItem)
                 if (sleepTimerEndOfTrackActive &&
                     (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
                         reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)
@@ -1501,8 +1515,9 @@ class PlaybackService : MediaSessionService() {
                 } else {
                     crossfadeFadeInJob?.cancel()
                     crossfadeFadeInJob = null
-                    if (player.volume != 1f) {
-                        player.volume = 1f
+                    val targetVol = currentReplayGainVolume
+                    if (kotlin.math.abs(player.volume - targetVol) > 0.002f) {
+                        player.volume = targetVol
                     }
                 }
             }
@@ -1515,10 +1530,19 @@ class PlaybackService : MediaSessionService() {
                     crossfadeMonitorJob = null
                     crossfadeFadeInJob?.cancel()
                     crossfadeFadeInJob = null
-                    if (player.volume != 1f) {
-                        player.volume = 1f
+                    val targetVol = currentReplayGainVolume
+                    if (kotlin.math.abs(player.volume - targetVol) > 0.002f) {
+                        player.volume = targetVol
                     }
                 }
+            }
+
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                mediaSession?.let { updateCustomNotificationButtons(it, it.player) }
+            }
+
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                mediaSession?.let { updateCustomNotificationButtons(it, it.player) }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -1528,8 +1552,9 @@ class PlaybackService : MediaSessionService() {
                 if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
                     crossfadeFadeInJob?.cancel()
                     crossfadeFadeInJob = null
-                    if (player.volume != 1f) {
-                        player.volume = 1f
+                    val targetVol = currentReplayGainVolume
+                    if (kotlin.math.abs(player.volume - targetVol) > 0.002f) {
+                        player.volume = targetVol
                     }
                 }
             }
@@ -1552,11 +1577,111 @@ class PlaybackService : MediaSessionService() {
             }
         })
         val sessionPlayer = ShuffleHistoryPlayer(player, historyTracker)
+        val sessionCallback = object : MediaSession.Callback {
+            override fun onConnect(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo
+            ): MediaSession.ConnectionResult {
+                val base = super.onConnect(session, controller)
+                val sessionCommands = base.availableSessionCommands.buildUpon()
+                    .add(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
+                    .build()
+                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                    .setAvailableSessionCommands(sessionCommands)
+                    .setAvailablePlayerCommands(base.availablePlayerCommands)
+                    .build()
+            }
 
-        mediaSession = MediaSession.Builder(this, sessionPlayer)
+            override fun onCustomCommand(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                customCommand: SessionCommand,
+                args: Bundle
+            ): ListenableFuture<SessionResult> {
+                val activePlayer = session.player
+                when (customCommand.customAction) {
+                    ACTION_TOGGLE_SHUFFLE -> {
+                        activePlayer.shuffleModeEnabled = !activePlayer.shuffleModeEnabled
+                        updateCustomNotificationButtons(session, activePlayer)
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    }
+                    ACTION_CYCLE_REPEAT -> {
+                        val nextMode = when (activePlayer.repeatMode) {
+                            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                            else -> Player.REPEAT_MODE_OFF
+                        }
+                        activePlayer.repeatMode = nextMode
+                        updateCustomNotificationButtons(session, activePlayer)
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    }
+                }
+                return super.onCustomCommand(session, controller, customCommand, args)
+            }
+        }
+
+        val session = MediaSession.Builder(this, sessionPlayer)
             .setSessionActivity(sessionActivity)
             .setBitmapLoader(embeddedBitmapLoader)
+            .setCallback(sessionCallback)
             .build()
+        mediaSession = session
+        updateCustomNotificationButtons(session, sessionPlayer)
+        refreshReplayGainForMediaItem(player.currentMediaItem)
+    }
+
+    private fun refreshReplayGainForMediaItem(mediaItem: MediaItem?) {
+        replayGainJob?.cancel()
+        val uri = mediaItem?.localConfiguration?.uri
+        if (uri == null) {
+            currentReplayGainVolume = 1f
+            return
+        }
+        replayGainJob = serviceScope.launch {
+            val gain = withContext(Dispatchers.IO) {
+                ReplayGainParser.readTrackVolumeMultiplier(applicationContext, uri)
+            }
+            currentReplayGainVolume = gain
+            if (crossfadeFadeInJob?.isActive != true && crossfadeMonitorJob?.isActive != true) {
+                runOnPlayerThread { player ->
+                    if (kotlin.math.abs(player.volume - gain) > 0.002f) {
+                        player.volume = gain
+                    }
+                }
+            }
+        }
+    }
+
+    private fun updateCustomNotificationButtons(session: MediaSession, player: Player) {
+        try {
+            val shuffleOn = player.shuffleModeEnabled
+            val shuffleButton = CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                .setDisplayName(if (shuffleOn) "Shuffle On" else "Shuffle Off")
+                .setIconResId(if (shuffleOn) R.drawable.ic_notif_shuffle else R.drawable.ic_notif_shuffle_off)
+                .setSessionCommand(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
+                .build()
+
+            val repeatIcon = if (player.repeatMode == Player.REPEAT_MODE_ONE) {
+                R.drawable.ic_notif_repeat_one
+            } else {
+                R.drawable.ic_notif_repeat
+            }
+            val repeatLabel = when (player.repeatMode) {
+                Player.REPEAT_MODE_ALL -> "Repeat All"
+                Player.REPEAT_MODE_ONE -> "Repeat One"
+                else -> "Repeat Off"
+            }
+            val repeatButton = CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                .setDisplayName(repeatLabel)
+                .setIconResId(repeatIcon)
+                .setSessionCommand(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
+                .build()
+
+            session.setCustomLayout(ImmutableList.of(shuffleButton, repeatButton))
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed updating custom notification layout", t)
+        }
     }
 
     private fun applyLoadedPrefsOnce(prefs: com.example.music.data.AppPreferences) {
@@ -1613,8 +1738,9 @@ class PlaybackService : MediaSessionService() {
                 crossfadeMonitorJob = null
                 crossfadeFadeInJob?.cancel()
                 crossfadeFadeInJob = null
-                if (player.volume != 1f) {
-                    player.volume = 1f
+                val targetVol = currentReplayGainVolume
+                if (kotlin.math.abs(player.volume - targetVol) > 0.002f) {
+                    player.volume = targetVol
                 }
             } else {
                 startOrStopCrossfadeMonitor()
@@ -1637,6 +1763,7 @@ class PlaybackService : MediaSessionService() {
                 val sec = DspEngineController.crossfadeSeconds
                 if (sec <= 0 || !p.isPlaying) break
                 val fadeInBusy = crossfadeFadeInJob?.isActive == true
+                val baseGain = currentReplayGainVolume
                 if (!fadeInBusy) {
                     val dur = p.duration
                     val pos = p.currentPosition
@@ -1648,12 +1775,12 @@ class PlaybackService : MediaSessionService() {
                         if (remaining in 0L..fadeOutMs) {
                             val frac = (remaining.toFloat() / fadeOutMs.toFloat()).coerceIn(0f, 1f)
                             val curved = kotlin.math.sin((frac * Math.PI / 2.0)).toFloat().coerceIn(0f, 1f)
-                            p.volume = curved
-                        } else if (p.volume < 0.999f) {
-                            p.volume = 1f
+                            p.volume = (curved * baseGain).coerceIn(0f, 1f)
+                        } else if (kotlin.math.abs(p.volume - baseGain) > 0.002f) {
+                            p.volume = baseGain
                         }
-                    } else if (p.volume < 0.999f) {
-                        p.volume = 1f
+                    } else if (kotlin.math.abs(p.volume - baseGain) > 0.002f) {
+                        p.volume = baseGain
                     }
                 }
                 delay(60L)
@@ -1668,16 +1795,17 @@ class PlaybackService : MediaSessionService() {
             val steps = (fadeInMs / 45L).toInt().coerceAtLeast(4)
             for (step in 0..steps) {
                 if (!isActive) break
+                val baseGain = currentReplayGainVolume
                 if (DspEngineController.crossfadeSeconds <= 0) {
-                    player.volume = 1f
+                    player.volume = baseGain
                     break
                 }
                 val frac = (step.toFloat() / steps.toFloat()).coerceIn(0f, 1f)
                 val curved = kotlin.math.sin((frac * Math.PI / 2.0)).toFloat().coerceIn(0.05f, 1f)
-                player.volume = if (step == steps) 1f else curved
+                player.volume = if (step == steps) baseGain else (curved * baseGain).coerceIn(0f, 1f)
                 delay(45L)
             }
-            player.volume = 1f
+            player.volume = currentReplayGainVolume
         }
     }
 
@@ -1884,6 +2012,14 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        TrackArtworkLoader.trimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            ReplayGainParser.clearCache()
+        }
+    }
+
     override fun onDestroy() {
         sleepTimerEndOfTrackActive = false
         sleepTimerJob?.cancel()
@@ -1892,6 +2028,8 @@ class PlaybackService : MediaSessionService() {
         crossfadeMonitorJob = null
         crossfadeFadeInJob?.cancel()
         crossfadeFadeInJob = null
+        replayGainJob?.cancel()
+        replayGainJob = null
         DspEngineController.clearPendingSleepTimer()
         DspEngineController.publishSleepTimer(0, 0)
         serviceScope.cancel()
@@ -1905,5 +2043,11 @@ class PlaybackService : MediaSessionService() {
         bitmapLoader = null
         exoPlayer = null
         super.onDestroy()
+    }
+
+    companion object {
+        private const val TAG = "PlaybackService"
+        const val ACTION_TOGGLE_SHUFFLE = "com.example.music.ACTION_TOGGLE_SHUFFLE"
+        const val ACTION_CYCLE_REPEAT = "com.example.music.ACTION_CYCLE_REPEAT"
     }
 }

@@ -81,7 +81,8 @@ class MediaLibraryScanner(private val context: Context) {
             val hasVideo = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)
             val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
             hasVideo.equals("yes", ignoreCase = true) || width > 0
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w("MediaLibraryScanner", "Video track probe failed for $uri", t)
             false
         } finally {
             try {
@@ -337,7 +338,8 @@ class MediaLibraryScanner(private val context: Context) {
                 }
                 true
             } ?: false
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w("MediaLibraryScanner", "Incremental MediaStore ID query failed", t)
             false
         }
 

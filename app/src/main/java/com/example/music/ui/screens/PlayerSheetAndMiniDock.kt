@@ -62,12 +62,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -104,6 +107,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -115,6 +119,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.music.audio.DspEngineController
 import com.example.music.audio.DspQualityMode
 import com.example.music.audio.QuickEffectPreset
@@ -124,6 +129,7 @@ import com.example.music.data.PlaybackProgress
 import com.example.music.data.RepeatModeState
 import com.example.music.data.TrackLyrics
 import com.example.music.ui.MusicPlayerUiState
+import com.example.music.ui.components.AudioOutputKind
 import com.example.music.ui.components.AudioSeekbar
 import com.example.music.ui.components.CenterOriginSleekSlider
 import com.example.music.ui.components.PlayerGlassBackdrops
@@ -132,7 +138,9 @@ import com.example.music.ui.components.SharpIconButton
 import com.example.music.ui.components.TrackArtworkBox
 import com.example.music.ui.components.TrackArtworkLoader
 import com.example.music.ui.components.UnipolarSleekSlider
+import com.example.music.ui.components.openMediaOutputSwitcher
 import com.example.music.ui.components.premiumClickable
+import com.example.music.ui.components.rememberAudioOutputRoute
 import com.example.music.ui.theme.BorderSheet
 import com.example.music.ui.theme.InterFont
 import com.example.music.ui.theme.LocalAppAccent
@@ -593,9 +601,25 @@ fun FullPlayerScreen(
         val aspectRatio = glassBackdrops?.aspectRatio
             ?: TrackArtworkLoader.getCachedAspectRatio(currentTrackUriKey)
             ?: lastKnownAspectRatio
+        val isWideLayout = maxWidth > maxHeight && maxWidth >= 560.dp
         val heroBottomLimit = (maxHeight * 0.58f).coerceIn(260.dp, 540.dp)
         val isWideLandscape = aspectRatio > 1.18f
         val isSquareCover = aspectRatio in 0.88f..1.18f
+        val outputRoute = rememberAudioOutputRoute()
+        val outputDisplayLabel = when (outputRoute.kind) {
+            AudioOutputKind.SPEAKER -> stringResource(R.string.output_this_phone)
+            AudioOutputKind.WIRED -> stringResource(R.string.output_wired_audio)
+            AudioOutputKind.BLUETOOTH -> outputRoute.label.ifBlank { stringResource(R.string.output_bluetooth) }
+        }
+        val outputContentDesc = stringResource(R.string.output_switcher_desc, outputDisplayLabel)
+        val nowPlayingStr = stringResource(R.string.now_playing)
+        val speedAndEffectsStr = stringResource(R.string.speed_and_effects)
+        val speedAndFxShortStr = stringResource(R.string.speed_and_fx_short)
+        val artworkStr = stringResource(R.string.artwork)
+        val lyricsStr = stringResource(R.string.lyrics)
+        val unknownArtistStr = stringResource(R.string.unknown_artist)
+        val notPlayingStr = stringResource(R.string.not_playing)
+        val sleepEndOfTrackStr = stringResource(R.string.sleep_end_of_track)
 
         // Per-resolution full-width hero framing (all anchored flush from the top edge):
         // - Wide/landscape (16:9): Option B (~45% height) preserving more left/right edges, paired with a richer dark glassy gradient behind title & controls
@@ -619,7 +643,7 @@ fun FullPlayerScreen(
         // Stage 0 only: BitChord-style vertically mirrored luminous liquid glass + shape-aware hero artwork.
         // Hidden cleanly when Speed & FX or Lyrics stage is open so no artwork or note icon shows behind toggles.
         AnimatedVisibility(
-            visible = stageMode == 0,
+            visible = stageMode == 0 || isWideLayout,
             enter = fadeIn(tween(240)),
             exit = fadeOut(tween(200))
         ) {
@@ -721,30 +745,27 @@ fun FullPlayerScreen(
                     )
                 }
 
-                FullBleedPlayerArtwork(
-                    trackUri = currentUri,
-                    mediumBlurredArtwork = activeGlass?.medium,
-                    fadeBottomColor = midDark,
-                    hasArtworkFallbackTint = if (activeGlass != null) Color.Transparent else sheetDark,
-                    showNoArtworkNote = showNoArtworkNote,
-                    contentScale = artworkContentScale,
-                    contentAlignment = artworkAlignment,
-                    fadeTopEdge = false,
-                    fadeSideEdges = false,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(artworkHeight)
-                        .align(Alignment.TopCenter)
-                )
+                if (!isWideLayout) {
+                    FullBleedPlayerArtwork(
+                        trackUri = currentUri,
+                        mediumBlurredArtwork = activeGlass?.medium,
+                        fadeBottomColor = midDark,
+                        hasArtworkFallbackTint = if (activeGlass != null) Color.Transparent else sheetDark,
+                        showNoArtworkNote = showNoArtworkNote,
+                        contentScale = artworkContentScale,
+                        contentAlignment = artworkAlignment,
+                        fadeTopEdge = false,
+                        fadeSideEdges = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(artworkHeight)
+                            .align(Alignment.TopCenter)
+                    )
+                }
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-        ) {
+        val headerContent: @Composable () -> Unit = {
             // Minimal centered drag-handle header (no collapse arrow, no top-right 3-dots)
             Column(
                 modifier = Modifier
@@ -801,12 +822,12 @@ fun FullPlayerScreen(
                         }
                         Text(
                             text = when {
-                                isSleepEndOfTrack -> "Sleep · End of track"
+                                isSleepEndOfTrack -> sleepEndOfTrackStr
                                 state.sleepTimerRemainingSec > 0 ->
                                     "Sleep · ${formatTimeSec(state.sleepTimerRemainingSec)}"
-                                showEffectsPanel && speedChangerEnabled -> "Speed & Effects"
-                                showLyricsPanel && hasLyrics -> "Lyrics"
-                                else -> "Now Playing"
+                                showEffectsPanel && speedChangerEnabled -> speedAndEffectsStr
+                                showLyricsPanel && hasLyrics -> lyricsStr
+                                else -> nowPlayingStr
                             },
                             style = TextStyle(
                                 fontFamily = InterFont,
@@ -822,13 +843,11 @@ fun FullPlayerScreen(
                     }
                 }
             }
+        }
 
+        val stageContent: @Composable (Modifier) -> Unit = { stageMod ->
             // Upper Stage: Open Hero Artwork View (draggable down to minimize) <-> Speed/FX Deck <-> Synced Lyrics
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
+            Box(modifier = stageMod) {
                 AnimatedContent(
                     targetState = stageMode,
                     transitionSpec = {
@@ -895,18 +914,39 @@ fun FullPlayerScreen(
                                             headerDragDy = 0f
                                         }
                                     )
-                                }
-                        )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isWideLayout) {
+                                val cardModifier = Modifier
+                                    .fillMaxSize(0.92f)
+                                    .clip(RoundedCornerShape(22.dp))
+                                FullBleedPlayerArtwork(
+                                    trackUri = currentUri,
+                                    mediumBlurredArtwork = glassBackdrops?.medium,
+                                    fadeBottomColor = Color.Transparent,
+                                    hasArtworkFallbackTint = if (glassBackdrops != null) Color.Transparent else sheetDark,
+                                    showNoArtworkNote = showNoArtworkNote,
+                                    contentScale = if (isWideLandscape) ContentScale.Crop else ContentScale.Crop,
+                                    contentAlignment = artworkAlignment,
+                                    fadeTopEdge = false,
+                                    fadeSideEdges = false,
+                                    modifier = cardModifier
+                                )
+                            }
+                        }
                     }
                 }
             }
+        }
 
+        val controlsContent: @Composable () -> Unit = {
             // Bottom Anchored Title, Actions (Fav + Playlist + 3-Dots), Seekbar, Transport & Utility Dock
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp)
-                    .padding(top = 6.dp, bottom = 14.dp)
+                    .padding(top = 6.dp, bottom = if (isWideLayout) 12.dp else 8.dp)
             ) {
                 // Title & Artist on Left + Favorite, Add-to-Playlist & 3-Dots grouped on Right
                 Row(
@@ -915,7 +955,7 @@ fun FullPlayerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        val titleText = state.currentTrack?.title ?: "Not Playing"
+                        val titleText = state.currentTrack?.title ?: notPlayingStr
                         val titleStyle = TextStyle(
                             fontFamily = OutfitFont,
                             fontWeight = FontWeight.Bold,
@@ -968,7 +1008,7 @@ fun FullPlayerScreen(
                             }
                         }
                         Spacer(modifier = Modifier.height(3.dp))
-                        val artistLine = state.currentTrack?.artist?.takeIf { it.isNotBlank() } ?: "Unknown Artist"
+                        val artistLine = state.currentTrack?.artist?.takeIf { it.isNotBlank() } ?: unknownArtistStr
                         Text(
                             text = artistLine,
                             fontFamily = InterFont,
@@ -1316,7 +1356,7 @@ fun FullPlayerScreen(
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Text(
-                                        text = if (showEffectsPanel) "Artwork" else "Speed & FX",
+                                        text = if (showEffectsPanel) artworkStr else speedAndFxShortStr,
                                         fontFamily = InterFont,
                                         fontWeight = if (showEffectsPanel || effectsActive) FontWeight.SemiBold else FontWeight.Medium,
                                         fontSize = 12.sp,
@@ -1350,13 +1390,13 @@ fun FullPlayerScreen(
                                 modifier = Modifier
                                     .size(38.dp)
                                     .clip(CircleShape)
-                                    .background(if (showLyricsPanel) accent.primary.copy(alpha = 0.22f) else Color.Transparent),
+                                    .background(if (showLyricsPanel) presetControlBg else Color.Transparent),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Lyrics,
                                     contentDescription = null,
-                                    tint = if (showLyricsPanel) accent.primary else whiteSecondary,
+                                    tint = if (showLyricsPanel) whitePrimary else whiteSecondary,
                                     modifier = Modifier.size(21.dp)
                                 )
                             }
@@ -1409,6 +1449,93 @@ fun FullPlayerScreen(
                         )
                     }
                 }
+
+                // Live audio output switcher matching reference placement below bottom utility dock
+                Spacer(modifier = Modifier.height(2.dp))
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(CircleShape)
+                            .testTag("audio_output_switcher_button")
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = outputContentDesc
+                            }
+                            .premiumClickable(pressScale = 0.93f) {
+                                openMediaOutputSwitcher(context)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = when (outputRoute.kind) {
+                                AudioOutputKind.BLUETOOTH -> Icons.Rounded.BluetoothAudio
+                                AudioOutputKind.WIRED -> Icons.Rounded.Headphones
+                                AudioOutputKind.SPEAKER -> Icons.Rounded.Speaker
+                            },
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.72f),
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = outputDisplayLabel,
+                            fontFamily = InterFont,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            color = Color.White.copy(alpha = 0.76f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        if (isWideLayout) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                stageContent(
+                    Modifier
+                        .weight(0.46f)
+                        .fillMaxSize()
+                        .padding(end = 12.dp)
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(0.54f)
+                        .fillMaxSize(),
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    headerContent()
+                    Spacer(modifier = Modifier.height(6.dp))
+                    controlsContent()
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                headerContent()
+                stageContent(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
+                controlsContent()
             }
         }
     }

@@ -870,6 +870,11 @@ class MainActivity : FragmentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        com.example.music.ui.components.TrackArtworkLoader.trimMemory(level)
+    }
+
     private fun handleIncomingIntent(intent: Intent?) {
         runCatching {
             if (intent?.action == Intent.ACTION_VIEW) {

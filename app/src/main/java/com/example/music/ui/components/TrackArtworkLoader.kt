@@ -1,9 +1,11 @@
 package com.example.music.ui.components
 
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
+import android.util.Log
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -21,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.security.MessageDigest
 import kotlin.math.max
 
 /**
@@ -45,8 +48,13 @@ data class PlayerGlassBackdrops(
 )
 
 object TrackArtworkLoader {
+    private const val TAG = "TrackArtworkLoader"
+    private const val GLASS_CACHE_DIR = "player_glass_cache"
+    private const val MAX_DISK_CACHE_SETS = 40
     @Volatile
     private var cachedLoader: ImageLoader? = null
+    @Volatile
+    private var glassCacheDir: File? = null
     private val missingArtworkCache = LruCache<String, Boolean>(192)
     private val blurredBackdropCache = LruCache<String, PlayerGlassBackdrops>(20)
     private val artworkAspectRatioCache = LruCache<String, Float>(256)
@@ -96,6 +104,130 @@ object TrackArtworkLoader {
             firstArtworkCache.evictAll()
         }
         cachedLoader?.memoryCache?.clear()
+        try {
+            glassCacheDir?.listFiles()?.forEach { file ->
+                if (file.isFile) file.delete()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed clearing glass backdrop disk cache", t)
+        }
+    }
+
+    fun trimMemory(level: Int) {
+        when {
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                level == ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
+                level == ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> {
+                synchronized(blurredBackdropCache) {
+                    blurredBackdropCache.evictAll()
+                }
+                cachedLoader?.memoryCache?.clear()
+            }
+            level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+                level == ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
+                synchronized(blurredBackdropCache) {
+                    blurredBackdropCache.trimToSize((blurredBackdropCache.maxSize() / 2).coerceAtLeast(4))
+                }
+                cachedLoader?.memoryCache?.trimMemory(level)
+            }
+        }
+    }
+
+    private fun resolveGlassCacheDir(context: Context): File {
+        val existing = glassCacheDir
+        if (existing != null && existing.exists()) return existing
+        val dir = File(context.applicationContext.cacheDir, GLASS_CACHE_DIR)
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        glassCacheDir = dir
+        return dir
+    }
+
+    private fun hashKey(trackUri: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(trackUri.toByteArray(Charsets.UTF_8))
+        val hex = CharArray(digest.size * 2)
+        val digits = "0123456789abcdef"
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xFF
+            hex[i * 2] = digits[v ushr 4]
+            hex[i * 2 + 1] = digits[v and 0x0F]
+        }
+        return String(hex, 0, 32)
+    }
+
+    private fun loadGlassBackdropsFromDisk(context: Context, trackUri: String): PlayerGlassBackdrops? {
+        return try {
+            val dir = resolveGlassCacheDir(context)
+            val hash = hashKey(trackUri)
+            val medFile = File(dir, "${hash}_med.jpg")
+            val hvyFile = File(dir, "${hash}_hvy.jpg")
+            val metaFile = File(dir, "$hash.meta")
+            if (!medFile.exists() || !hvyFile.exists() || !metaFile.exists()) return null
+
+            val parts = metaFile.readText().trim().split(',')
+            val aspect = parts.getOrNull(0)?.toFloatOrNull()?.coerceIn(0.45f, 2.4f) ?: return null
+            val extraScrim = parts.getOrNull(1)?.toFloatOrNull()?.coerceIn(0f, 0.5f) ?: 0f
+            val med = BitmapFactory.decodeFile(medFile.absolutePath) ?: return null
+            val hvy = BitmapFactory.decodeFile(hvyFile.absolutePath) ?: run {
+                med.recycle()
+                return null
+            }
+            val now = System.currentTimeMillis()
+            medFile.setLastModified(now)
+            hvyFile.setLastModified(now)
+            metaFile.setLastModified(now)
+            putCachedAspectRatio(trackUri, aspect)
+            PlayerGlassBackdrops(
+                medium = med.asImageBitmap(),
+                heavy = hvy.asImageBitmap(),
+                aspectRatio = aspect,
+                extraScrimAlpha = extraScrim
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed loading cached glass backdrops from disk for $trackUri", t)
+            null
+        }
+    }
+
+    private fun saveGlassBackdropsToDisk(
+        context: Context,
+        trackUri: String,
+        medium: Bitmap,
+        heavy: Bitmap,
+        aspectRatio: Float,
+        extraScrimAlpha: Float
+    ) {
+        try {
+            val dir = resolveGlassCacheDir(context)
+            val hash = hashKey(trackUri)
+            val medFile = File(dir, "${hash}_med.jpg")
+            val hvyFile = File(dir, "${hash}_hvy.jpg")
+            val metaFile = File(dir, "$hash.meta")
+            medFile.outputStream().use { out ->
+                medium.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            }
+            hvyFile.outputStream().use { out ->
+                heavy.compress(Bitmap.CompressFormat.JPEG, 80, out)
+            }
+            metaFile.writeText("$aspectRatio,$extraScrimAlpha")
+            trimDiskCacheIfNeeded(dir)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed saving glass backdrops to disk for $trackUri", t)
+        }
+    }
+
+    private fun trimDiskCacheIfNeeded(dir: File) {
+        val metaFiles = dir.listFiles { f -> f.isFile && f.name.endsWith(".meta") } ?: return
+        if (metaFiles.size <= MAX_DISK_CACHE_SETS) return
+        val sortedOldestFirst = metaFiles.sortedBy { it.lastModified() }
+        val toRemove = sortedOldestFirst.take(metaFiles.size - MAX_DISK_CACHE_SETS)
+        for (meta in toRemove) {
+            val prefix = meta.name.removeSuffix(".meta")
+            meta.delete()
+            File(dir, "${prefix}_med.jpg").delete()
+            File(dir, "${prefix}_hvy.jpg").delete()
+        }
     }
 
     /**
@@ -144,7 +276,8 @@ object TrackArtworkLoader {
                 .data(TrackArtworkRequest(trackUri = key, maxSizePx = 1080))
                 .build()
             get(appContext).enqueue(request)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "Prefetch artwork enqueue failed for $key", t)
         }
         extractPlayerGlassBackdrops(appContext, key)
     }
@@ -162,6 +295,14 @@ object TrackArtworkLoader {
         val appContext = context.applicationContext
         return withContext(Dispatchers.IO) {
             try {
+                // Fast disk cache hit avoids re-parsing audio containers on cold start
+                loadGlassBackdropsFromDisk(appContext, key)?.let { diskHit ->
+                    synchronized(blurredBackdropCache) {
+                        blurredBackdropCache.put(key, diskHit)
+                    }
+                    return@withContext diskHit
+                }
+
                 val pic = extractEmbeddedPictureBytes(appContext, key) ?: return@withContext null
                 val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(pic, 0, pic.size, boundsOpts)
@@ -199,6 +340,15 @@ object TrackArtworkLoader {
                 val vibrantHeavy = boostSaturation(hvyBlurred, saturation = 1.24f)
                 hvyBlurred.recycle()
 
+                saveGlassBackdropsToDisk(
+                    context = appContext,
+                    trackUri = key,
+                    medium = medBlurred,
+                    heavy = vibrantHeavy,
+                    aspectRatio = aspectRatio,
+                    extraScrimAlpha = extraScrimAlpha
+                )
+
                 val pair = PlayerGlassBackdrops(
                     medium = medBlurred.asImageBitmap(),
                     heavy = vibrantHeavy.asImageBitmap(),
@@ -209,7 +359,8 @@ object TrackArtworkLoader {
                     blurredBackdropCache.put(key, pair)
                 }
                 pair
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed extracting player glass backdrops for $key", t)
                 null
             }
         }
@@ -287,7 +438,8 @@ object TrackArtworkLoader {
                 clearMissing(uriStr)
                 pic
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "Embedded picture extraction failed for $uriStr", t)
             markMissing(uriStr)
             null
         } finally {

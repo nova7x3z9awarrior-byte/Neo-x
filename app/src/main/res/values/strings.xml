@@ -28,4 +28,16 @@
     <string name="crash_recovery_copy">Copy Error</string>
     <string name="crash_recovery_copied">Error details copied</string>
     <string name="crash_recovery_retry">Open App</string>
+    <string name="now_playing">Now Playing</string>
+    <string name="speed_and_effects">Speed &amp; Effects</string>
+    <string name="speed_and_fx_short">Speed &amp; FX</string>
+    <string name="artwork">Artwork</string>
+    <string name="lyrics">Lyrics</string>
+    <string name="unknown_artist">Unknown Artist</string>
+    <string name="not_playing">Not Playing</string>
+    <string name="sleep_end_of_track">Sleep · End of track</string>
+    <string name="output_this_phone">This phone</string>
+    <string name="output_wired_audio">Wired audio</string>
+    <string name="output_bluetooth">Bluetooth</string>
+    <string name="output_switcher_desc">Audio output: %1$s. Tap to switch</string>
 </resources>
