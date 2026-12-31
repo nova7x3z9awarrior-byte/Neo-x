@@ -85,7 +85,7 @@ internal fun VaultVideoRow(
                 onClick = { if (isSelectionMode) onToggleSelect() else onPlay() },
                 onLongClick = onLongPress
             )
-            .padding(horizontal = 20.dp, vertical = 14.dp)
+            .padding(start = 20.dp, end = 6.dp, top = 14.dp, bottom = 14.dp)
             .testTag("vault_row_${item.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -141,18 +141,18 @@ internal fun VaultVideoRow(
             )
         }
 
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(2.dp))
 
         if (isSelectionMode) {
             NexaSelectionCheckbox(
                 isSelected = isSelected,
                 accentColor = accentColor,
-                modifier = Modifier.padding(horizontal = 8.dp)
+                modifier = Modifier.padding(horizontal = 12.dp)
             )
         } else {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .clickable(onClick = onMoreClick)
                     .testTag("vault_menu_${item.id}"),
@@ -161,8 +161,8 @@ internal fun VaultVideoRow(
                 Icon(
                     imageVector = Icons.Filled.MoreVert,
                     contentDescription = "Vault video options",
-                    tint = palette.inkSecondary,
-                    modifier = Modifier.size(18.dp)
+                    tint = palette.inkSilver,
+                    modifier = Modifier.size(19.dp)
                 )
             }
         }

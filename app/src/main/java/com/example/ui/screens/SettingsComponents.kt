@@ -72,10 +72,10 @@ internal fun SettingsSectionHeader(title: String) {
         text = title.uppercase(),
         fontFamily = InterFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 12.5.sp,
-        letterSpacing = 1.0.sp,
+        fontSize = 11.5.sp,
+        letterSpacing = 0.85.sp,
         color = palette.inkSecondary,
-        modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 22.dp, bottom = 6.dp)
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)
     )
 }
 
@@ -95,8 +95,8 @@ internal fun SettingsIconBox(icon: ImageVector, contentDescription: String) {
     val palette = NexaTheme.colors
     Box(
         modifier = Modifier
-            .size(42.dp)
-            .clip(RoundedCornerShape(13.dp))
+            .size(36.dp)
+            .clip(RoundedCornerShape(10.dp))
             .background(palette.pillBg),
         contentAlignment = Alignment.Center
     ) {
@@ -104,7 +104,7 @@ internal fun SettingsIconBox(icon: ImageVector, contentDescription: String) {
             imageVector = icon,
             contentDescription = contentDescription,
             tint = palette.inkSilver,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(18.dp)
         )
     }
 }
@@ -124,35 +124,35 @@ internal fun SettingsPickerRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 70.dp)
+            .heightIn(min = 56.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp)
+            .padding(horizontal = 16.dp, vertical = 9.dp)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
         verticalAlignment = Alignment.CenterVertically
     ) {
         SettingsIconBox(icon = icon, contentDescription = title)
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 fontFamily = InterFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 16.sp,
-                lineHeight = 20.sp,
+                fontSize = 14.5.sp,
+                lineHeight = 18.sp,
                 color = palette.inkPrimary
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(1.dp))
             Text(
                 text = subtitle,
                 fontFamily = InterFamily,
-                fontSize = 13.sp,
-                lineHeight = 17.sp,
+                fontSize = 12.sp,
+                lineHeight = 15.5.sp,
                 color = palette.inkSecondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(8.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -160,7 +160,7 @@ internal fun SettingsPickerRow(
             if (swatchColor != null) {
                 Box(
                     modifier = Modifier
-                        .size(14.dp)
+                        .size(12.dp)
                         .clip(CircleShape)
                         .background(swatchColor)
                 )
@@ -169,17 +169,17 @@ internal fun SettingsPickerRow(
                 text = value,
                 fontFamily = InterFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 color = accentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 136.dp)
+                modifier = Modifier.widthIn(max = 128.dp)
             )
             Icon(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
                 tint = palette.inkSecondary,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(17.dp)
             )
         }
     }
@@ -199,35 +199,35 @@ internal fun SettingsActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 70.dp)
+            .heightIn(min = 56.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp)
+            .padding(horizontal = 16.dp, vertical = 9.dp)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
         verticalAlignment = Alignment.CenterVertically
     ) {
         SettingsIconBox(icon = icon, contentDescription = title)
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 fontFamily = InterFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 16.sp,
-                lineHeight = 20.sp,
+                fontSize = 14.5.sp,
+                lineHeight = 18.sp,
                 color = palette.inkPrimary
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(1.dp))
             Text(
                 text = subtitle,
                 fontFamily = InterFamily,
-                fontSize = 13.sp,
-                lineHeight = 17.sp,
+                fontSize = 12.sp,
+                lineHeight = 15.5.sp,
                 color = palette.inkSecondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(8.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -236,7 +236,7 @@ internal fun SettingsActionRow(
                 text = actionLabel,
                 fontFamily = InterFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 color = accentColor,
                 maxLines = 1
             )
@@ -244,7 +244,7 @@ internal fun SettingsActionRow(
                 imageVector = Icons.Rounded.ChevronRight,
                 contentDescription = null,
                 tint = palette.inkSecondary,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(17.dp)
             )
         }
     }
@@ -265,40 +265,40 @@ internal fun SettingsToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 70.dp)
+            .heightIn(min = 56.dp)
             .clickable(enabled = enabled) { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         SettingsIconBox(icon = icon, contentDescription = title)
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 fontFamily = InterFamily,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 16.sp,
-                lineHeight = 20.sp,
+                fontSize = 14.5.sp,
+                lineHeight = 18.sp,
                 color = if (enabled) palette.inkPrimary else palette.inkSecondary
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(1.dp))
             Text(
                 text = subtitle,
                 fontFamily = InterFamily,
-                fontSize = 13.sp,
-                lineHeight = 17.sp,
+                fontSize = 12.sp,
+                lineHeight = 15.5.sp,
                 color = palette.inkSecondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(10.dp))
         NexaPillSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             accentColor = accentColor,
             enabled = enabled,
-            large = true,
+            large = false,
             testTag = testTag
         )
     }
@@ -398,7 +398,7 @@ internal fun SettingsPickerBottomSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { tempIndex = idx }
-                        .padding(horizontal = 4.dp, vertical = 14.dp)
+                        .padding(horizontal = 4.dp, vertical = 11.dp)
                         .testTag("settings_picker_option_$idx"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -406,18 +406,18 @@ internal fun SettingsPickerBottomSheet(
                     if (swatch != null) {
                         Box(
                             modifier = Modifier
-                                .size(18.dp)
+                                .size(16.dp)
                                 .clip(CircleShape)
                                 .background(swatch)
                                 .border(1.dp, palette.borderPopover, CircleShape)
                         )
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
                     }
                     Text(
                         text = label,
                         fontFamily = InterFamily,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                        fontSize = 14.5.sp,
+                        fontSize = 14.sp,
                         color = if (selected) palette.inkPrimary else palette.inkSilver,
                         modifier = Modifier.weight(1f)
                     )

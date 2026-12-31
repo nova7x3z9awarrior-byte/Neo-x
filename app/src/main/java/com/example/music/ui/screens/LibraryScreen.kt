@@ -6,6 +6,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -18,7 +19,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -54,6 +56,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -105,12 +108,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -212,6 +217,7 @@ fun LibraryScreen(
     onOpenEqualizer: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenHiddenTracks: () -> Unit,
+    onAddToHomeScreen: () -> Unit = {},
     onSortOrderSelected: (SortOrder) -> Unit,
     onCreatePlaylistClick: () -> Unit,
     onRenamePlaylistClick: (PlaylistItem) -> Unit,
@@ -738,6 +744,30 @@ fun LibraryScreen(
                                 onClick = {
                                     libMenuExpanded = false
                                     onOpenHiddenTracks()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Add to Home Screen",
+                                        fontFamily = InterFamily,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = palette.inkPrimary
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AddToHomeScreen,
+                                        contentDescription = null,
+                                        tint = palette.inkSecondary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                },
+                                modifier = Modifier.testTag("library_menu_add_shortcut"),
+                                onClick = {
+                                    libMenuExpanded = false
+                                    onAddToHomeScreen()
                                 }
                             )
                             HorizontalDivider(thickness = 0.75.dp, color = palette.lineSubtle)
@@ -1860,7 +1890,7 @@ private fun TrackListColumn(
                 .testTag("library_song_list"),
             contentPadding = PaddingValues(
                 start = 16.dp,
-                end = 18.dp,
+                end = 6.dp,
                 top = 4.dp,
                 bottom = bottomPadding.calculateBottomPadding() + 14.dp
             )
@@ -2011,6 +2041,23 @@ private fun LazyListFastScrollbar(
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
     var trackHeightPx by remember { mutableFloatStateOf(1f) }
+    var isVisible by remember { mutableStateOf(false) }
+
+    LaunchedEffect(listState.isScrollInProgress, isDragging) {
+        if (listState.isScrollInProgress || isDragging) {
+            isVisible = true
+        } else if (isVisible) {
+            delay(1400L)
+            isVisible = false
+        }
+    }
+
+    val scrollerAlpha by animateFloatAsState(
+        targetValue = if (isVisible || isDragging) 1f else 0f,
+        animationSpec = tween(durationMillis = if (isVisible || isDragging) 150 else 320),
+        label = "fastScrollAlpha"
+    )
+    if (scrollerAlpha <= 0.01f && !isVisible && !isDragging) return
 
     val minThumbPx = with(density) { 40.dp.toPx() }
     val maxThumbPx = with(density) { 88.dp.toPx() }
@@ -2047,6 +2094,7 @@ private fun LazyListFastScrollbar(
     val latestThumbHeightPx by rememberUpdatedState(thumbHeightPx)
     val latestTravelPx by rememberUpdatedState(travelPx)
     var scrollJob by remember { mutableStateOf<Job?>(null) }
+    val isInteractive = isVisible || isDragging
 
     fun scrollToFraction(f: Float) {
         val clamped = f.coerceIn(0f, 1f)
@@ -2081,12 +2129,10 @@ private fun LazyListFastScrollbar(
     val thumbColor by animateColorAsState(
         targetValue = if (isDragging) {
             accent.primary
-        } else if (listState.isScrollInProgress) {
-            TextSecondary.copy(alpha = 0.60f)
         } else {
-            TextDim.copy(alpha = 0.42f)
+            TextSecondary.copy(alpha = 0.62f)
         },
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = tween(durationMillis = 160),
         label = "fastScrollThumbColor"
     )
 
@@ -2094,31 +2140,43 @@ private fun LazyListFastScrollbar(
         modifier = modifier
             .fillMaxHeight()
             .padding(top = 6.dp, bottom = bottomInsetDp + 14.dp)
-            .width(16.dp)
+            .width(14.dp)
+            .graphicsLayer { alpha = scrollerAlpha }
             .testTag("library_fast_scrollbar")
             .onSizeChanged { trackHeightPx = it.height.toFloat().coerceAtLeast(1f) }
-            .pointerInput(listState) {
-                detectVerticalDragGestures(
-                    onDragStart = { offset ->
-                        isDragging = true
-                        val frac = ((offset.y - latestThumbHeightPx * 0.5f) / latestTravelPx).coerceIn(0f, 1f)
-                        dragFraction = frac
-                        scrollToFraction(frac)
-                    },
-                    onVerticalDrag = { change, _ ->
-                        change.consume()
-                        val frac = ((change.position.y - latestThumbHeightPx * 0.5f) / latestTravelPx).coerceIn(0f, 1f)
-                        dragFraction = frac
-                        scrollToFraction(frac)
-                    },
-                    onDragEnd = { isDragging = false },
-                    onDragCancel = { isDragging = false }
-                )
-            }
+            .then(
+                if (isInteractive) {
+                    Modifier.pointerInput(listState, isInteractive) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val dragStart = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
+                                change.consume()
+                            }
+                            if (dragStart != null) {
+                                isDragging = true
+                                val initialFrac = ((dragStart.position.y - latestThumbHeightPx * 0.5f) / latestTravelPx).coerceIn(0f, 1f)
+                                dragFraction = initialFrac
+                                scrollToFraction(initialFrac)
+                                verticalDrag(dragStart.id) { change ->
+                                    if (change.positionChange() != Offset.Zero) {
+                                        change.consume()
+                                    }
+                                    val frac = ((change.position.y - latestThumbHeightPx * 0.5f) / latestTravelPx).coerceIn(0f, 1f)
+                                    dragFraction = frac
+                                    scrollToFraction(frac)
+                                }
+                                isDragging = false
+                            }
+                        }
+                    }
+                } else {
+                    Modifier
+                }
+            )
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val thumbW = thumbWidthDp.toPx()
-            val rightPad = 3.dp.toPx()
+            val rightPad = 2.5.dp.toPx()
             val topY = (displayFraction * travelPx).coerceIn(0f, (size.height - thumbHeightPx).coerceAtLeast(0f))
             drawRoundRect(
                 color = thumbColor,

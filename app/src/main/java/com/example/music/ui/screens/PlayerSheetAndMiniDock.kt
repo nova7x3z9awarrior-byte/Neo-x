@@ -361,7 +361,7 @@ fun MiniPlayerDock(
                             testTagName = "mini_next_button",
                             touchSize = 48.dp
                         ) {
-                            ScreenshotDoubleNextIcon(
+                            ScreenshotSkipNextIcon(
                                 color = TextPrimary,
                                 size = 22.dp
                             )

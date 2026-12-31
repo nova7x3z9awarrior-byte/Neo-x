@@ -678,7 +678,7 @@ fun LibraryScreen(
                                 Spacer(modifier = Modifier.width(2.dp))
                                 Text(
                                     text = selectedFolder.name,
-                                    fontFamily = InterFamily,
+                                    fontFamily = OutfitFamily,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 19.sp,
                                     color = palette.inkPrimary,
@@ -702,7 +702,7 @@ fun LibraryScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = selectedPlaylist.name,
-                                        fontFamily = InterFamily,
+                                        fontFamily = OutfitFamily,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 19.sp,
                                         color = palette.inkPrimary,

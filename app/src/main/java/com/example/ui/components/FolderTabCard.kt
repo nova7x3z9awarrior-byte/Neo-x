@@ -280,7 +280,7 @@ fun FolderFlatRow(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .padding(horizontal = 20.dp, vertical = 14.dp)
+            .padding(start = 20.dp, end = 6.dp, top = 14.dp, bottom = 14.dp)
             .testTag("folder_list_row_${folder.name}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -366,18 +366,18 @@ fun FolderFlatRow(
             )
         }
 
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(2.dp))
 
         if (isSelectionMode) {
             NexaSelectionCheckbox(
                 isSelected = isSelected,
                 accentColor = accent,
-                modifier = Modifier.padding(horizontal = 8.dp)
+                modifier = Modifier.padding(horizontal = 12.dp)
             )
         } else {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .clickable(onClick = onMoreClick)
                     .testTag("folder_row_menu_${folder.name}"),
@@ -386,8 +386,8 @@ fun FolderFlatRow(
                 Icon(
                     imageVector = Icons.Filled.MoreVert,
                     contentDescription = "Options for ${folder.name}",
-                    tint = palette.inkSecondary,
-                    modifier = Modifier.size(18.dp)
+                    tint = palette.inkSilver,
+                    modifier = Modifier.size(19.dp)
                 )
             }
         }

@@ -5,11 +5,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -125,11 +125,10 @@ internal fun SpeedSheetContent(
 }
 
 @Composable
-internal fun AudioSheetContent(
+internal fun ColumnScope.AudioSheetContent(
     tracks: List<TrackItem>,
     audioDelaySec: Double,
     accentColor: Color,
-    trackListMaxHeight: Dp = 200.dp,
     onSelectTrack: (Int) -> Unit,
     onAudioDelayChange: (Double) -> Unit,
     onAddExternalAudio: () -> Unit,
@@ -140,7 +139,7 @@ internal fun AudioSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = trackListMaxHeight)
+            .weight(1f, fill = false)
             .verticalScroll(rememberScrollState())
     ) {
         OverlayRadioRow(
@@ -383,12 +382,11 @@ private fun EqSliderRow(
 }
 
 @Composable
-internal fun SubtitleSheetContent(
+internal fun ColumnScope.SubtitleSheetContent(
     tracks: List<TrackItem>,
     subDelaySec: Double,
     subSpeedPercent: Int,
     accentColor: Color,
-    trackListMaxHeight: Dp = 200.dp,
     onSelectTrack: (Int) -> Unit,
     onAddExternalSubtitle: () -> Unit,
     onSubDelayChange: (Double) -> Unit,
@@ -400,7 +398,7 @@ internal fun SubtitleSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = trackListMaxHeight)
+            .weight(1f, fill = false)
             .verticalScroll(rememberScrollState())
     ) {
         OverlayRadioRow(

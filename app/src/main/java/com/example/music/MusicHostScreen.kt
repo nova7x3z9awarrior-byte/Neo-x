@@ -45,10 +45,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.MainActivity
+import com.example.R
 import com.example.music.data.AudioTrackItem
 import com.example.music.data.LibraryTab
 import com.example.music.data.PlaylistBackupManager
@@ -430,6 +435,28 @@ fun MusicHostScreen(
                         },
                         onOpenEqualizer = { equalizerSheetOpen = true },
                         onOpenSettings = onOpenMusicSettings,
+                        onAddToHomeScreen = {
+                            if (ShortcutManagerCompat.isRequestPinShortcutSupported(context)) {
+                                val shortcutIntent = Intent(context, MainActivity::class.java).apply {
+                                    action = MainActivity.ACTION_OPEN_MUSIC_SHORTCUT
+                                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                                }
+                                val shortcut = ShortcutInfoCompat.Builder(context, "kinox_music_shortcut")
+                                    .setShortLabel("Music")
+                                    .setLongLabel("Open Music Player")
+                                    .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_launcher))
+                                    .setIntent(shortcutIntent)
+                                    .build()
+                                val requested = ShortcutManagerCompat.requestPinShortcut(context, shortcut, null)
+                                if (requested) {
+                                    viewModel.showBanner("Adding Music shortcut to home screen")
+                                } else {
+                                    viewModel.showError("Unable to create home screen shortcut")
+                                }
+                            } else {
+                                viewModel.showError("Home screen shortcuts are not supported by your launcher")
+                            }
+                        },
                         onOpenHiddenTracks = { hiddenTracksDialogOpen = true },
                         onSortOrderSelected = { viewModel.setSortOrder(it) },
                         onCreatePlaylistClick = { createPlaylistDialogOpen = true },

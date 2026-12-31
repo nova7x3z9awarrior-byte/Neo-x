@@ -155,9 +155,9 @@ import com.example.ui.screens.player.PlayerScreen
 import com.example.ui.screens.vault.PrivateVaultScreen
 import com.example.ui.theme.InterFamily
 import com.example.ui.theme.KinoXTheme
-import com.example.ui.theme.NexaHomeNavIcon
 import com.example.ui.theme.NexaMeNavIcon
 import com.example.ui.theme.NexaTheme
+import com.example.ui.theme.NexaVideoNavIcon
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.onAccentColor
 import com.example.ui.theme.resolveIsDark
@@ -191,6 +191,7 @@ class MainActivity : FragmentActivity() {
     private var volumeKeyHandler: ((isUp: Boolean) -> Unit)? = null
     private var activeVideoImageLoader: ImageLoader? = null
     private var pendingOpenAudioUri by mutableStateOf<Uri?>(null)
+    private var pendingOpenMusicTab by mutableStateOf(false)
 
     private fun showCrashRecovery(report: String) {
         showingCrashRecovery = true
@@ -566,6 +567,8 @@ class MainActivity : FragmentActivity() {
                         onMusicFullPlayerExpandedChange = { isMusicFullPlayerExpanded = it },
                         pendingOpenAudioUri = pendingOpenAudioUri,
                         onAudioUriConsumed = { pendingOpenAudioUri = null },
+                        pendingOpenMusicTab = pendingOpenMusicTab,
+                        onMusicTabShortcutConsumed = { pendingOpenMusicTab = false },
                         onEnsureMusicInitialized = { musicEverOpened = true },
                         allowDoubleBackExit = !needsAppGate && !isPlayerFullscreenNow && !isMusicFullPlayerExpanded && bottomSheetHostState.entries.isEmpty(),
                         hasBackgroundMiniBar = hasBackgroundMiniBar
@@ -905,6 +908,10 @@ class MainActivity : FragmentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         runCatching {
+            if (intent?.action == ACTION_OPEN_MUSIC_SHORTCUT) {
+                pendingOpenMusicTab = true
+                return
+            }
             if (intent?.action == Intent.ACTION_VIEW) {
                 val dataUri = intent.data ?: return
                 val scheme = dataUri.scheme?.lowercase().orEmpty()
@@ -931,6 +938,7 @@ class MainActivity : FragmentActivity() {
     }
 
     companion object {
+        const val ACTION_OPEN_MUSIC_SHORTCUT = "com.example.action.OPEN_MUSIC"
         private val ALLOWED_EXTERNAL_SCHEMES = setOf("https", "rtsp", "rtmp", "content", "file")
         private val AUDIO_EXTRA_MIME_TYPES = setOf(
             "application/ogg",
@@ -1212,6 +1220,8 @@ private fun MainShell(
     onMusicFullPlayerExpandedChange: (Boolean) -> Unit = {},
     pendingOpenAudioUri: Uri? = null,
     onAudioUriConsumed: () -> Unit = {},
+    pendingOpenMusicTab: Boolean = false,
+    onMusicTabShortcutConsumed: () -> Unit = {},
     onEnsureMusicInitialized: () -> Unit = {},
     allowDoubleBackExit: Boolean = true,
     hasBackgroundMiniBar: Boolean = false
@@ -1429,6 +1439,22 @@ private fun MainShell(
         navController.navigate(KinoXRoutes.MUSIC) { launchSingleTop = true }
         openMusicFullPlayer()
         onAudioUriConsumed()
+    }
+
+    LaunchedEffect(pendingOpenMusicTab) {
+        if (pendingOpenMusicTab) {
+            onEnsureMusicInitialized()
+            if (!settings.showMusicTab) {
+                viewModel.updateShowMusicTab(true)
+            }
+            viewModel.closePlayer()
+            closeMusicFullPlayer()
+            navController.navigate(KinoXRoutes.MUSIC) {
+                popUpTo(KinoXRoutes.HOME) { inclusive = false }
+                launchSingleTop = true
+            }
+            onMusicTabShortcutConsumed()
+        }
     }
 
     LaunchedEffect(settings.showMusicTab, currentRoute) {
@@ -2022,14 +2048,14 @@ private fun NexaBottomBar(
             val homeSelected = currentRoute == KinoXRoutes.HOME
             NexaBottomNavItem(
                 selected = homeSelected,
-                label = "Home",
+                label = "Video",
                 accentColor = accentColor,
                 onClick = onOpenHome,
                 testTag = "nav_home",
                 horizontalPadding = 32.dp,
                 modifier = Modifier.align(Alignment.CenterStart),
                 icon = { tint ->
-                    NexaHomeNavIcon(
+                    NexaVideoNavIcon(
                         filled = false,
                         tint = tint,
                         modifier = Modifier.size(20.dp)

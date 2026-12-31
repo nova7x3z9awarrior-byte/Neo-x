@@ -652,7 +652,7 @@ internal fun VideoFlatRow(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .padding(horizontal = 20.dp, vertical = 14.dp)
+            .padding(start = 20.dp, end = 6.dp, top = 14.dp, bottom = 14.dp)
             .testTag("video_row_${video.title}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -793,18 +793,18 @@ internal fun VideoFlatRow(
             }
         }
 
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(2.dp))
 
         if (isSelectionMode) {
             NexaSelectionCheckbox(
                 isSelected = isSelected,
                 accentColor = accentColor,
-                modifier = Modifier.padding(horizontal = 8.dp)
+                modifier = Modifier.padding(horizontal = 12.dp)
             )
         } else {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .clickable(onClick = onMoreClick)
                     .testTag("video_menu_${video.title}"),
@@ -814,7 +814,7 @@ internal fun VideoFlatRow(
                     imageVector = Icons.Filled.MoreVert,
                     contentDescription = "Options for ${video.title}",
                     tint = palette.inkSilver,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
         }

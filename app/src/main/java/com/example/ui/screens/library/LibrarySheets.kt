@@ -1,9 +1,16 @@
 package com.example.ui.screens.library
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,18 +47,22 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +85,8 @@ import com.example.ui.theme.onAccentColor
 import com.example.utils.formatDurationMs
 import com.example.utils.formatFileSize
 import com.example.utils.formatResolutionTag
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -900,7 +913,7 @@ private fun DialogPillButton(
 }
 
 /**
- * Slim right-edge draggable fast scroller overlay for long LazyColumn lists (> 12 items).
+ * Slim right-edge draggable fast scroller overlay that auto-hides when idle and never intercepts taps on row 3-dot menus.
  */
 @Composable
 internal fun LazyColumnFastScroller(
@@ -910,62 +923,114 @@ internal fun LazyColumnFastScroller(
     modifier: Modifier = Modifier
 ) {
     if (totalItems <= 12) return
+    val canScroll = listState.canScrollForward || listState.canScrollBackward
+    if (!canScroll) return
+
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     var isDragging by remember { mutableStateOf(false) }
     var dragFrac by remember { mutableFloatStateOf(0f) }
+    var isVisible by remember { mutableStateOf(false) }
+    var scrollJob by remember { mutableStateOf<Job?>(null) }
+
+    LaunchedEffect(listState.isScrollInProgress, isDragging) {
+        if (listState.isScrollInProgress || isDragging) {
+            isVisible = true
+        } else if (isVisible) {
+            delay(1400L)
+            isVisible = false
+        }
+    }
+
+    val scrollerAlpha by animateFloatAsState(
+        targetValue = if (isVisible || isDragging) 1f else 0f,
+        animationSpec = tween(durationMillis = if (isVisible || isDragging) 150 else 320),
+        label = "videoFastScrollAlpha"
+    )
+    if (scrollerAlpha <= 0.01f && !isVisible && !isDragging) return
 
     val layoutInfo = listState.layoutInfo
     val visibleCount = layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
     val maxIndex = (totalItems - visibleCount).coerceAtLeast(1)
     val scrollFrac = (listState.firstVisibleItemIndex.toFloat() / maxIndex.toFloat()).coerceIn(0f, 1f)
     val activeFrac = if (isDragging) dragFrac else scrollFrac
+    val isInteractive = isVisible || isDragging
+
+    val thumbWidth by animateDpAsState(
+        targetValue = if (isDragging) 5.5.dp else 3.5.dp,
+        animationSpec = tween(durationMillis = 140),
+        label = "videoFastScrollWidth"
+    )
+    val thumbColor by animateColorAsState(
+        targetValue = if (isDragging) accentColor else NexaTheme.colors.inkSecondary.copy(alpha = 0.58f),
+        animationSpec = tween(durationMillis = 160),
+        label = "videoFastScrollColor"
+    )
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxHeight()
-            .width(26.dp)
-            .padding(top = 6.dp, bottom = 104.dp, end = 3.5.dp)
+            .width(14.dp)
+            .padding(top = 6.dp, bottom = 104.dp, end = 2.5.dp)
+            .graphicsLayer { alpha = scrollerAlpha }
     ) {
-        val visibleFraction = (visibleCount.toFloat() / totalItems.toFloat()).coerceIn(0.08f, 1f)
+        val visibleFraction = (visibleCount.toFloat() / totalItems.toFloat()).coerceIn(0.08f, 0.45f)
         val thumbHeight = (maxHeight * visibleFraction).coerceIn(36.dp, 84.dp)
         val trackPx = with(density) { (maxHeight - thumbHeight).coerceAtLeast(1.dp).toPx() }
+        val latestTrackPx by rememberUpdatedState(trackPx)
+        val latestTotalItems by rememberUpdatedState(totalItems)
         val offsetY = (activeFrac * trackPx).roundToInt()
+
+        fun scrubToY(yPx: Float) {
+            val frac = (yPx / latestTrackPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            dragFrac = frac
+            val count = latestTotalItems
+            if (count <= 0) return
+            val target = (frac * (count - 1)).roundToInt().coerceIn(0, count - 1)
+            scrollJob?.cancel()
+            scrollJob = scope.launch { listState.scrollToItem(target) }
+        }
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(totalItems, trackPx) {
-                    detectVerticalDragGestures(
-                        onDragStart = { offset ->
-                            isDragging = true
-                            val frac = (offset.y / trackPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                            dragFrac = frac
-                            val target = (frac * (totalItems - 1)).roundToInt().coerceIn(0, totalItems - 1)
-                            scope.launch { listState.scrollToItem(target) }
-                        },
-                        onVerticalDrag = { change, _ ->
-                            change.consume()
-                            val frac = (change.position.y / trackPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                            dragFrac = frac
-                            val target = (frac * (totalItems - 1)).roundToInt().coerceIn(0, totalItems - 1)
-                            scope.launch { listState.scrollToItem(target) }
-                        },
-                        onDragEnd = { isDragging = false },
-                        onDragCancel = { isDragging = false }
-                    )
-                }
+                .then(
+                    if (isInteractive) {
+                        Modifier.pointerInput(listState, isInteractive) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val dragStart = awaitVerticalTouchSlopOrCancellation(down.id) { change, _ ->
+                                    change.consume()
+                                }
+                                if (dragStart != null) {
+                                    isDragging = true
+                                    scrubToY(dragStart.position.y)
+                                    val completed = verticalDrag(dragStart.id) { change ->
+                                        if (change.positionChange() != androidx.compose.ui.geometry.Offset.Zero) {
+                                            change.consume()
+                                        }
+                                        scrubToY(change.position.y)
+                                    }
+                                    isDragging = false
+                                    if (!completed) {
+                                        isVisible = true
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
         ) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .offset { IntOffset(0, offsetY) }
-                    .width(if (isDragging) 6.dp else 3.5.dp)
+                    .width(thumbWidth)
                     .height(thumbHeight)
                     .clip(CircleShape)
-                    .background(
-                        if (isDragging) accentColor else NexaTheme.colors.inkSecondary.copy(alpha = 0.45f)
-                    )
+                    .background(thumbColor)
             )
         }
     }

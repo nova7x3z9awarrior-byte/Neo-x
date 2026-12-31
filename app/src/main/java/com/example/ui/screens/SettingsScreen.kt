@@ -95,6 +95,7 @@ import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaBackChevronIcon
 import com.example.ui.theme.NexaSearchIcon
 import com.example.ui.theme.NexaTheme
+import com.example.ui.theme.OutfitFamily
 import com.example.ui.theme.ThemeMode
 import com.example.utils.formatLockoutSeconds
 import kotlin.math.abs
@@ -294,7 +295,7 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(palette.bgPlain)
-                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -304,15 +305,15 @@ fun SettingsScreen(
                     IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back_button")) {
                         NexaBackChevronIcon(
                             tint = palette.inkPrimary,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                 }
                 Text(
                     text = stringResource(if (musicOnly) R.string.music_settings_title else R.string.settings_title),
-                    fontFamily = InterFamily,
+                    fontFamily = OutfitFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 23.sp,
+                    fontSize = 20.sp,
                     color = palette.inkPrimary,
                     modifier = Modifier
                         .weight(1f)
@@ -327,7 +328,7 @@ fun SettingsScreen(
                             text = stringResource(R.string.settings_reset),
                             fontFamily = InterFamily,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
+                            fontSize = 14.sp,
                             color = accentColor
                         )
                     }
@@ -335,7 +336,7 @@ fun SettingsScreen(
             }
 
             if (!musicOnly) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 val searchBorderColor by animateColorAsState(
                     targetValue = when {
@@ -359,12 +360,12 @@ fun SettingsScreen(
                     animationSpec = tween(160),
                     label = "settingsSearchIcon"
                 )
-                val searchShape = remember { RoundedCornerShape(16.dp) }
+                val searchShape = remember { RoundedCornerShape(12.dp) }
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(46.dp)
+                        .height(42.dp)
                         .clip(searchShape)
                         .background(searchBgColor)
                         .border(
@@ -372,21 +373,21 @@ fun SettingsScreen(
                             color = searchBorderColor,
                             shape = searchShape
                         )
-                        .padding(start = 14.dp, end = 4.dp),
+                        .padding(start = 12.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     NexaSearchIcon(
                         tint = searchIconTint,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         if (searchQuery.isEmpty()) {
                             Text(
                                 text = stringResource(R.string.settings_search_hint),
                                 fontFamily = InterFamily,
                                 fontWeight = FontWeight.Normal,
-                                fontSize = 14.5.sp,
+                                fontSize = 13.5.sp,
                                 color = palette.inkSecondary
                             )
                         }
@@ -398,7 +399,7 @@ fun SettingsScreen(
                             textStyle = TextStyle(
                                 fontFamily = InterFamily,
                                 fontWeight = FontWeight.Medium,
-                                fontSize = 14.5.sp,
+                                fontSize = 13.5.sp,
                                 color = palette.inkPrimary
                             ),
                             modifier = Modifier

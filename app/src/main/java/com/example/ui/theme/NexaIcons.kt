@@ -55,6 +55,40 @@ fun NexaHomeNavIcon(
 }
 
 /**
+ * Rounded play-triangle nav icon matching the Video tab aesthetic.
+ */
+@Composable
+fun NexaVideoNavIcon(
+    filled: Boolean,
+    tint: Color,
+    modifier: Modifier = Modifier.size(20.dp)
+) {
+    Canvas(modifier = modifier) {
+        val sx = size.width / 24f
+        val sy = size.height / 24f
+        val path = Path().apply {
+            moveTo(6.5f * sx, 4.6f * sy)
+            quadraticTo(6.5f * sx, 3.6f * sy, 7.4f * sx, 4.1f * sy)
+            lineTo(19.6f * sx, 11.1f * sy)
+            quadraticTo(20.5f * sx, 11.6f * sy, 20.5f * sx, 12.0f * sy)
+            quadraticTo(20.5f * sx, 12.4f * sy, 19.6f * sx, 12.9f * sy)
+            lineTo(7.4f * sx, 19.9f * sy)
+            quadraticTo(6.5f * sx, 20.4f * sy, 6.5f * sx, 19.4f * sy)
+            close()
+        }
+        if (filled) {
+            drawPath(path, color = tint, style = Fill)
+        } else {
+            drawPath(
+                path,
+                color = tint,
+                style = Stroke(width = 2.0f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+    }
+}
+
+/**
  * Exact HTML Footer Me icon (circle head + shoulders arc, filled when active, stroked when inactive).
  */
 @Composable

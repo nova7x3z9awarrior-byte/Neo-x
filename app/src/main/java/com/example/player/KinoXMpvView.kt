@@ -50,6 +50,10 @@ class KinoXMpvView @JvmOverloads constructor(
     private var initialDecoder: DecoderMode = DecoderMode.HW
     private var requestedDecoder: DecoderMode = DecoderMode.HW
     private var hasActivePictureFilters: Boolean = false
+    @Volatile
+    private var isHorizontalFlip: Boolean = false
+    private val anyVideoFiltersActive: Boolean
+        get() = hasActivePictureFilters || isHorizontalFlip
     private var lastLoudnessNormalization: Boolean = true
     private var initialSpeed: Float = 1.0f
     private var initialPitchCorrection: Boolean = true
@@ -193,7 +197,7 @@ class KinoXMpvView @JvmOverloads constructor(
         mpv.setOptionString("autosync", "30")
         mpv.setOptionString("correct-pts", "yes")
         // Fast hardware/software decoding & exact seek recovery
-        mpv.setOptionString("hwdec", resolveEffectiveHwdec(initialDecoder, hasActivePictureFilters))
+        mpv.setOptionString("hwdec", resolveEffectiveHwdec(initialDecoder, anyVideoFiltersActive))
         mpv.setOptionString("hwdec-codecs", "all")
         mpv.setOptionString("hwdec-software-fallback", if (initialSoftwareFallback) "yes" else "no")
         mpv.setOptionString("vd-lavc-threads", "0")
@@ -825,7 +829,7 @@ class KinoXMpvView @JvmOverloads constructor(
     fun setDecoderMode(mode: DecoderMode) {
         if (!isEngineInitialized || isDestroyed || _playbackState.value.decoderMode == mode) return
         requestedDecoder = mode
-        val effectiveHwdec = resolveEffectiveHwdec(mode, hasActivePictureFilters)
+        val effectiveHwdec = resolveEffectiveHwdec(mode, anyVideoFiltersActive)
         val wasLoaded = _playbackState.value.isFileLoaded
         val resumePos = _positionSec.value.coerceAtLeast(0.0)
         synchronized(mpvLock) {
@@ -1096,15 +1100,38 @@ class KinoXMpvView @JvmOverloads constructor(
     }
 
     fun setHorizontalFlip(enabled: Boolean) {
-        if (!isEngineInitialized || isDestroyed) return
-        withMpv {
-            val current = runCatching { mpv.getPropertyString("vf") }.getOrNull().orEmpty()
-            val filters = current.split(',')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() && !it.equals("hflip", ignoreCase = true) }
-                .toMutableList()
-            if (enabled) filters.add("hflip")
-            mpv.setPropertyString("vf", filters.joinToString(","))
+        if (!isEngineInitialized || isDestroyed) {
+            isHorizontalFlip = enabled
+            return
+        }
+        if (isHorizontalFlip == enabled) return
+        val prevHwdec = resolveEffectiveHwdec(requestedDecoder, anyVideoFiltersActive)
+        isHorizontalFlip = enabled
+        val nextHwdec = resolveEffectiveHwdec(requestedDecoder, anyVideoFiltersActive)
+        val shouldSwitchHwdec = prevHwdec != nextHwdec
+        val wasLoaded = _playbackState.value.isFileLoaded
+        val resumePos = _positionSec.value.coerceAtLeast(0.0)
+
+        synchronized(mpvLock) {
+            if (!isEngineInitialized || isDestroyed) return
+            if (shouldSwitchHwdec) {
+                runCatching { mpv.setPropertyString("hwdec", nextHwdec) }
+            }
+            runCatching {
+                val current = runCatching { mpv.getPropertyString("vf") }.getOrNull().orEmpty()
+                val filters = current.split(',')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() && !it.equals("hflip", ignoreCase = true) }
+                    .toMutableList()
+                if (enabled) filters.add("hflip")
+                mpv.setPropertyString("vf", filters.joinToString(","))
+            }
+            if (shouldSwitchHwdec && wasLoaded) {
+                reloadVideoDecoderLocked(resumePos)
+            }
+        }
+        if (shouldSwitchHwdec && wasLoaded) {
+            postDelayed({ refreshStats(force = true) }, 450L)
         }
     }
 
@@ -1147,9 +1174,9 @@ class KinoXMpvView @JvmOverloads constructor(
             clampedSaturation != 0 ||
             clampedGamma != 0 ||
             clampedSharpness != 0
-        val prevHwdec = resolveEffectiveHwdec(requestedDecoder, hasActivePictureFilters)
+        val prevHwdec = resolveEffectiveHwdec(requestedDecoder, anyVideoFiltersActive)
         hasActivePictureFilters = anyActive
-        val nextHwdec = resolveEffectiveHwdec(requestedDecoder, hasActivePictureFilters)
+        val nextHwdec = resolveEffectiveHwdec(requestedDecoder, anyVideoFiltersActive)
         val shouldSwitchHwdec = prevHwdec != nextHwdec
         val wasLoaded = _playbackState.value.isFileLoaded
         val resumePos = _positionSec.value.coerceAtLeast(0.0)

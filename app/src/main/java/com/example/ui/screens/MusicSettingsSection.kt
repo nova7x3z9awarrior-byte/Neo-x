@@ -365,11 +365,11 @@ internal fun LazyListScope.musicSettingsItems(
             Text(
                 text = context.getString(R.string.music_settings_footer_tip),
                 fontFamily = InterFamily,
-                fontSize = 12.5.sp,
-                lineHeight = 18.sp,
+                fontSize = 12.sp,
+                lineHeight = 16.5.sp,
                 fontWeight = FontWeight.Normal,
                 color = palette.inkSecondary,
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
             )
         }
     }

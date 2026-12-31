@@ -959,8 +959,8 @@ fun PlayerScreen(
         mpvView.setHorizontalFlip(mirrorFlip)
     }
 
-    LaunchedEffect(isMinimized, audioOnly) {
-        mpvView.setVideoOutputEnabled(!isMinimized && !audioOnly)
+    LaunchedEffect(isMinimized) {
+        mpvView.setVideoOutputEnabled(!isMinimized)
     }
 
     LaunchedEffect(settings.showSubtitlesEnabled, settings.preferredSubLang) {
@@ -994,9 +994,8 @@ fun PlayerScreen(
     }
 
     val shouldRunPlaybackService = !isVaultItem && !isInPipMode && (
-        audioOnly ||
-            isMinimized ||
-            (settings.backgroundAudio && isAppInBackground && !playbackState.isCompleted)
+        isMinimized ||
+            ((audioOnly || settings.backgroundAudio) && isAppInBackground && !playbackState.isCompleted)
         )
 
     LaunchedEffect(

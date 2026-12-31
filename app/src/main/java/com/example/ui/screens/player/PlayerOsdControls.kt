@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.ClosedCaption
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lock
@@ -490,7 +491,12 @@ internal fun PlayerOsdOverlay(
                         onClick = { onOpenSheet(ActivePlayerSheet.AUDIO) },
                         modifier = Modifier.testTag("audio_track_button")
                     ) {
-                        ModernAudioTrackIcon(tint = InkPrimary)
+                        Icon(
+                            imageVector = Icons.Rounded.Audiotrack,
+                            contentDescription = "Audio track",
+                            tint = InkPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
                     IconButton(
                         onClick = { onOpenSheet(ActivePlayerSheet.SUBTITLES) },
@@ -666,32 +672,6 @@ private fun ModernScreenshotIcon(tint: Color) {
             color = tint,
             radius = 1.15f * sx,
             center = Offset(12f * sx, 12f * sy)
-        )
-    }
-}
-
-@Composable
-private fun ModernAudioTrackIcon(tint: Color) {
-    Canvas(modifier = Modifier.size(22.dp)) {
-        val sx = size.width / 24f
-        val sy = size.height / 24f
-        val strokePx = 2.0f * sx
-        val strokeStyle = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-
-        // Clean simple music note with NO lines behind it
-        val stemAndFlag = Path().apply {
-            moveTo(11.6f * sx, 16.6f * sy)
-            lineTo(11.6f * sx, 4.8f * sy)
-            lineTo(18.0f * sx, 6.6f * sy)
-            lineTo(18.0f * sx, 9.6f * sy)
-            lineTo(11.6f * sx, 7.9f * sy)
-        }
-        drawPath(stemAndFlag, color = tint, style = strokeStyle)
-        drawCircle(
-            color = tint,
-            radius = 3.1f * sx,
-            center = Offset(8.8f * sx, 17.0f * sy),
-            style = strokeStyle
         )
     }
 }

@@ -25,35 +25,35 @@ val KinoXShapes = Shapes(
 
 val NexaTypography = Typography(
     displayLarge = TextStyle(
-        fontFamily = InterFamily,
+        fontFamily = OutfitFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 34.sp,
         lineHeight = 40.sp,
         letterSpacing = (-0.8).sp
     ),
     headlineLarge = TextStyle(
-        fontFamily = InterFamily,
+        fontFamily = OutfitFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 26.sp,
         lineHeight = 32.sp,
         letterSpacing = (-0.4).sp
     ),
     headlineMedium = TextStyle(
-        fontFamily = InterFamily,
+        fontFamily = OutfitFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 21.sp,
         lineHeight = 26.sp,
         letterSpacing = (-0.2).sp
     ),
     titleLarge = TextStyle(
-        fontFamily = InterFamily,
+        fontFamily = OutfitFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 18.sp,
         lineHeight = 24.sp,
         letterSpacing = (-0.1).sp
     ),
     titleMedium = TextStyle(
-        fontFamily = InterFamily,
+        fontFamily = OutfitFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 15.sp,
         lineHeight = 20.sp

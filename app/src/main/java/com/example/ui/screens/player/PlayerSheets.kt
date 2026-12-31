@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -324,6 +325,9 @@ internal fun PlayerSheetHost(
     val outerHorizontalInsets = WindowInsets.navigationBarsIgnoringVisibility
         .union(WindowInsets.displayCutout)
         .only(WindowInsetsSides.Horizontal)
+    val topSafeInsets = WindowInsets.statusBarsIgnoringVisibility
+        .union(WindowInsets.displayCutout)
+        .only(WindowInsetsSides.Top)
 
     Box(
         modifier = Modifier
@@ -339,6 +343,8 @@ internal fun PlayerSheetHost(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(outerHorizontalInsets)
+                .windowInsetsPadding(topSafeInsets)
+                .padding(top = 12.dp)
         ) {
             val isLandscape = maxWidth >= maxHeight
             val sheetWidthModifier = if (isLandscape) {
@@ -346,19 +352,24 @@ internal fun PlayerSheetHost(
             } else {
                 Modifier.fillMaxWidth()
             }
-            val trackListMaxHeight = maxHeight * 0.38f
 
             val maxBodyHeight: Dp = when (activeSheet) {
-                ActivePlayerSheet.TOOLS -> minOf(maxHeight * 0.80f, 252.dp)
-                ActivePlayerSheet.DECODER, ActivePlayerSheet.SPEED -> maxHeight * 0.86f
-                ActivePlayerSheet.SUBTITLE_STYLE -> maxHeight * 0.60f
-                ActivePlayerSheet.SUBTITLES -> maxHeight * 0.78f
-                ActivePlayerSheet.AUDIO -> maxHeight * 0.72f
-                ActivePlayerSheet.ASPECT_ZOOM, ActivePlayerSheet.PICTURE_ROTATE -> maxHeight * 0.50f
-                ActivePlayerSheet.EQUALIZER -> maxHeight * 0.80f
-                ActivePlayerSheet.SLEEP_TIMER, ActivePlayerSheet.BOOKMARKS -> maxHeight * 0.44f
-                else -> maxHeight * 0.54f
+                ActivePlayerSheet.TOOLS -> minOf(maxHeight * 0.85f, 270.dp)
+                ActivePlayerSheet.DECODER, ActivePlayerSheet.SPEED -> maxHeight * 0.88f
+                ActivePlayerSheet.ASPECT_ZOOM,
+                ActivePlayerSheet.PICTURE_ROTATE,
+                ActivePlayerSheet.SUBTITLE_STYLE,
+                ActivePlayerSheet.SLEEP_TIMER,
+                ActivePlayerSheet.BOOKMARKS -> maxHeight * 0.85f
+                ActivePlayerSheet.AUDIO,
+                ActivePlayerSheet.SUBTITLES,
+                ActivePlayerSheet.EQUALIZER,
+                ActivePlayerSheet.PLAYLIST_PICKER,
+                ActivePlayerSheet.MEDIA_INFO -> maxHeight * 0.90f
+                else -> maxHeight * 0.85f
             }
+            val isSelfScrollingSheet = activeSheet == ActivePlayerSheet.AUDIO ||
+                activeSheet == ActivePlayerSheet.SUBTITLES
 
             val hPad = if (isCompactLayout) 16.dp else 24.dp
             val topPad = when {
@@ -424,7 +435,7 @@ internal fun PlayerSheetHost(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = maxBodyHeight)
-                    .verticalScroll(scrollState)
+                    .then(if (isSelfScrollingSheet) Modifier else Modifier.verticalScroll(scrollState))
             ) {
                 when (activeSheet) {
                     ActivePlayerSheet.DECODER -> DecoderSheetContent(
@@ -443,7 +454,6 @@ internal fun PlayerSheetHost(
                         tracks = playbackState.tracks.filter { it.type == "audio" },
                         audioDelaySec = playbackState.audioDelaySec,
                         accentColor = accentColor,
-                        trackListMaxHeight = trackListMaxHeight,
                         onSelectTrack = onSelectAudioTrack,
                         onAudioDelayChange = onAudioDelayChange,
                         onAddExternalAudio = onAddExternalAudio,
@@ -470,7 +480,6 @@ internal fun PlayerSheetHost(
                         subDelaySec = playbackState.subDelaySec,
                         subSpeedPercent = playbackState.subSpeedPercent,
                         accentColor = accentColor,
-                        trackListMaxHeight = trackListMaxHeight,
                         onSelectTrack = onSelectSubtitleTrack,
                         onAddExternalSubtitle = onAddExternalSubtitle,
                         onSubDelayChange = onSubDelayChange,

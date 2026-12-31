@@ -43,6 +43,7 @@ import com.example.ui.theme.InterFamily
 import com.example.ui.theme.NexaFolderLockIcon
 import com.example.ui.theme.NexaSettingsGearIcon
 import com.example.ui.theme.NexaTheme
+import com.example.ui.theme.OutfitFamily
 import com.example.ui.theme.onAccentColor
 import com.example.utils.formatFileSize
 import java.text.SimpleDateFormat
@@ -230,7 +231,7 @@ fun MeScreen(
     ) {
         Text(
             text = "Me",
-            fontFamily = InterFamily,
+            fontFamily = OutfitFamily,
             fontWeight = FontWeight.Bold,
             fontSize = 22.sp,
             letterSpacing = (-0.55).sp,
