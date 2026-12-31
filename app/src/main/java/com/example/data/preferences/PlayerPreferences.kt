@@ -86,7 +86,6 @@ data class PlayerSettings(
     val pauseOtherAudioApps: Boolean = true,
     val autoHideControlsMs: Long = 4000L,
     val resumeMode: ResumeMode = ResumeMode.ALWAYS,
-    val volumeBoostEnabled: Boolean = false,
     val autoPlayNextEnabled: Boolean = true,
     val subtitleFontSize: Int = 20,
     val subtitlePosition: Int = 95,
@@ -138,7 +137,10 @@ data class PlayerSettings(
     val showMeVideoStorage: Boolean = true,
     val showMeWeeklyWatchTime: Boolean = true,
     val showMeMusicListeningTime: Boolean = false
-)
+) {
+    /** Single source of truth derived from [maxVolumeLimit]. */
+    val volumeBoostEnabled: Boolean get() = maxVolumeLimit > 100
+}
 
 class PlayerPreferencesRepository(private val context: Context) {
 
@@ -318,11 +320,11 @@ class PlayerPreferencesRepository(private val context: Context) {
             swipeSeekSpanSeconds = (prefs[Keys.SWIPE_SEEK_SPAN_SEC] ?: 120).coerceIn(30, 600),
             pinchZoomSensitivity = prefs[Keys.PINCH_ZOOM_SENSITIVITY] ?: "NORMAL",
             longPressFastSpeed = (prefs[Keys.LONG_PRESS_FAST_SPEED] ?: 2.0f).coerceIn(1.25f, 4.0f),
-            maxVolumeLimit = (prefs[Keys.MAX_VOLUME_LIMIT] ?: 100).coerceIn(100, 200),
+            maxVolumeLimit = (prefs[Keys.MAX_VOLUME_LIMIT]
+                ?: if (prefs[Keys.VOLUME_BOOST] == true) 200 else 100).coerceIn(100, 200),
             pauseOtherAudioApps = prefs[Keys.PAUSE_OTHER_AUDIO] ?: true,
             autoHideControlsMs = prefs[Keys.AUTO_HIDE_MS] ?: 4000L,
             resumeMode = prefs[Keys.RESUME_MODE]?.let { runCatching { ResumeMode.valueOf(it) }.getOrNull() } ?: ResumeMode.ALWAYS,
-            volumeBoostEnabled = prefs[Keys.VOLUME_BOOST] ?: false,
             autoPlayNextEnabled = prefs[Keys.AUTO_PLAY_NEXT] ?: true,
             subtitleFontSize = (prefs[Keys.SUB_FONT_SIZE] ?: 20).coerceIn(12, 56),
             subtitlePosition = prefs[Keys.SUB_POSITION] ?: 95,
@@ -445,14 +447,14 @@ class PlayerPreferencesRepository(private val context: Context) {
     suspend fun setMaxVolumeLimit(limit: Int) = update {
         val clamped = limit.coerceIn(100, 200)
         it[Keys.MAX_VOLUME_LIMIT] = clamped
-        it[Keys.VOLUME_BOOST] = clamped > 100
+        it.remove(Keys.VOLUME_BOOST)
     }
     suspend fun setPauseOtherAudioApps(enabled: Boolean) = update { it[Keys.PAUSE_OTHER_AUDIO] = enabled }
     suspend fun setAutoHideControlsMs(ms: Long) = update { it[Keys.AUTO_HIDE_MS] = ms }
     suspend fun setResumeMode(mode: ResumeMode) = update { it[Keys.RESUME_MODE] = mode.name }
     suspend fun setVolumeBoost(enabled: Boolean) = update {
-        it[Keys.VOLUME_BOOST] = enabled
         it[Keys.MAX_VOLUME_LIMIT] = if (enabled) 200 else 100
+        it.remove(Keys.VOLUME_BOOST)
     }
     suspend fun setAutoPlayNext(enabled: Boolean) = update { it[Keys.AUTO_PLAY_NEXT] = enabled }
     suspend fun setSubtitleFontSize(size: Int) = update { it[Keys.SUB_FONT_SIZE] = size.coerceIn(12, 56) }
@@ -713,7 +715,7 @@ class PlayerPreferencesRepository(private val context: Context) {
         it[Keys.PINCH_ZOOM_SENSITIVITY] = "NORMAL"
         it[Keys.LONG_PRESS_FAST_SPEED] = 2.0f
         it[Keys.MAX_VOLUME_LIMIT] = 100
-        it[Keys.VOLUME_BOOST] = false
+        it.remove(Keys.VOLUME_BOOST)
         it[Keys.PAUSE_OTHER_AUDIO] = true
         it[Keys.AUTO_HIDE_MS] = 4000L
         it[Keys.RESUME_MODE] = ResumeMode.ALWAYS.name
@@ -749,8 +751,9 @@ class PlayerPreferencesRepository(private val context: Context) {
         it[Keys.PIC_SATURATION] = 0
         it[Keys.PIC_GAMMA] = 0
         it[Keys.PIC_SHARPNESS] = 0
-        it[Keys.SHOW_MUSIC_TAB] = false
+        it[Keys.SHOW_MUSIC_TAB] = true
         it[Keys.MUSIC_SPEED_CHANGER_ENABLED] = false
+        it[Keys.MUSIC_PLAY_OVER_OTHER_MEDIA] = false
         it[Keys.MUSIC_CROSSFADE_SECONDS] = 0
         it[Keys.SHOW_ME_VIDEO_STORAGE] = true
         it[Keys.SHOW_ME_WEEKLY_WATCH_TIME] = true

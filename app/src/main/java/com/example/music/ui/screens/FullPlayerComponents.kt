@@ -1,15 +1,11 @@
 package com.example.music.ui.screens
 
-import android.os.Build
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Icon
@@ -17,23 +13,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
@@ -43,164 +33,52 @@ import coil.request.ImageRequest
 import com.example.music.data.RepeatModeState
 import com.example.music.ui.components.TrackArtworkLoader
 import com.example.music.ui.components.TrackArtworkRequest
+import com.example.ui.theme.NexaTheme
 
 /**
- * Shape-aware hero artwork covering the upper section of the audio player.
- * Uses a silky S-curve progressive blur bridge ([mediumBlurredArtwork] behind crisp artwork)
- * that melts invisibly into the full-screen vertically mirrored liquid glass backdrop with
- * zero hard edges, zero excessive zooming, and optional top/side feathering for wide 16:9 or
- * ultra-tall covers.
- * When a track has no embedded thumbnail, renders ONLY the plain theme-colored surface
- * and a clean centered music note icon (no rings, waves, or decorative arcs).
+ * Classic rounded-square album artwork card matching the restored light/dark Music Player theme.
+ * Displays a crisp high-res cover image with soft elevation and instant cache-key placeholder,
+ * or a clean centered music note icon on a subtle theme surface when no artwork exists.
  */
 @Composable
-fun FullBleedPlayerArtwork(
+fun ClassicPlayerArtworkCard(
     trackUri: String?,
-    mediumBlurredArtwork: ImageBitmap?,
-    fadeBottomColor: Color,
-    hasArtworkFallbackTint: Color,
-    showNoArtworkNote: Boolean = false,
-    contentScale: ContentScale = ContentScale.Crop,
-    contentAlignment: Alignment = Alignment.TopCenter,
-    fadeTopEdge: Boolean = false,
-    fadeSideEdges: Boolean = false,
+    contentDescription: String,
+    cornerRadius: Dp = 24.dp,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val customLoader = remember(context) { TrackArtworkLoader.get(context) }
+    val palette = NexaTheme.colors
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val cardBg = if (palette.isDark) palette.surfaceElevated else palette.surfaceHover
+    val noteTint = if (palette.isDark) {
+        Color.White.copy(alpha = 0.72f)
+    } else {
+        palette.inkSecondary.copy(alpha = 0.72f)
+    }
     val hasTrackUri = !trackUri.isNullOrBlank()
-    val hasGlassBridge = mediumBlurredArtwork != null && hasTrackUri
 
     Box(
         modifier = modifier
-            .fillMaxWidth()
-            .background(if (hasGlassBridge) Color.Transparent else hasArtworkFallbackTint),
+            .shadow(
+                elevation = if (palette.isDark) 16.dp else 10.dp,
+                shape = shape,
+                ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.45f else 0.14f),
+                spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.45f else 0.14f)
+            )
+            .clip(shape)
+            .background(cardBg),
         contentAlignment = Alignment.Center
     ) {
-        // Plain dark fallback with ONLY the centered music note icon when no artwork exists
-        if (showNoArtworkNote && !hasGlassBridge) {
-            Icon(
-                imageVector = Icons.Rounded.MusicNote,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.88f),
-                modifier = Modifier
-                    .padding(bottom = 28.dp)
-                    .size(112.dp)
-            )
-        }
+        Icon(
+            imageVector = Icons.Rounded.MusicNote,
+            contentDescription = null,
+            tint = noteTint,
+            modifier = Modifier.size(96.dp)
+        )
 
         if (hasTrackUri) {
-            val verticalMaskBrush = remember(fadeTopEdge) {
-                if (fadeTopEdge) {
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.00f to Color.Transparent,
-                            0.05f to Color.Black.copy(alpha = 0.35f),
-                            0.14f to Color.Black.copy(alpha = 0.90f),
-                            0.20f to Color.Black,
-                            0.68f to Color.Black,
-                            0.79f to Color.Black.copy(alpha = 0.78f),
-                            0.88f to Color.Black.copy(alpha = 0.40f),
-                            0.95f to Color.Black.copy(alpha = 0.10f),
-                            1.00f to Color.Transparent
-                        )
-                    )
-                } else {
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.00f to Color.Black,
-                            0.68f to Color.Black,
-                            0.78f to Color.Black.copy(alpha = 0.80f),
-                            0.87f to Color.Black.copy(alpha = 0.44f),
-                            0.94f to Color.Black.copy(alpha = 0.12f),
-                            0.98f to Color.Black.copy(alpha = 0.02f),
-                            1.00f to Color.Transparent
-                        )
-                    )
-                }
-            }
-
-            val bridgeMaskBrush = remember(fadeTopEdge) {
-                if (fadeTopEdge) {
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.00f to Color.Transparent,
-                            0.10f to Color.Black.copy(alpha = 0.65f),
-                            0.22f to Color.Black,
-                            0.76f to Color.Black,
-                            0.89f to Color.Black.copy(alpha = 0.48f),
-                            0.96f to Color.Black.copy(alpha = 0.12f),
-                            1.00f to Color.Transparent
-                        )
-                    )
-                } else {
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.00f to Color.Black,
-                            0.72f to Color.Black,
-                            0.84f to Color.Black.copy(alpha = 0.68f),
-                            0.93f to Color.Black.copy(alpha = 0.24f),
-                            1.00f to Color.Transparent
-                        )
-                    )
-                }
-            }
-
-            val sideFeatherBrush = remember {
-                Brush.horizontalGradient(
-                    colorStops = arrayOf(
-                        0.00f to Color.Transparent,
-                        0.08f to Color.Black.copy(alpha = 0.72f),
-                        0.15f to Color.Black,
-                        0.85f to Color.Black,
-                        0.92f to Color.Black.copy(alpha = 0.72f),
-                        1.00f to Color.Transparent
-                    )
-                )
-            }
-
-            // Stage 1 (Transition Bridge): aspect-matched soft frosted blur melting smoothly into the mirror below
-            if (mediumBlurredArtwork != null) {
-                val baseBridge = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(brush = bridgeMaskBrush, blendMode = BlendMode.DstIn)
-                        if (fadeSideEdges) {
-                            drawRect(brush = sideFeatherBrush, blendMode = BlendMode.DstIn)
-                        }
-                    }
-                val bridgeModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    baseBridge.blur(16.dp, BlurredEdgeTreatment.Unbounded)
-                } else {
-                    baseBridge
-                }
-                Image(
-                    bitmap = mediumBlurredArtwork,
-                    contentDescription = null,
-                    contentScale = contentScale,
-                    alignment = contentAlignment,
-                    modifier = bridgeModifier
-                )
-            }
-
-            // Stage 2 (Crisp Hero Artwork): dissolves smoothly via S-curve so edges never leave a hard line
-            val sharpModifier = if (hasGlassBridge) {
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                    .drawWithContent {
-                        drawContent()
-                        drawRect(brush = verticalMaskBrush, blendMode = BlendMode.DstIn)
-                        if (fadeSideEdges) {
-                            drawRect(brush = sideFeatherBrush, blendMode = BlendMode.DstIn)
-                        }
-                    }
-            } else {
-                Modifier.fillMaxSize()
-            }
-
             AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(TrackArtworkRequest(trackUri = trackUri, maxSizePx = 1080))
@@ -208,51 +86,75 @@ fun FullBleedPlayerArtwork(
                     .crossfade(false)
                     .build(),
                 imageLoader = customLoader,
-                contentDescription = "Album artwork",
-                contentScale = contentScale,
-                alignment = contentAlignment,
-                modifier = sharpModifier
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
             )
         }
+    }
+}
 
-        // Top scrim so status bar, top drag handle, and "Now Playing" stay crisp over bright artwork/logos
-        if (!fadeTopEdge) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(118.dp)
-                    .align(Alignment.TopCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.00f to Color.Black.copy(alpha = 0.52f),
-                                0.52f to Color.Black.copy(alpha = 0.26f),
-                                1.00f to Color.Transparent
-                            )
-                        )
-                    )
-            )
+/**
+ * Crisp filled Previous Track (|<) glyph matching the restored 5-button transport bar.
+ */
+@Composable
+fun ScreenshotSkipPrevIcon(
+    color: Color,
+    size: Dp = 28.dp,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val barW = w * 0.11f
+        val barH = h * 0.62f
+        val top = (h - barH) * 0.5f
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.20f, top),
+            size = Size(barW, barH),
+            cornerRadius = CornerRadius(barW * 0.45f, barW * 0.45f)
+        )
+        val path = Path().apply {
+            moveTo(w * 0.35f, h * 0.50f)
+            lineTo(w * 0.78f, h * 0.20f)
+            lineTo(w * 0.78f, h * 0.80f)
+            close()
         }
+        drawPath(path, color = color, style = Fill)
+        drawPath(path, color = color, style = Stroke(width = w * 0.06f, join = StrokeJoin.Round))
+    }
+}
 
-        // Fallback bottom fade only when no frosted glass backdrop is rendered beneath
-        if (!hasGlassBridge) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.00f to Color.Transparent,
-                                0.44f to Color.Transparent,
-                                0.68f to fadeBottomColor.copy(alpha = 0.52f),
-                                0.84f to fadeBottomColor.copy(alpha = 0.90f),
-                                0.94f to fadeBottomColor,
-                                1.00f to fadeBottomColor
-                            )
-                        )
-                    )
-            )
+/**
+ * Crisp filled Next Track (>|) glyph matching the restored 5-button transport bar.
+ */
+@Composable
+fun ScreenshotSkipNextIcon(
+    color: Color,
+    size: Dp = 28.dp,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val barW = w * 0.11f
+        val barH = h * 0.62f
+        val top = (h - barH) * 0.5f
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.69f, top),
+            size = Size(barW, barH),
+            cornerRadius = CornerRadius(barW * 0.45f, barW * 0.45f)
+        )
+        val path = Path().apply {
+            moveTo(w * 0.65f, h * 0.50f)
+            lineTo(w * 0.22f, h * 0.20f)
+            lineTo(w * 0.22f, h * 0.80f)
+            close()
         }
+        drawPath(path, color = color, style = Fill)
+        drawPath(path, color = color, style = Stroke(width = w * 0.06f, join = StrokeJoin.Round))
     }
 }
 

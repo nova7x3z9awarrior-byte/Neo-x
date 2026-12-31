@@ -17,6 +17,7 @@ import android.os.Environment
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import android.view.KeyEvent
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -167,6 +168,7 @@ import com.example.music.ui.MusicPlayerViewModel
 import com.example.music.ui.screens.MiniPlayerDock
 import com.example.music.ui.theme.MusicSpeedTheme
 import com.example.utils.VideoThumbnailFetcher
+import com.example.utils.VideoThumbCache
 import com.example.utils.formatLockoutSeconds
 import java.io.File
 
@@ -187,6 +189,8 @@ class MainActivity : FragmentActivity() {
     private var appUnlocked by mutableStateOf(false)
     private var pipDismissCheckPending = false
     private var volumeKeyHandler: ((isUp: Boolean) -> Unit)? = null
+    private var activeVideoImageLoader: ImageLoader? = null
+    private var pendingOpenAudioUri by mutableStateOf<Uri?>(null)
 
     private fun showCrashRecovery(report: String) {
         showingCrashRecovery = true
@@ -517,6 +521,9 @@ class MainActivity : FragmentActivity() {
                     }
                     .build()
             }
+            SideEffect {
+                activeVideoImageLoader = sharedVideoImageLoader
+            }
 
             KinoXTheme(themeMode = settings.themeMode, accentColor = accentColor) {
                 val palette = NexaTheme.colors
@@ -557,6 +564,9 @@ class MainActivity : FragmentActivity() {
                         onBottomBarVisibilityChange = { isBottomBarVisible = it },
                         isMusicFullPlayerExpanded = isMusicFullPlayerExpanded,
                         onMusicFullPlayerExpandedChange = { isMusicFullPlayerExpanded = it },
+                        pendingOpenAudioUri = pendingOpenAudioUri,
+                        onAudioUriConsumed = { pendingOpenAudioUri = null },
+                        onEnsureMusicInitialized = { musicEverOpened = true },
                         allowDoubleBackExit = !needsAppGate && !isPlayerFullscreenNow && !isMusicFullPlayerExpanded && bottomSheetHostState.entries.isEmpty(),
                         hasBackgroundMiniBar = hasBackgroundMiniBar
                     )
@@ -873,6 +883,24 @@ class MainActivity : FragmentActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         com.example.music.ui.components.TrackArtworkLoader.trimMemory(level)
+        VideoThumbCache.trimMemory(level)
+        @Suppress("DEPRECATION")
+        if (level >= TRIM_MEMORY_RUNNING_MODERATE || level >= TRIM_MEMORY_BACKGROUND) {
+            runCatching { activeVideoImageLoader?.memoryCache?.clear() }
+                .onFailure { err -> Log.w("MainActivity", "Failed to trim video image cache", err) }
+        }
+    }
+
+    private fun isAudioIntentUri(intent: Intent, dataUri: Uri): Boolean {
+        val intentMime = intent.type?.lowercase().orEmpty()
+        val resolvedMime = runCatching { contentResolver.getType(dataUri)?.lowercase().orEmpty() }
+            .getOrDefault("")
+        val mime = intentMime.ifBlank { resolvedMime }
+        if (mime.startsWith("audio/") || mime in AUDIO_EXTRA_MIME_TYPES) {
+            return true
+        }
+        val path = (dataUri.lastPathSegment ?: dataUri.path).orEmpty().lowercase()
+        return AUDIO_EXTENSIONS.any { ext -> path.endsWith(ext) }
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -891,13 +919,27 @@ class MainActivity : FragmentActivity() {
                         return
                     }
                 }
-                viewModel.openExternalUri(dataUri)
+                if (isAudioIntentUri(intent, dataUri)) {
+                    pendingOpenAudioUri = dataUri
+                } else {
+                    viewModel.openExternalUri(dataUri)
+                }
             }
+        }.onFailure { err ->
+            Log.w("MainActivity", "Failed to handle incoming intent", err)
         }
     }
 
     companion object {
         private val ALLOWED_EXTERNAL_SCHEMES = setOf("https", "rtsp", "rtmp", "content", "file")
+        private val AUDIO_EXTRA_MIME_TYPES = setOf(
+            "application/ogg",
+            "application/flac",
+            "application/x-flac"
+        )
+        private val AUDIO_EXTENSIONS = setOf(
+            ".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus", ".wma", ".mka", ".aiff", ".alac"
+        )
     }
 }
 
@@ -1168,6 +1210,9 @@ private fun MainShell(
     onBottomBarVisibilityChange: (Boolean) -> Unit = {},
     isMusicFullPlayerExpanded: Boolean = false,
     onMusicFullPlayerExpandedChange: (Boolean) -> Unit = {},
+    pendingOpenAudioUri: Uri? = null,
+    onAudioUriConsumed: () -> Unit = {},
+    onEnsureMusicInitialized: () -> Unit = {},
     allowDoubleBackExit: Boolean = true,
     hasBackgroundMiniBar: Boolean = false
 ) {
@@ -1202,6 +1247,19 @@ private fun MainShell(
         lastLaunchWasMediaOnlyPrompt = false
         if (granted) {
             viewModel.silentScanIfNeeded()
+        }
+        if (settings.showMusicTab) {
+            val hasAudio = granted || ContextCompat.checkSelfPermission(
+                context,
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    Manifest.permission.READ_MEDIA_AUDIO
+                } else {
+                    Manifest.permission.READ_EXTERNAL_STORAGE
+                }
+            ) == PackageManager.PERMISSION_GRANTED
+            if (hasAudio) {
+                musicViewModelProvider().onPermissionStatusUpdated(true)
+            }
         }
     }
 
@@ -1282,6 +1340,17 @@ private fun MainShell(
                     showAllFilesDialog = false
                     viewModel.silentScanIfNeeded()
                 }
+                if (settings.showMusicTab) {
+                    val hasAudio = granted || ContextCompat.checkSelfPermission(
+                        context,
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            Manifest.permission.READ_MEDIA_AUDIO
+                        } else {
+                            Manifest.permission.READ_EXTERNAL_STORAGE
+                        }
+                    ) == PackageManager.PERMISSION_GRANTED
+                    musicViewModelProvider().onPermissionStatusUpdated(hasAudio)
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -1327,9 +1396,6 @@ private fun MainShell(
         }
     }
     val dailyMusicMinutes by dailyMusicMinutesFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
-    LaunchedEffect(musicBarVm, settings.musicCrossfadeSeconds) {
-        musicBarVm?.setCrossfadeSeconds(settings.musicCrossfadeSeconds)
-    }
     val scope = rememberCoroutineScope()
     val fullPlayerExpansion = remember { Animatable(if (isMusicFullPlayerExpanded) 1f else 0f) }
     val smoothExpandEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
@@ -1353,6 +1419,16 @@ private fun MainShell(
                 animationSpec = tween(durationMillis = 250, easing = smoothCollapseEasing)
             )
         }
+    }
+
+    LaunchedEffect(pendingOpenAudioUri) {
+        val uri = pendingOpenAudioUri ?: return@LaunchedEffect
+        onEnsureMusicInitialized()
+        val vm = musicViewModelProvider()
+        vm.openExternalAudioUri(uri)
+        navController.navigate(KinoXRoutes.MUSIC) { launchSingleTop = true }
+        openMusicFullPlayer()
+        onAudioUriConsumed()
     }
 
     LaunchedEffect(settings.showMusicTab, currentRoute) {
@@ -1733,6 +1809,7 @@ private fun MainShell(
                     settings = settings,
                     accentColor = accentColor,
                     viewModel = viewModel,
+                    musicViewModel = musicBarVm ?: musicViewModelProvider(),
                     onClearThumbCaches = { viewModel.clearThumbnailCaches(sharedVideoImageLoader) },
                     onSuppressNextAutoLock = onSuppressNextAutoLock,
                     backEnabled = !(isMusicFullPlayerExpanded || fullPlayerExpansion.value > 0.005f),
@@ -1745,6 +1822,7 @@ private fun MainShell(
                     settings = settings,
                     accentColor = accentColor,
                     viewModel = viewModel,
+                    musicViewModel = musicBarVm ?: musicViewModelProvider(),
                     onClearThumbCaches = { viewModel.clearThumbnailCaches(sharedVideoImageLoader) },
                     onSuppressNextAutoLock = onSuppressNextAutoLock,
                     musicOnly = true,

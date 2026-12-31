@@ -53,6 +53,7 @@ enum class ThemeMode(val label: String) {
 }
 
 enum class AccentPreset(val label: String, val color: Color) {
+    INDIGO("Indigo", Color(0xFF6366F1)),
     ACID_LIME("Acid Lime", Color(0xFFC7FF2E)),
     ORANGE("Orange", Color(0xFFFF4518)),
     ELECTRIC_BLUE("Electric Blue", Color(0xFF2E8BFF)),
@@ -62,7 +63,6 @@ enum class AccentPreset(val label: String, val color: Color) {
     EMERALD("Emerald", Color(0xFF10B981)),
     MINT("Mint", Color(0xFF2DD4BF)),
     SKY_BLUE("Sky Blue", Color(0xFF38BDF8)),
-    INDIGO("Indigo", Color(0xFF6366F1)),
     AMETHYST("Amethyst", Color(0xFFA855F7)),
     MAGENTA("Magenta", Color(0xFFEC4899)),
     CRIMSON("Crimson", Color(0xFFEF4444)),

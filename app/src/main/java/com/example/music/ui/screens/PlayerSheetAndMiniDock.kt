@@ -1,6 +1,5 @@
 package com.example.music.ui.screens
 
-import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -8,7 +7,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -22,7 +20,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.MarqueeAnimationMode
 import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.background
@@ -40,12 +37,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -67,7 +64,9 @@ import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Speaker
@@ -88,10 +87,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
@@ -100,10 +96,8 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -132,11 +126,9 @@ import com.example.music.ui.MusicPlayerUiState
 import com.example.music.ui.components.AudioOutputKind
 import com.example.music.ui.components.AudioSeekbar
 import com.example.music.ui.components.CenterOriginSleekSlider
-import com.example.music.ui.components.PlayerGlassBackdrops
 import com.example.music.ui.components.ReverbSquareSwitch
 import com.example.music.ui.components.SharpIconButton
 import com.example.music.ui.components.TrackArtworkBox
-import com.example.music.ui.components.TrackArtworkLoader
 import com.example.music.ui.components.UnipolarSleekSlider
 import com.example.music.ui.components.openMediaOutputSwitcher
 import com.example.music.ui.components.premiumClickable
@@ -151,6 +143,7 @@ import com.example.music.ui.theme.SurfaceMenu
 import com.example.music.ui.theme.TextMuted
 import com.example.music.ui.theme.TextPrimary
 import com.example.ui.theme.NexaTheme
+import com.example.ui.theme.onAccentColor
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 import kotlin.math.abs
@@ -437,10 +430,11 @@ private fun MiniProgressStrip(progressFlow: StateFlow<PlaybackProgress>) {
 }
 
 /**
- * Apple Music-inspired Full-Screen Player:
- * Living ambient gradient derived strictly from the active track's embedded artwork,
- * oversized spring-scaled hero cover art, effortless 1-tap studio Speed/Pitch/Reverb deck,
- * capsule seekbar, bold transport controls, and frosted pill utility dock.
+ * Classic Light/Dark Full-Screen Music Player matching the restored reference design:
+ * clean rounded-square artwork card, top collapse chevron & overflow menu,
+ * title/artist with Favorite & Add-to-Playlist circles (no speed/pitch pill),
+ * accent seekbar with dot thumb, 5-button transport row with functional seek back/forward,
+ * and preserved Shuffle / Repeat / Speed & FX / Equalizer / Queue utility dock.
  */
 @Composable
 fun FullPlayerScreen(
@@ -488,6 +482,7 @@ fun FullPlayerScreen(
     speedChangerEnabled: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val palette = NexaTheme.colors
     val accent = LocalAppAccent.current
     val context = LocalContext.current
     var topMenuExpanded by remember { mutableStateOf(false) }
@@ -502,37 +497,6 @@ fun FullPlayerScreen(
     }
     var reverbDrawerExpanded by remember { mutableStateOf(false) }
     var headerDragDy by remember { mutableFloatStateOf(0f) }
-
-    // Synchronous cache hit on frame 0 so opening from Mini Player or skipping feels instant
-    val currentTrackUriKey = state.currentTrack?.uri
-    var glassBackdrops by remember(currentTrackUriKey) {
-        mutableStateOf(TrackArtworkLoader.getCachedPlayerGlassBackdrops(currentTrackUriKey))
-    }
-    var resolvedArtUri by remember(currentTrackUriKey) {
-        mutableStateOf(if (glassBackdrops != null) currentTrackUriKey else null)
-    }
-    var lastKnownAspectRatio by remember {
-        mutableFloatStateOf(
-            glassBackdrops?.aspectRatio
-                ?: TrackArtworkLoader.getCachedAspectRatio(currentTrackUriKey)
-                ?: 1f
-        )
-    }
-    LaunchedEffect(currentTrackUriKey) {
-        if (glassBackdrops == null && !currentTrackUriKey.isNullOrBlank()) {
-            glassBackdrops = TrackArtworkLoader.extractPlayerGlassBackdrops(context, currentTrackUriKey)
-        }
-        val knownRatio = glassBackdrops?.aspectRatio
-            ?: TrackArtworkLoader.getCachedAspectRatio(currentTrackUriKey)
-        if (knownRatio != null && knownRatio > 0f) {
-            lastKnownAspectRatio = knownRatio
-        }
-        resolvedArtUri = currentTrackUriKey
-    }
-
-    val sheetDark = Color(0xFF151618)
-    val midDark = Color(0xFF101113)
-    val obsidianDark = Color(0xFF0A0A0A)
 
     // Spring-bounced favorite animation
     val favScale = remember { Animatable(1f) }
@@ -567,11 +531,25 @@ fun FullPlayerScreen(
     val isSleepEndOfTrack = state.sleepTimerSelectedMinutes == DspEngineController.SLEEP_TIMER_END_OF_TRACK
     val sleepActive = isSleepEndOfTrack || state.sleepTimerRemainingSec > 0
     val dismissDragPx = with(LocalDensity.current) { 56.dp.toPx() }
-    val presetControlBg = Color.White.copy(alpha = 0.14f)
-    val softWhitePillBg = Color.White.copy(alpha = 0.88f)
-    val darkOnWhitePill = Color(0xFF141518)
-    val whitePrimary = Color.White
-    val whiteSecondary = Color.White.copy(alpha = 0.72f)
+    val seekStepMs = (state.seekStepSeconds.coerceAtLeast(1) * 1000L)
+
+    // Theme-adaptive surface & ink tokens matching light and dark mode cleanly
+    val primaryInk = palette.inkPrimary
+    val secondaryInk = palette.inkSecondary
+    val circleButtonBg = if (palette.isDark) {
+        Color.White.copy(alpha = 0.09f)
+    } else {
+        palette.cardBg
+    }
+    val circleBorderColor = if (palette.isDark) null else palette.lineSubtle.copy(alpha = 0.85f)
+    val presetControlBg = if (palette.isDark) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        palette.inkPrimary.copy(alpha = 0.08f)
+    }
+    val activePillBg = palette.pillActiveBg
+    val activePillInk = palette.pillActiveInk
+    val playButtonInk = onAccentColor(accent.primary)
 
     val stageMode = when {
         speedChangerEnabled && showEffectsPanel -> 1
@@ -579,32 +557,17 @@ fun FullPlayerScreen(
         else -> 0
     }
     val currentUri = state.currentTrack?.uri
-    val showNoArtworkNote = currentUri.isNullOrBlank() || (resolvedArtUri == currentUri && glassBackdrops == null)
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colorStops = arrayOf(
-                        0.0f to sheetDark,
-                        0.52f to midDark,
-                        1.0f to obsidianDark
-                    )
-                )
-            )
+            .background(palette.bgPlain)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) {}
     ) {
-        val aspectRatio = glassBackdrops?.aspectRatio
-            ?: TrackArtworkLoader.getCachedAspectRatio(currentTrackUriKey)
-            ?: lastKnownAspectRatio
         val isWideLayout = maxWidth > maxHeight && maxWidth >= 560.dp
-        val heroBottomLimit = (maxHeight * 0.58f).coerceIn(260.dp, 540.dp)
-        val isWideLandscape = aspectRatio > 1.18f
-        val isSquareCover = aspectRatio in 0.88f..1.18f
         val outputRoute = rememberAudioOutputRoute()
         val outputDisplayLabel = when (outputRoute.kind) {
             AudioOutputKind.SPEAKER -> stringResource(R.string.output_this_phone)
@@ -621,152 +584,7 @@ fun FullPlayerScreen(
         val notPlayingStr = stringResource(R.string.not_playing)
         val sleepEndOfTrackStr = stringResource(R.string.sleep_end_of_track)
 
-        // Per-resolution full-width hero framing (all anchored flush from the top edge):
-        // - Wide/landscape (16:9): Option B (~45% height) preserving more left/right edges, paired with a richer dark glassy gradient behind title & controls
-        // - Square (1:1) & Portrait (like JHOL): preserved full-bleed (~57% height) ending cleanly right above the song title
-        val targetArtworkHeight = when {
-            isWideLandscape -> (maxHeight * 0.45f).coerceIn(280.dp, maxHeight * 0.46f)
-            isSquareCover -> (maxHeight * 0.57f).coerceAtLeast(maxWidth * 1.16f).coerceAtMost(maxHeight * 0.60f)
-            else -> heroBottomLimit
-        }
-        val artworkHeight by animateDpAsState(
-            targetValue = targetArtworkHeight,
-            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-            label = "heroArtworkHeight"
-        )
-        val artworkContentScale = ContentScale.Crop
-        val artworkAlignment = if (isWideLandscape) Alignment.Center else Alignment.TopCenter
-        val lowerMirrorTop = (artworkHeight * 0.64f).coerceAtLeast(0.dp)
-        val lowerMirrorHeight = (maxHeight - lowerMirrorTop).coerceAtLeast(140.dp)
-        val extraScrim = glassBackdrops?.extraScrimAlpha ?: 0f
-
-        // Stage 0 only: BitChord-style vertically mirrored luminous liquid glass + shape-aware hero artwork.
-        // Hidden cleanly when Speed & FX or Lyrics stage is open so no artwork or note icon shows behind toggles.
-        AnimatedVisibility(
-            visible = stageMode == 0 || isWideLayout,
-            enter = fadeIn(tween(240)),
-            exit = fadeOut(tween(200))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clipToBounds()
-            ) {
-                val activeGlass = glassBackdrops
-                if (activeGlass != null) {
-                    // 1. Deep full-screen ambient base so zero dark gap ever appears during transitions
-                    val ambientModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = 1.18f
-                                scaleY = 1.18f
-                            }
-                            .blur(36.dp, BlurredEdgeTreatment.Unbounded)
-                    } else {
-                        Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = 1.18f
-                                scaleY = 1.18f
-                            }
-                    }
-                    Image(
-                        bitmap = activeGlass.heavy,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = ambientModifier
-                    )
-
-                    // 2. Lower vertically mirrored liquid glass reflection continuing seamlessly down to the bottom edge
-                    // Bottom edge of the cover continues behind the title, center behind seekbar/controls, top sky glows at bottom dock
-                    val baseLowerMirror = Modifier
-                        .fillMaxWidth()
-                        .height(lowerMirrorHeight)
-                        .offset(y = lowerMirrorTop)
-                        .align(Alignment.TopCenter)
-                        .graphicsLayer {
-                            scaleX = 1.08f
-                            scaleY = -1.08f
-                            compositingStrategy = CompositingStrategy.Offscreen
-                        }
-                        .drawWithContent {
-                            drawContent()
-                            // Remember scaleY is flipped: bottom of unflipped canvas maps to the top edge under the artwork
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    colorStops = arrayOf(
-                                        0.00f to Color.Black,
-                                        0.84f to Color.Black,
-                                        1.00f to Color.Transparent
-                                    )
-                                ),
-                                blendMode = BlendMode.DstIn
-                            )
-                        }
-                    val lowerMirrorModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        baseLowerMirror.blur(26.dp, BlurredEdgeTreatment.Unbounded)
-                    } else {
-                        baseLowerMirror
-                    }
-                    Image(
-                        bitmap = activeGlass.heavy,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        alignment = Alignment.Center,
-                        modifier = lowerMirrorModifier
-                    )
-
-                    // 3. Adaptive dark glassy veil:
-                    // - Wide 16:9 uses a richer dark smoky gradient behind the title, seekbar & timestamps (no flat slab)
-                    // - Square/portrait keeps JHOL's vibrant luminous glow with crisp control readability
-                    val scrimStops = if (isWideLandscape) {
-                        arrayOf(
-                            0.00f to Color(0xFF0A0B0E).copy(alpha = 0.08f),
-                            0.30f to Color(0xFF0A0B0E).copy(alpha = 0.06f + extraScrim * 0.4f),
-                            0.42f to Color(0xFF0C0D11).copy(alpha = 0.34f + extraScrim * 0.7f),
-                            0.58f to Color(0xFF0B0C10).copy(alpha = 0.56f + extraScrim * 0.7f),
-                            0.78f to Color(0xFF090A0D).copy(alpha = 0.68f + extraScrim * 0.6f),
-                            1.00f to Color(0xFF08090C).copy(alpha = 0.74f + extraScrim * 0.5f)
-                        )
-                    } else {
-                        arrayOf(
-                            0.00f to Color(0xFF0A0B0E).copy(alpha = 0.06f),
-                            0.38f to Color(0xFF0A0B0E).copy(alpha = 0.03f + extraScrim * 0.45f),
-                            0.56f to Color(0xFF0A0B0E).copy(alpha = 0.14f + extraScrim * 0.85f),
-                            0.78f to Color(0xFF090A0D).copy(alpha = 0.24f + extraScrim),
-                            1.00f to Color(0xFF08090C).copy(alpha = 0.32f + extraScrim)
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Brush.verticalGradient(colorStops = scrimStops))
-                    )
-                }
-
-                if (!isWideLayout) {
-                    FullBleedPlayerArtwork(
-                        trackUri = currentUri,
-                        mediumBlurredArtwork = activeGlass?.medium,
-                        fadeBottomColor = midDark,
-                        hasArtworkFallbackTint = if (activeGlass != null) Color.Transparent else sheetDark,
-                        showNoArtworkNote = showNoArtworkNote,
-                        contentScale = artworkContentScale,
-                        contentAlignment = artworkAlignment,
-                        fadeTopEdge = false,
-                        fadeSideEdges = false,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(artworkHeight)
-                            .align(Alignment.TopCenter)
-                    )
-                }
-            }
-        }
-
         val headerContent: @Composable () -> Unit = {
-            // Minimal centered drag-handle header (no collapse arrow, no top-right 3-dots)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -789,64 +607,217 @@ fun FullPlayerScreen(
                             }
                         )
                     }
-                    .padding(top = 10.dp, bottom = 4.dp),
+                    .padding(top = 8.dp, bottom = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
                     modifier = Modifier
-                        .width(42.dp)
+                        .width(40.dp)
                         .height(4.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.62f))
+                        .background(
+                            if (palette.isDark) Color.White.copy(alpha = 0.28f)
+                            else palette.inkPrimary.copy(alpha = 0.20f)
+                        )
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                Box(
+                Row(
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(if (sleepActive) accent.primary.copy(alpha = 0.24f) else Color.Transparent)
-                        .testTag("player_header_status_pill")
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    // Collapse down chevron button (restored from screenshot)
+                    SharpIconButton(
+                        onClick = { onHeaderDragDownEnd(true) },
+                        contentDescriptionText = "Collapse player",
+                        testTagName = "player_collapse_button",
+                        touchSize = 48.dp,
+                        visualCircleSize = 40.dp,
+                        visualCircleColor = circleButtonBg,
+                        visualCircleBorderColor = circleBorderColor
                     ) {
-                        if (sleepActive) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = primaryInk,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+
+                    // Centered "Now Playing" / Sleep / FX / Lyrics label
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(
+                                    if (sleepActive) accent.primary.copy(alpha = 0.16f)
+                                    else Color.Transparent
+                                )
+                                .testTag("player_header_status_pill")
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                if (sleepActive) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Bedtime,
+                                        contentDescription = null,
+                                        tint = accent.primary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                                Text(
+                                    text = when {
+                                        isSleepEndOfTrack -> sleepEndOfTrackStr
+                                        state.sleepTimerRemainingSec > 0 ->
+                                            "Sleep · ${formatTimeSec(state.sleepTimerRemainingSec)}"
+                                        showEffectsPanel && speedChangerEnabled -> speedAndEffectsStr
+                                        showLyricsPanel && hasLyrics -> lyricsStr
+                                        else -> nowPlayingStr
+                                    },
+                                    style = TextStyle(
+                                        fontFamily = InterFont,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 13.5.sp,
+                                        letterSpacing = 0.1.sp,
+                                        color = if (sleepActive) accent.primary else secondaryInk,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    // Overflow 3-dots menu button (moved back to top header as requested)
+                    Box {
+                        SharpIconButton(
+                            onClick = { topMenuExpanded = true },
+                            contentDescriptionText = "Player Options",
+                            testTagName = "player_menu_button",
+                            touchSize = 48.dp,
+                            visualCircleSize = 40.dp,
+                            visualCircleColor = circleButtonBg,
+                            visualCircleBorderColor = circleBorderColor
+                        ) {
                             Icon(
-                                imageVector = Icons.Rounded.Bedtime,
+                                imageVector = Icons.Rounded.MoreVert,
                                 contentDescription = null,
-                                tint = accent.primary,
-                                modifier = Modifier.size(13.dp)
+                                tint = primaryInk,
+                                modifier = Modifier.size(21.dp)
                             )
                         }
-                        Text(
-                            text = when {
-                                isSleepEndOfTrack -> sleepEndOfTrackStr
-                                state.sleepTimerRemainingSec > 0 ->
-                                    "Sleep · ${formatTimeSec(state.sleepTimerRemainingSec)}"
-                                showEffectsPanel && speedChangerEnabled -> speedAndEffectsStr
-                                showLyricsPanel && hasLyrics -> lyricsStr
-                                else -> nowPlayingStr
-                            },
-                            style = TextStyle(
-                                fontFamily = InterFont,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 12.5.sp,
-                                letterSpacing = 0.1.sp,
-                                color = if (sleepActive) accent.primary else Color.White.copy(alpha = 0.88f),
-                                fontFeatureSettings = "tnum"
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+
+                        val sleepBadge = when {
+                            isSleepEndOfTrack -> "End of track"
+                            state.sleepTimerRemainingSec > 0 -> formatTimeSec(state.sleepTimerRemainingSec)
+                            else -> null
+                        }
+
+                        DropdownMenu(
+                            expanded = topMenuExpanded,
+                            onDismissRequest = { topMenuExpanded = false },
+                            containerColor = SurfaceMenu,
+                            shape = RoundedCornerShape(16.dp),
+                            border = null,
+                            tonalElevation = 0.dp,
+                            shadowElevation = 6.dp
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    MenuRowLabel(
+                                        label = "Sleep Timer",
+                                        badge = sleepBadge,
+                                        accentColor = accent.primary
+                                    )
+                                },
+                                onClick = {
+                                    topMenuExpanded = false
+                                    onOpenSleepTimerDialog()
+                                }
+                            )
+                            if (state.currentTrack != null) {
+                                DropdownMenuItem(
+                                    text = { MenuRowLabel("Share Track", null, accent.primary) },
+                                    onClick = {
+                                        topMenuExpanded = false
+                                        onShareCurrentTrack()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { MenuRowLabel("Track Info", null, accent.primary) },
+                                    onClick = {
+                                        topMenuExpanded = false
+                                        onShowCurrentInfo()
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { MenuRowLabel("Load MP3 / WAV", null, accent.primary) },
+                                onClick = {
+                                    topMenuExpanded = false
+                                    onLoadAudioClick()
+                                }
+                            )
+                            if (speedChangerEnabled) {
+                                HorizontalDivider(color = BorderSheet, thickness = 0.75.dp)
+                                if (state.currentTrack != null) {
+                                    DropdownMenuItem(
+                                        text = { MenuRowLabel("Export with Effects", null, accent.primary) },
+                                        onClick = {
+                                            topMenuExpanded = false
+                                            onExportCurrentTrack()
+                                        }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = {
+                                        MenuRowLabel(
+                                            label = if (state.linkTempoAndPitch) "Unlink Tempo & Pitch" else "Link Tempo & Pitch",
+                                            badge = if (state.linkTempoAndPitch) "ON" else null,
+                                            accentColor = accent.primary
+                                        )
+                                    },
+                                    onClick = {
+                                        topMenuExpanded = false
+                                        onToggleLinkTempoPitch()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { MenuRowLabel("Reset All Effects", null, accent.primary) },
+                                    onClick = {
+                                        topMenuExpanded = false
+                                        onResetAllEffects()
+                                    }
+                                )
+                            }
+                            HorizontalDivider(color = BorderSheet, thickness = 0.75.dp)
+                            DropdownMenuItem(
+                                text = { MenuRowLabel("Settings", null, accent.primary) },
+                                onClick = {
+                                    topMenuExpanded = false
+                                    onOpenSettingsSheet()
+                                }
+                            )
+                        }
                     }
                 }
             }
         }
 
         val stageContent: @Composable (Modifier) -> Unit = { stageMod ->
-            // Upper Stage: Open Hero Artwork View (draggable down to minimize) <-> Speed/FX Deck <-> Synced Lyrics
+            // Upper Stage: Classic Rounded-Square Artwork Card <-> Speed/FX Deck <-> Synced Lyrics
             Box(modifier = stageMod) {
                 AnimatedContent(
                     targetState = stageMode,
@@ -892,9 +863,10 @@ fun FullPlayerScreen(
                                 )
                             }
                         }
-                        else -> Box(
+                        else -> BoxWithConstraints(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .padding(horizontal = if (isWideLayout) 12.dp else 28.dp, vertical = 14.dp)
                                 .pointerInput(Unit) {
                                     detectVerticalDragGestures(
                                         onDragStart = { headerDragDy = 0f },
@@ -917,23 +889,15 @@ fun FullPlayerScreen(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            if (isWideLayout) {
-                                val cardModifier = Modifier
-                                    .fillMaxSize(0.92f)
-                                    .clip(RoundedCornerShape(22.dp))
-                                FullBleedPlayerArtwork(
-                                    trackUri = currentUri,
-                                    mediumBlurredArtwork = glassBackdrops?.medium,
-                                    fadeBottomColor = Color.Transparent,
-                                    hasArtworkFallbackTint = if (glassBackdrops != null) Color.Transparent else sheetDark,
-                                    showNoArtworkNote = showNoArtworkNote,
-                                    contentScale = if (isWideLandscape) ContentScale.Crop else ContentScale.Crop,
-                                    contentAlignment = artworkAlignment,
-                                    fadeTopEdge = false,
-                                    fadeSideEdges = false,
-                                    modifier = cardModifier
-                                )
-                            }
+                            val cardSide = minOf(maxWidth, maxHeight).coerceAtLeast(120.dp)
+                            ClassicPlayerArtworkCard(
+                                trackUri = currentUri,
+                                contentDescription = state.currentTrack?.title ?: artworkStr,
+                                cornerRadius = 24.dp,
+                                modifier = Modifier
+                                    .size(cardSide)
+                                    .aspectRatio(1f)
+                            )
                         }
                     }
                 }
@@ -941,14 +905,13 @@ fun FullPlayerScreen(
         }
 
         val controlsContent: @Composable () -> Unit = {
-            // Bottom Anchored Title, Actions (Fav + Playlist + 3-Dots), Seekbar, Transport & Utility Dock
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp)
-                    .padding(top = 6.dp, bottom = if (isWideLayout) 12.dp else 8.dp)
+                    .padding(top = 6.dp, bottom = if (isWideLayout) 12.dp else 10.dp)
             ) {
-                // Title & Artist on Left + Favorite, Add-to-Playlist & 3-Dots grouped on Right
+                // Title & Artist on Left + Favorite & Add-to-Playlist circles on Right (no speed/pitch pill!)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -961,7 +924,7 @@ fun FullPlayerScreen(
                             fontWeight = FontWeight.Bold,
                             fontSize = 23.sp,
                             letterSpacing = (-0.5).sp,
-                            color = whitePrimary
+                            color = primaryInk
                         )
                         val titleMeasurer = rememberTextMeasurer()
                         key(state.currentTrack?.id) {
@@ -1014,21 +977,26 @@ fun FullPlayerScreen(
                             fontFamily = InterFont,
                             fontWeight = FontWeight.Medium,
                             fontSize = 15.5.sp,
-                            color = whiteSecondary,
+                            color = secondaryInk,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(6.dp))
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (state.currentTrack != null) {
+                    if (state.currentTrack != null) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             SharpIconButton(
                                 onClick = onToggleFavoriteCurrent,
                                 contentDescriptionText = if (isCurrentFavorite) "Remove from Favorites" else "Add to Favorites",
                                 testTagName = "player_favorite_button",
-                                touchSize = 48.dp
+                                touchSize = 48.dp,
+                                visualCircleSize = 40.dp,
+                                visualCircleColor = circleButtonBg,
+                                visualCircleBorderColor = circleBorderColor
                             ) {
                                 Box(
                                     modifier = Modifier.graphicsLayer {
@@ -1038,8 +1006,8 @@ fun FullPlayerScreen(
                                 ) {
                                     PlayerFavoriteIcon(
                                         filled = isCurrentFavorite,
-                                        color = if (isCurrentFavorite) accent.primary else whitePrimary,
-                                        size = 23.dp
+                                        color = if (isCurrentFavorite) accent.primary else primaryInk,
+                                        size = 20.dp
                                     )
                                 }
                             }
@@ -1047,161 +1015,83 @@ fun FullPlayerScreen(
                                 onClick = onAddCurrentToPlaylist,
                                 contentDescriptionText = "Add to Playlist",
                                 testTagName = "player_add_playlist_button",
-                                touchSize = 48.dp
+                                touchSize = 48.dp,
+                                visualCircleSize = 40.dp,
+                                visualCircleColor = circleButtonBg,
+                                visualCircleBorderColor = circleBorderColor
                             ) {
                                 PlayerPlaylistAddIcon(
-                                    color = whitePrimary,
-                                    size = 24.dp
-                                )
-                            }
-                        }
-
-                        Box {
-                            SharpIconButton(
-                                onClick = { topMenuExpanded = true },
-                                contentDescriptionText = "Player Options",
-                                testTagName = "player_menu_button",
-                                touchSize = 48.dp
-                            ) {
-                                PlayerMoreDotsIcon(
-                                    color = whitePrimary,
-                                    size = 24.dp
-                                )
-                            }
-
-                            val sleepBadge = when {
-                                isSleepEndOfTrack -> "End of track"
-                                state.sleepTimerRemainingSec > 0 -> formatTimeSec(state.sleepTimerRemainingSec)
-                                else -> null
-                            }
-
-                            DropdownMenu(
-                                expanded = topMenuExpanded,
-                                onDismissRequest = { topMenuExpanded = false },
-                                containerColor = SurfaceMenu,
-                                shape = RoundedCornerShape(16.dp)
-                            ) {
-                                DropdownMenuItem(
-                                    text = {
-                                        MenuRowLabel(
-                                            label = "Sleep Timer",
-                                            badge = sleepBadge,
-                                            accentColor = accent.primary
-                                        )
-                                    },
-                                    onClick = {
-                                        topMenuExpanded = false
-                                        onOpenSleepTimerDialog()
-                                    }
-                                )
-                                if (state.currentTrack != null) {
-                                    DropdownMenuItem(
-                                        text = { MenuRowLabel("Share Track", null, accent.primary) },
-                                        onClick = {
-                                            topMenuExpanded = false
-                                            onShareCurrentTrack()
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { MenuRowLabel("Track Info", null, accent.primary) },
-                                        onClick = {
-                                            topMenuExpanded = false
-                                            onShowCurrentInfo()
-                                        }
-                                    )
-                                }
-                                DropdownMenuItem(
-                                    text = { MenuRowLabel("Load MP3 / WAV", null, accent.primary) },
-                                    onClick = {
-                                        topMenuExpanded = false
-                                        onLoadAudioClick()
-                                    }
-                                )
-                                if (speedChangerEnabled) {
-                                    HorizontalDivider(color = BorderSheet, thickness = 0.75.dp)
-                                    if (state.currentTrack != null) {
-                                        DropdownMenuItem(
-                                            text = { MenuRowLabel("Export with Effects", null, accent.primary) },
-                                            onClick = {
-                                                topMenuExpanded = false
-                                                onExportCurrentTrack()
-                                            }
-                                        )
-                                    }
-                                    DropdownMenuItem(
-                                        text = {
-                                            MenuRowLabel(
-                                                label = if (state.linkTempoAndPitch) "Unlink Tempo & Pitch" else "Link Tempo & Pitch",
-                                                badge = if (state.linkTempoAndPitch) "ON" else null,
-                                                accentColor = accent.primary
-                                            )
-                                        },
-                                        onClick = {
-                                            topMenuExpanded = false
-                                            onToggleLinkTempoPitch()
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { MenuRowLabel("Reset All Effects", null, accent.primary) },
-                                        onClick = {
-                                            topMenuExpanded = false
-                                            onResetAllEffects()
-                                        }
-                                    )
-                                }
-                                HorizontalDivider(color = BorderSheet, thickness = 0.75.dp)
-                                DropdownMenuItem(
-                                    text = { MenuRowLabel("Settings", null, accent.primary) },
-                                    onClick = {
-                                        topMenuExpanded = false
-                                        onOpenSettingsSheet()
-                                    }
+                                    color = primaryInk,
+                                    size = 20.dp
                                 )
                             }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(if (speedChangerEnabled) 6.dp else 14.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                // Sleek capsule progress bar matching reference, filled with active app theme accent
+                // Accent dot seekbar + elapsed / remaining timestamps matching screenshot
                 PlayerSeekbarSection(
                     progressFlow = progressFlow,
                     onSeekToMs = onSeekToMs,
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Spacer(modifier = Modifier.height(22.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
-                // Hero 3-button transport row matching reference screenshot:
-                // << (Previous Track), Play/Pause, >> (Next Track)
+                // 5-button transport row matching screenshot:
+                // << (Seek Backward), |< (Previous), Big Accent Circle Play/Pause, >| (Next), >> (Seek Forward)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     SharpIconButton(
+                        onClick = {
+                            val currentPos = progressFlow.value.positionMs
+                            onSeekToMs((currentPos - seekStepMs).coerceAtLeast(0L))
+                        },
+                        contentDescriptionText = "Seek back ${state.seekStepSeconds} seconds",
+                        testTagName = "seek_backward_button",
+                        touchSize = 48.dp,
+                        repeatOnHold = true
+                    ) {
+                        ScreenshotDoublePrevIcon(
+                            color = primaryInk,
+                            size = 26.dp
+                        )
+                    }
+
+                    SharpIconButton(
                         onClick = onPreviousTrack,
                         contentDescriptionText = "Previous Track",
                         testTagName = "prev_track_button",
-                        touchSize = 64.dp
+                        touchSize = 52.dp
                     ) {
-                        ScreenshotDoublePrevIcon(
-                            color = whitePrimary,
-                            size = 44.dp
+                        ScreenshotSkipPrevIcon(
+                            color = primaryInk,
+                            size = 28.dp
                         )
                     }
 
                     Box(
                         modifier = Modifier
-                            .size(72.dp)
+                            .size(74.dp)
+                            .shadow(
+                                elevation = if (palette.isDark) 10.dp else 8.dp,
+                                shape = CircleShape,
+                                ambientColor = accent.primary.copy(alpha = 0.40f),
+                                spotColor = accent.primary.copy(alpha = 0.45f)
+                            )
                             .clip(CircleShape)
+                            .background(accent.primary)
                             .testTag("play_pause_button")
                             .semantics {
                                 contentDescription = if (state.isPlaying) "Pause" else "Play"
                             }
                             .premiumClickable(
-                                pressScale = 0.86f,
+                                pressScale = 0.88f,
                                 role = Role.Button,
                                 onClick = onTogglePlayPause
                             ),
@@ -1221,9 +1111,9 @@ fun FullPlayerScreen(
                             label = "playPauseMorph"
                         ) { playing ->
                             if (playing) {
-                                ScreenshotPauseIcon(color = whitePrimary, size = 50.dp)
+                                ScreenshotPauseIcon(color = playButtonInk, size = 32.dp)
                             } else {
-                                ScreenshotPlayIcon(color = whitePrimary, size = 50.dp)
+                                ScreenshotPlayIcon(color = playButtonInk, size = 32.dp)
                             }
                         }
                     }
@@ -1232,18 +1122,40 @@ fun FullPlayerScreen(
                         onClick = onNextTrack,
                         contentDescriptionText = "Next Track",
                         testTagName = "next_track_button",
-                        touchSize = 64.dp
+                        touchSize = 52.dp
+                    ) {
+                        ScreenshotSkipNextIcon(
+                            color = primaryInk,
+                            size = 28.dp
+                        )
+                    }
+
+                    SharpIconButton(
+                        onClick = {
+                            val progress = progressFlow.value
+                            val maxPos = progress.durationMs.coerceAtLeast(0L)
+                            val nextPos = if (maxPos > 0L) {
+                                (progress.positionMs + seekStepMs).coerceAtMost(maxPos)
+                            } else {
+                                progress.positionMs + seekStepMs
+                            }
+                            onSeekToMs(nextPos)
+                        },
+                        contentDescriptionText = "Seek forward ${state.seekStepSeconds} seconds",
+                        testTagName = "seek_forward_button",
+                        touchSize = 48.dp,
+                        repeatOnHold = true
                     ) {
                         ScreenshotDoubleNextIcon(
-                            color = whitePrimary,
-                            size = 44.dp
+                            color = primaryInk,
+                            size = 26.dp
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(22.dp))
 
-                // Airy bottom utility dock with cohesive bold rounded glyphs
+                // Bottom utility dock preserving current Shuffle, Repeat, Speed & FX, Lyrics, Equalizer & Queue customization
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1275,7 +1187,7 @@ fun FullPlayerScreen(
                         ) {
                             PlayerShuffleIcon(
                                 isShuffleOn = state.shuffleEnabled,
-                                color = if (state.shuffleEnabled) whitePrimary else whiteSecondary,
+                                color = if (state.shuffleEnabled) primaryInk else secondaryInk,
                                 size = 21.dp
                             )
                         }
@@ -1308,7 +1220,7 @@ fun FullPlayerScreen(
                         ) {
                             PlayerRepeatIcon(
                                 mode = state.repeatMode,
-                                color = if (state.repeatMode != RepeatModeState.OFF) whitePrimary else whiteSecondary,
+                                color = if (state.repeatMode != RepeatModeState.OFF) primaryInk else secondaryInk,
                                 size = 21.dp
                             )
                         }
@@ -1316,11 +1228,15 @@ fun FullPlayerScreen(
 
                     if (speedChangerEnabled) {
                         val effectsPillBg = when {
-                            showEffectsPanel -> softWhitePillBg
-                            effectsActive -> Color.White.copy(alpha = 0.24f)
+                            showEffectsPanel -> activePillBg
+                            effectsActive -> accent.primary.copy(alpha = if (palette.isDark) 0.24f else 0.14f)
                             else -> presetControlBg
                         }
-                        val effectsPillContent = if (showEffectsPanel) darkOnWhitePill else whitePrimary
+                        val effectsPillContent = when {
+                            showEffectsPanel -> activePillInk
+                            effectsActive -> accent.primary
+                            else -> primaryInk
+                        }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -1396,7 +1312,7 @@ fun FullPlayerScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Lyrics,
                                     contentDescription = null,
-                                    tint = if (showLyricsPanel) whitePrimary else whiteSecondary,
+                                    tint = if (showLyricsPanel) primaryInk else secondaryInk,
                                     modifier = Modifier.size(21.dp)
                                 )
                             }
@@ -1424,7 +1340,7 @@ fun FullPlayerScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             PlayerEqualizerIcon(
-                                color = if (state.equalizer.enabled) whitePrimary else whiteSecondary,
+                                color = if (state.equalizer.enabled) primaryInk else secondaryInk,
                                 size = 21.dp
                             )
                         }
@@ -1444,13 +1360,13 @@ fun FullPlayerScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         PlayerQueueIcon(
-                            color = whitePrimary,
+                            color = primaryInk,
                             size = 22.dp
                         )
                     }
                 }
 
-                // Live audio output switcher matching reference placement below bottom utility dock
+                // Live audio output switcher below utility dock
                 Spacer(modifier = Modifier.height(2.dp))
                 Box(
                     modifier = Modifier.fillMaxWidth(),
@@ -1479,7 +1395,7 @@ fun FullPlayerScreen(
                                 AudioOutputKind.SPEAKER -> Icons.Rounded.Speaker
                             },
                             contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.72f),
+                            tint = secondaryInk,
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
@@ -1487,7 +1403,7 @@ fun FullPlayerScreen(
                             fontFamily = InterFont,
                             fontWeight = FontWeight.Medium,
                             fontSize = 12.sp,
-                            color = Color.White.copy(alpha = 0.76f),
+                            color = secondaryInk,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -2407,16 +2323,17 @@ private fun PlayerSeekbarSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 2.dp),
+                .padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            val timestampColor = NexaTheme.colors.inkSecondary
             Text(
                 text = formatTimeMs(displayedPositionMs),
                 style = TextStyle(
                     fontFamily = OutfitFont,
                     fontWeight = FontWeight.Medium,
                     fontSize = 12.sp,
-                    color = Color.White.copy(alpha = 0.72f),
+                    color = timestampColor,
                     fontFeatureSettings = "tnum"
                 )
             )
@@ -2426,7 +2343,7 @@ private fun PlayerSeekbarSection(
                     fontFamily = OutfitFont,
                     fontWeight = FontWeight.Medium,
                     fontSize = 12.sp,
-                    color = Color.White.copy(alpha = 0.72f),
+                    color = timestampColor,
                     fontFeatureSettings = "tnum"
                 )
             )
@@ -2457,22 +2374,4 @@ fun pitchToFraction(pitchSemitones: Float): Float {
 
 fun fractionToPitch(fraction: Float): Float {
     return -12f + fraction.coerceIn(0f, 1f) * 24f
-}
-
-fun formatPitch(pitchSemitones: Float): String {
-    val clean = if (abs(pitchSemitones) < 0.004f) 0f else pitchSemitones
-    val prefix = if (clean > 0.004f) "+" else ""
-    return prefix + String.format(Locale.US, "%.2f", clean)
-}
-
-fun formatTimeMs(ms: Long): String {
-    val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    val m = totalSec / 60L
-    val s = totalSec % 60L
-    return String.format(Locale.US, "%02d:%02d", m, s)
-}
-
-fun formatTimeSec(sec: Int): String {
-    val s = sec.coerceAtLeast(0)
-    return String.format(Locale.US, "%02d:%02d", s / 60, s % 60)
 }

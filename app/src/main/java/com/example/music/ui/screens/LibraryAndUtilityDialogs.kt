@@ -38,6 +38,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -72,9 +74,10 @@ fun SleepTimerDialog(
     val accent = LocalAppAccent.current
     val endOfTrackSentinel = DspEngineController.SLEEP_TIMER_END_OF_TRACK
     val isEndOfTrack = selectedMinutes == endOfTrackSentinel
+    val offStr = stringResource(R.string.dialog_sleep_off)
     val rows = listOf(
-        listOf(0 to "Off", 5 to "5 min", 10 to "10 min"),
-        listOf(15 to "15 min", 30 to "30 min", 45 to "45 min")
+        listOf(0 to offStr, 5 to stringResource(R.string.dialog_sleep_minutes, 5), 10 to stringResource(R.string.dialog_sleep_minutes, 10)),
+        listOf(15 to stringResource(R.string.dialog_sleep_minutes, 15), 30 to stringResource(R.string.dialog_sleep_minutes, 30), 45 to stringResource(R.string.dialog_sleep_minutes, 45))
     )
     val dialogShape = RoundedCornerShape(24.dp)
 
@@ -98,7 +101,7 @@ fun SleepTimerDialog(
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
-                    text = "Sleep Timer",
+                    text = stringResource(R.string.dialog_sleep_timer_title),
                     fontFamily = InterFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 19.sp,
@@ -108,7 +111,7 @@ fun SleepTimerDialog(
             when {
                 isEndOfTrack -> {
                     Text(
-                        text = "Playback stops when this song finishes",
+                        text = stringResource(R.string.dialog_sleep_end_track_desc),
                         fontFamily = InterFamily,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
@@ -117,7 +120,7 @@ fun SleepTimerDialog(
                 }
                 remainingSec > 0 -> {
                     Text(
-                        text = "Playback stops automatically in ${formatTimeSec(remainingSec)}",
+                        text = stringResource(R.string.dialog_sleep_remaining_desc, formatTimeSec(remainingSec)),
                         fontFamily = InterFamily,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
@@ -126,7 +129,7 @@ fun SleepTimerDialog(
                 }
                 else -> {
                     Text(
-                        text = "Automatically pause playback after a duration",
+                        text = stringResource(R.string.dialog_sleep_default_desc),
                         fontFamily = InterFamily,
                         fontSize = 13.sp,
                         color = palette.inkSecondary
@@ -184,7 +187,7 @@ fun SleepTimerDialog(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "60 min",
+                        text = stringResource(R.string.dialog_sleep_minutes, 60),
                         fontFamily = InterFamily,
                         fontWeight = if (active60) FontWeight.Bold else FontWeight.Medium,
                         fontSize = 12.5.sp,
@@ -206,7 +209,7 @@ fun SleepTimerDialog(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "End of Track",
+                        text = stringResource(R.string.dialog_sleep_end_of_track),
                         fontFamily = InterFamily,
                         fontWeight = if (isEndOfTrack) FontWeight.Bold else FontWeight.Medium,
                         fontSize = 12.5.sp,
@@ -243,7 +246,7 @@ fun HiddenTracksDialog(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Hidden Songs",
+                    text = stringResource(R.string.dialog_hidden_songs_title),
                     fontFamily = InterFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 19.sp,
@@ -262,7 +265,7 @@ fun HiddenTracksDialog(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Restore All",
+                            text = stringResource(R.string.dialog_hidden_restore_all),
                             fontFamily = InterFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.5.sp,
@@ -274,7 +277,7 @@ fun HiddenTracksDialog(
 
             if (hiddenTracks.isEmpty()) {
                 Text(
-                    text = "No songs are currently hidden. Use \"Hide song\" in any song's 3-dot menu to hide tracks you don't want in your library.",
+                    text = stringResource(R.string.dialog_hidden_empty),
                     fontFamily = InterFamily,
                     fontSize = 13.5.sp,
                     color = palette.inkSecondary,
@@ -316,7 +319,7 @@ fun HiddenTracksDialog(
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             MusicDialogPillButton(
-                                label = "Restore",
+                                label = stringResource(R.string.dialog_hidden_restore),
                                 backgroundColor = accent.primary,
                                 textColor = onAccentColor(accent.primary),
                                 borderColor = Color.Transparent,
@@ -332,7 +335,7 @@ fun HiddenTracksDialog(
                 horizontalArrangement = Arrangement.End
             ) {
                 MusicDialogPillButton(
-                    label = "Close",
+                    label = stringResource(R.string.dialog_close),
                     backgroundColor = palette.pillBg,
                     textColor = palette.inkSilver,
                     borderColor = Color.Transparent,
@@ -374,7 +377,7 @@ fun CreateOrPickPlaylistDialog(
         ) {
             if (targetTrack != null && !showCreateInput) {
                 Text(
-                    text = "Add to Playlist",
+                    text = stringResource(R.string.dialog_add_to_playlist),
                     fontFamily = InterFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 19.sp,
@@ -415,21 +418,21 @@ fun CreateOrPickPlaylistDialog(
                     ) {
                         Icon(
                             imageVector = AppVectors.PlaylistAdd,
-                            contentDescription = "Create New Playlist",
+                            contentDescription = stringResource(R.string.dialog_create_new_playlist),
                             tint = onAccentColor(accent.primary),
                             modifier = Modifier.size(20.dp)
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Create New Playlist",
+                            text = stringResource(R.string.dialog_create_new_playlist),
                             fontFamily = InterFamily,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.5.sp,
                             color = palette.inkPrimary
                         )
                         Text(
-                            text = "Start a new playlist with this song",
+                            text = stringResource(R.string.dialog_create_new_playlist_sub),
                             fontFamily = InterFamily,
                             fontSize = 12.sp,
                             color = palette.inkSecondary
@@ -439,7 +442,7 @@ fun CreateOrPickPlaylistDialog(
 
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = "YOUR PLAYLISTS",
+                    text = stringResource(R.string.dialog_your_playlists),
                     fontFamily = InterFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
@@ -451,7 +454,7 @@ fun CreateOrPickPlaylistDialog(
 
                 if (playlistSummaries.isEmpty()) {
                     Text(
-                        text = "No playlists yet. Tap above to create one.",
+                        text = stringResource(R.string.dialog_no_playlists),
                         fontFamily = InterFamily,
                         fontSize = 13.sp,
                         color = palette.inkSecondary,
@@ -469,7 +472,11 @@ fun CreateOrPickPlaylistDialog(
                         playlistSummaries.forEach { summary ->
                             val pl = summary.playlist
                             val alreadyAdded = pl.trackIds.contains(targetTrack.id)
-                            val countLabel = if (summary.validTrackCount == 1) "1 song" else "${summary.validTrackCount} songs"
+                            val countLabel = if (summary.validTrackCount == 1) {
+                                stringResource(R.string.dialog_song_count_one)
+                            } else {
+                                stringResource(R.string.dialog_song_count_many, summary.validTrackCount)
+                            }
                             val itemShape = RoundedCornerShape(12.dp)
                             Row(
                                 modifier = Modifier
@@ -512,7 +519,7 @@ fun CreateOrPickPlaylistDialog(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = if (alreadyAdded) "$countLabel • Added" else countLabel,
+                                        text = if (alreadyAdded) stringResource(R.string.dialog_added_suffix, countLabel) else countLabel,
                                         fontFamily = InterFamily,
                                         fontSize = 12.sp,
                                         color = if (alreadyAdded) accent.primary else palette.inkSecondary
@@ -528,7 +535,7 @@ fun CreateOrPickPlaylistDialog(
                                     ) {
                                         Icon(
                                             imageVector = AppVectors.Check,
-                                            contentDescription = "In playlist",
+                                            contentDescription = stringResource(R.string.dialog_in_playlist),
                                             tint = onAccentColor(accent.primary),
                                             modifier = Modifier.size(14.dp)
                                         )
@@ -546,7 +553,7 @@ fun CreateOrPickPlaylistDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     MusicDialogPillButton(
-                        label = "Done",
+                        label = stringResource(R.string.dialog_done),
                         backgroundColor = accent.primary,
                         textColor = onAccentColor(accent.primary),
                         borderColor = Color.Transparent,
@@ -556,7 +563,7 @@ fun CreateOrPickPlaylistDialog(
                 }
             } else {
                 Text(
-                    text = "Create New Playlist",
+                    text = stringResource(R.string.dialog_create_new_playlist),
                     fontFamily = InterFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 19.sp,
@@ -567,10 +574,10 @@ fun CreateOrPickPlaylistDialog(
                     value = nameInput,
                     onValueChange = { nameInput = it },
                     singleLine = true,
-                    label = { Text("Playlist name", fontFamily = InterFamily) },
+                    label = { Text(stringResource(R.string.dialog_playlist_name_label), fontFamily = InterFamily) },
                     placeholder = {
                         Text(
-                            text = "Enter playlist name",
+                            text = stringResource(R.string.dialog_playlist_name_hint),
                             fontFamily = InterFamily,
                             color = palette.inkSecondary
                         )
@@ -610,7 +617,7 @@ fun CreateOrPickPlaylistDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     MusicDialogPillButton(
-                        label = if (targetTrack != null) "Back" else "Cancel",
+                        label = stringResource(if (targetTrack != null) R.string.dialog_back else R.string.dialog_cancel),
                         backgroundColor = palette.pillBg,
                         textColor = palette.inkSilver,
                         borderColor = Color.Transparent,
@@ -623,7 +630,7 @@ fun CreateOrPickPlaylistDialog(
                         }
                     )
                     MusicDialogPillButton(
-                        label = "Create",
+                        label = stringResource(R.string.dialog_create),
                         backgroundColor = accent.primary,
                         textColor = onAccentColor(accent.primary),
                         borderColor = Color.Transparent,
@@ -678,10 +685,14 @@ fun NumericDspInputDialog(
         runCatching { focusRequester.requestFocus() }
     }
 
+    val invalidNumErr = stringResource(R.string.dialog_error_valid_number)
+    val tempoRangeErr = stringResource(R.string.dialog_error_tempo_range)
+    val pitchRangeErr = stringResource(R.string.dialog_error_pitch_range)
+
     fun submitInput() {
         val parsed = textValue.text.trim().replace(',', '.').toFloatOrNull()
         if (parsed == null) {
-            validationError = "Enter a valid number"
+            validationError = invalidNumErr
             return
         }
         val inRange = if (mode == NumericDspInputMode.TEMPO) {
@@ -690,11 +701,7 @@ fun NumericDspInputDialog(
             parsed in -12f..12f
         }
         if (!inRange) {
-            validationError = if (mode == NumericDspInputMode.TEMPO) {
-                "Range: 25 to 200%"
-            } else {
-                "Range: -12.00 to +12.00 st"
-            }
+            validationError = if (mode == NumericDspInputMode.TEMPO) tempoRangeErr else pitchRangeErr
             return
         }
         onApply(parsed)
@@ -713,18 +720,18 @@ fun NumericDspInputDialog(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = if (mode == NumericDspInputMode.TEMPO) "Set Tempo (%)" else "Set Pitch (Semitones)",
+                text = stringResource(
+                    if (mode == NumericDspInputMode.TEMPO) R.string.dialog_set_tempo_title else R.string.dialog_set_pitch_title
+                ),
                 fontFamily = InterFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 19.sp,
                 color = palette.inkPrimary
             )
             Text(
-                text = if (mode == NumericDspInputMode.TEMPO) {
-                    "Enter exact playback speed between 25% and 200%"
-                } else {
-                    "Enter exact semitones from -12.00 to +12.00"
-                },
+                text = stringResource(
+                    if (mode == NumericDspInputMode.TEMPO) R.string.dialog_set_tempo_desc else R.string.dialog_set_pitch_desc
+                ),
                 fontFamily = InterFamily,
                 fontSize = 13.sp,
                 color = palette.inkSecondary
@@ -738,7 +745,9 @@ fun NumericDspInputDialog(
                 singleLine = true,
                 label = {
                     Text(
-                        text = if (mode == NumericDspInputMode.TEMPO) "Tempo (%)" else "Pitch (st)",
+                        text = stringResource(
+                            if (mode == NumericDspInputMode.TEMPO) R.string.dialog_tempo_label else R.string.dialog_pitch_label
+                        ),
                         fontFamily = InterFamily
                     )
                 },
@@ -785,7 +794,9 @@ fun NumericDspInputDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 MusicDialogPillButton(
-                    label = if (mode == NumericDspInputMode.TEMPO) "Reset 100%" else "Reset 0.00",
+                    label = stringResource(
+                        if (mode == NumericDspInputMode.TEMPO) R.string.dialog_reset_tempo else R.string.dialog_reset_pitch
+                    ),
                     backgroundColor = palette.pillBg,
                     textColor = palette.inkSilver,
                     borderColor = palette.borderPopover,
@@ -800,14 +811,14 @@ fun NumericDspInputDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     MusicDialogPillButton(
-                        label = "Cancel",
+                        label = stringResource(R.string.dialog_cancel),
                         backgroundColor = palette.pillBg,
                         textColor = palette.inkSilver,
                         borderColor = Color.Transparent,
                         onClick = onDismiss
                     )
                     MusicDialogPillButton(
-                        label = "Apply",
+                        label = stringResource(R.string.dialog_apply),
                         backgroundColor = accent.primary,
                         textColor = onAccentColor(accent.primary),
                         borderColor = Color.Transparent,

@@ -202,9 +202,12 @@ internal fun EqualizerSheetContent(
     }
     val presets = remember {
         listOf(
-            "Bass Boost" to (2f to listOf(6f, 5f, 4f, 2f, 0f, 0f, 0f, 0f, 0f, 0f)),
-            "Vocal/Treble" to (0f to listOf(-2f, -1f, 0f, 2f, 4f, 4f, 3f, 2f, 2f, 1f)),
             "Flat" to (0f to List(10) { 0f }),
+            "Bass Boost" to (2f to listOf(6f, 5f, 4f, 2f, 0f, 0f, 0f, 0f, 0f, 0f)),
+            "Vocal Clear" to (0f to listOf(-2f, -1f, 0f, 2f, 4f, 4.5f, 3f, 2f, 2f, 1f)),
+            "Acoustic" to (0.5f to listOf(3f, 2.5f, 1.5f, 1f, 0.5f, 1.5f, 2.5f, 2.5f, 3f, 2.5f)),
+            "Pop Punch" to (0.5f to listOf(3.5f, 3f, 1.5f, 0f, -1f, 1f, 2.5f, 3.5f, 4f, 3.5f)),
+            "Rock" to (1f to listOf(4.5f, 3.5f, 2f, 0f, -1.5f, 1f, 2.5f, 3.5f, 4.5f, 4f)),
             "Cinema" to (1f to listOf(4f, 3f, 1f, 0f, 0f, 1f, 2f, 3f, 3f, 2f)),
             "Reset" to (0f to List(10) { 0f })
         )

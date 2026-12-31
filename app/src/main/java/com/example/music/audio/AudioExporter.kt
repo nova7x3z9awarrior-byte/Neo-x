@@ -47,7 +47,7 @@ data class ExportConfig(
     val reverbRoomSize: Float = reverbPreset.roomSize,
     val equalizer: EqualizerSettings = EqualizerSettings(),
     val preserveFormants: Boolean = true,
-    val qualityMode: DspQualityMode = DspQualityMode.SMOOTH_LOW_END
+    val qualityMode: DspQualityMode = DspQualityMode.HIGH_PRECISION
 )
 
 data class ExportResult(

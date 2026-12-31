@@ -2,6 +2,7 @@ package com.example.music.data
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -66,6 +67,7 @@ class AppSettingsRepository(context: Context) {
         val PLAYLISTS_JSON = stringPreferencesKey("playlists_json")
         val TRACK_PRESETS_JSON = stringPreferencesKey("track_presets_json")
         val DSP_DEFAULTS_V2_APPLIED = booleanPreferencesKey("dsp_defaults_v2_applied")
+        val STUDIO_QUALITY_DEFAULT_V1 = booleanPreferencesKey("studio_quality_default_v1")
         val DEMO_TRACK_SEEDED_V1 = booleanPreferencesKey("demo_track_seeded_v1")
         val LAST_TRACK_ID = stringPreferencesKey("last_track_id")
         val LAST_TRACK_URI = stringPreferencesKey("last_track_uri")
@@ -84,6 +86,8 @@ class AppSettingsRepository(context: Context) {
     }
 
     companion object {
+        private const val TAG = "AppSettingsRepository"
+
         @SuppressLint("StaticFieldLeak")
         @Volatile
         private var instance: AppSettingsRepository? = null
@@ -276,6 +280,10 @@ class AppSettingsRepository(context: Context) {
                 prefs[Keys.PRESERVE_FORMANTS] = true
                 prefs[Keys.DSP_DEFAULTS_V2_APPLIED] = true
             }
+            if (prefs[Keys.STUDIO_QUALITY_DEFAULT_V1] != true) {
+                prefs[Keys.DSP_QUALITY_MODE] = DspQualityMode.HIGH_PRECISION.name
+                prefs[Keys.STUDIO_QUALITY_DEFAULT_V1] = true
+            }
         }
     }
 
@@ -444,7 +452,8 @@ class AppSettingsRepository(context: Context) {
                 try {
                     if (!cachedDeviceTracksFile.exists()) return@withContext emptyList()
                     decodeTracks(cachedDeviceTracksFile.readText(), defaultIsImported = false)
-                } catch (_: Throwable) {
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Failed to read cached device tracks", t)
                     emptyList()
                 }
             }
@@ -462,7 +471,8 @@ class AppSettingsRepository(context: Context) {
                         cachedDeviceTracksFile.writeText(encoded)
                         tmpFile.delete()
                     }
-                } catch (_: Throwable) {
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Failed to save cached device tracks", t)
                 }
             }
         }
@@ -472,7 +482,8 @@ class AppSettingsRepository(context: Context) {
         return try {
             if (!importedTracksFile.exists()) return emptyList()
             decodeTracks(importedTracksFile.readText(), defaultIsImported = true)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to load imported tracks", t)
             emptyList()
         }
     }
@@ -485,7 +496,8 @@ class AppSettingsRepository(context: Context) {
                 importedTracksFile.writeText(encodeTracks(tracks))
                 tmpFile.delete()
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to write imported tracks", t)
         }
     }
 
@@ -502,7 +514,8 @@ class AppSettingsRepository(context: Context) {
         if (json.isNullOrBlank()) return EqualizerSettings()
         return try {
             decodeEqualizerObject(JSONObject(json))
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to decode equalizer JSON", t)
             EqualizerSettings()
         }
     }
@@ -531,7 +544,8 @@ class AppSettingsRepository(context: Context) {
                     if (v.isNotBlank()) add(v)
                 }
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to decode string set JSON", t)
             emptySet()
         }
     }
@@ -546,7 +560,8 @@ class AppSettingsRepository(context: Context) {
                     if (v.isNotBlank()) add(v)
                 }
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to decode string list JSON", t)
             emptyList()
         }
     }
@@ -604,7 +619,8 @@ class AppSettingsRepository(context: Context) {
                     )
                 }
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to decode tracks JSON", t)
             emptyList()
         }
     }
@@ -632,7 +648,8 @@ class AppSettingsRepository(context: Context) {
                     add(PlaylistItem(id = o.optString("id"), name = o.optString("name"), trackIds = ids))
                 }
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to decode playlists JSON", t)
             emptyList()
         }
     }
@@ -680,7 +697,8 @@ class AppSettingsRepository(context: Context) {
                     )
                 }
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to decode track presets JSON", t)
             emptyMap()
         }
     }
@@ -736,7 +754,8 @@ class AppSettingsRepository(context: Context) {
                     }
                 }
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to decode custom mix presets JSON", t)
             emptyList()
         }
     }
@@ -770,7 +789,8 @@ class AppSettingsRepository(context: Context) {
                     )
                 }
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to decode track play stats JSON", t)
             emptyMap()
         }
     }
@@ -786,7 +806,8 @@ class AppSettingsRepository(context: Context) {
                 map[k] = obj.optInt(k, 0)
             }
             map
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to decode int map JSON", t)
             emptyMap()
         }
     }

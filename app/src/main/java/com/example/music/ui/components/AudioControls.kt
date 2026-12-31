@@ -298,37 +298,51 @@ fun AudioSeekbar(
     val currentOnCommit by rememberUpdatedState(onSeekCommit)
     val currentOnCancel by rememberUpdatedState(onSeekCancel)
 
+    val palette = NexaTheme.colors
+    val accent = LocalAppAccent.current
     val displayed = if (isDragging) dragFraction else progress.coerceIn(0f, 1f)
     val trackHeightDp by animateDpAsState(
-        targetValue = if (isDragging) 8.dp else 5.5.dp,
+        targetValue = if (isDragging) 6.5.dp else 4.5.dp,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
         label = "audioSeekTrack"
     )
-    val inactiveTrackColor = Color.White.copy(alpha = 0.24f)
+    val thumbRadiusDp by animateDpAsState(
+        targetValue = if (isDragging) 9.dp else 7.dp,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
+        label = "audioSeekThumb"
+    )
+    val inactiveTrackColor = if (palette.isDark) {
+        Color.White.copy(alpha = 0.16f)
+    } else {
+        palette.inkPrimary.copy(alpha = 0.12f)
+    }
+    val thumbRingColor = if (palette.isDark) Color.White else palette.cardBg
 
     Box(
         modifier = modifier
             .height(48.dp)
             .testTag("audio_seekbar")
             .pointerInput(Unit) {
+                val padX = 8.dp.toPx()
                 detectTapGestures { offset ->
-                    val trackW = size.width.toFloat().coerceAtLeast(1f)
-                    val f = (offset.x / trackW).coerceIn(0f, 1f)
+                    val trackW = (size.width.toFloat() - padX * 2f).coerceAtLeast(1f)
+                    val f = ((offset.x - padX) / trackW).coerceIn(0f, 1f)
                     currentOnCommit(f)
                 }
             }
             .pointerInput(Unit) {
+                val padX = 8.dp.toPx()
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         isDragging = true
-                        val trackW = size.width.toFloat().coerceAtLeast(1f)
-                        dragFraction = (offset.x / trackW).coerceIn(0f, 1f)
+                        val trackW = (size.width.toFloat() - padX * 2f).coerceAtLeast(1f)
+                        dragFraction = ((offset.x - padX) / trackW).coerceIn(0f, 1f)
                         currentOnPreview(dragFraction)
                     },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
-                        val trackW = size.width.toFloat().coerceAtLeast(1f)
-                        dragFraction = (change.position.x / trackW).coerceIn(0f, 1f)
+                        val trackW = (size.width.toFloat() - padX * 2f).coerceAtLeast(1f)
+                        dragFraction = ((change.position.x - padX) / trackW).coerceIn(0f, 1f)
                         currentOnPreview(dragFraction)
                     },
                     onDragEnd = {
@@ -343,26 +357,48 @@ fun AudioSeekbar(
             }
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val padX = 8.dp.toPx()
+            val trackW = (size.width - padX * 2f).coerceAtLeast(1f)
             val h = trackHeightDp.toPx()
             val cy = size.height / 2f
             val corner = CornerRadius(h / 2f, h / 2f)
-            val fillWidth = (size.width * displayed).coerceIn(0f, size.width)
+            val fillWidth = (trackW * displayed).coerceIn(0f, trackW)
 
             drawRoundRect(
                 color = inactiveTrackColor,
-                topLeft = Offset(0f, cy - h / 2f),
-                size = Size(size.width, h),
+                topLeft = Offset(padX, cy - h / 2f),
+                size = Size(trackW, h),
                 cornerRadius = corner
             )
 
             if (fillWidth > 0f) {
                 drawRoundRect(
-                    color = Color.White,
-                    topLeft = Offset(0f, cy - h / 2f),
-                    size = Size(fillWidth.coerceAtLeast(h.coerceAtMost(size.width)), h),
+                    color = accent.primary,
+                    topLeft = Offset(padX, cy - h / 2f),
+                    size = Size(fillWidth.coerceAtLeast(h.coerceAtMost(trackW)), h),
                     cornerRadius = corner
                 )
             }
+
+            val thumbX = padX + trackW * displayed
+            val outerR = thumbRadiusDp.toPx()
+            val ringPx = 2.2.dp.toPx()
+            drawCircle(
+                color = Color.Black.copy(alpha = if (palette.isDark) 0.35f else 0.18f),
+                radius = outerR + 1.5.dp.toPx(),
+                center = Offset(thumbX, cy)
+            )
+            drawCircle(
+                color = accent.primary,
+                radius = outerR,
+                center = Offset(thumbX, cy)
+            )
+            drawCircle(
+                color = thumbRingColor,
+                radius = outerR,
+                center = Offset(thumbX, cy),
+                style = Stroke(width = ringPx)
+            )
         }
     }
 }

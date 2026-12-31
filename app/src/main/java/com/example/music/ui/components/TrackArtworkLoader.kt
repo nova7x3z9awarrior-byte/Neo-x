@@ -7,8 +7,6 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.util.Log
 import android.util.LruCache
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.net.toUri
 import coil.ImageLoader
@@ -23,8 +21,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.security.MessageDigest
-import kotlin.math.max
 
 /**
  * Unique request key per audio track so two tracks in the same folder or with
@@ -35,28 +31,11 @@ data class TrackArtworkRequest(
     val maxSizePx: Int = 280
 )
 
-/**
- * Dual-density blurred artwork pair derived from the track's own cover art:
- * - [medium]: aspect-preserving soft blur for seamless sharp-to-glass transition
- * - [heavy]: deep luminous liquid frosted glass backdrop filling the entire player
- */
-data class PlayerGlassBackdrops(
-    val medium: ImageBitmap,
-    val heavy: ImageBitmap,
-    val aspectRatio: Float,
-    val extraScrimAlpha: Float
-)
-
 object TrackArtworkLoader {
     private const val TAG = "TrackArtworkLoader"
-    private const val GLASS_CACHE_DIR = "player_glass_cache"
-    private const val MAX_DISK_CACHE_SETS = 40
     @Volatile
     private var cachedLoader: ImageLoader? = null
-    @Volatile
-    private var glassCacheDir: File? = null
     private val missingArtworkCache = LruCache<String, Boolean>(192)
-    private val blurredBackdropCache = LruCache<String, PlayerGlassBackdrops>(20)
     private val artworkAspectRatioCache = LruCache<String, Float>(256)
     private val firstArtworkCache = LruCache<String, String>(256)
 
@@ -94,9 +73,6 @@ object TrackArtworkLoader {
         synchronized(missingArtworkCache) {
             missingArtworkCache.evictAll()
         }
-        synchronized(blurredBackdropCache) {
-            blurredBackdropCache.evictAll()
-        }
         synchronized(artworkAspectRatioCache) {
             artworkAspectRatioCache.evictAll()
         }
@@ -104,13 +80,6 @@ object TrackArtworkLoader {
             firstArtworkCache.evictAll()
         }
         cachedLoader?.memoryCache?.clear()
-        try {
-            glassCacheDir?.listFiles()?.forEach { file ->
-                if (file.isFile) file.delete()
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "Failed clearing glass backdrop disk cache", t)
-        }
     }
 
     fun trimMemory(level: Int) {
@@ -118,115 +87,12 @@ object TrackArtworkLoader {
             level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
                 level == ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
                 level == ComponentCallbacks2.TRIM_MEMORY_COMPLETE -> {
-                synchronized(blurredBackdropCache) {
-                    blurredBackdropCache.evictAll()
-                }
                 cachedLoader?.memoryCache?.clear()
             }
             level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
                 level == ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> {
-                synchronized(blurredBackdropCache) {
-                    blurredBackdropCache.trimToSize((blurredBackdropCache.maxSize() / 2).coerceAtLeast(4))
-                }
                 cachedLoader?.memoryCache?.trimMemory(level)
             }
-        }
-    }
-
-    private fun resolveGlassCacheDir(context: Context): File {
-        val existing = glassCacheDir
-        if (existing != null && existing.exists()) return existing
-        val dir = File(context.applicationContext.cacheDir, GLASS_CACHE_DIR)
-        if (!dir.exists()) {
-            dir.mkdirs()
-        }
-        glassCacheDir = dir
-        return dir
-    }
-
-    private fun hashKey(trackUri: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(trackUri.toByteArray(Charsets.UTF_8))
-        val hex = CharArray(digest.size * 2)
-        val digits = "0123456789abcdef"
-        for (i in digest.indices) {
-            val v = digest[i].toInt() and 0xFF
-            hex[i * 2] = digits[v ushr 4]
-            hex[i * 2 + 1] = digits[v and 0x0F]
-        }
-        return String(hex, 0, 32)
-    }
-
-    private fun loadGlassBackdropsFromDisk(context: Context, trackUri: String): PlayerGlassBackdrops? {
-        return try {
-            val dir = resolveGlassCacheDir(context)
-            val hash = hashKey(trackUri)
-            val medFile = File(dir, "${hash}_med.jpg")
-            val hvyFile = File(dir, "${hash}_hvy.jpg")
-            val metaFile = File(dir, "$hash.meta")
-            if (!medFile.exists() || !hvyFile.exists() || !metaFile.exists()) return null
-
-            val parts = metaFile.readText().trim().split(',')
-            val aspect = parts.getOrNull(0)?.toFloatOrNull()?.coerceIn(0.45f, 2.4f) ?: return null
-            val extraScrim = parts.getOrNull(1)?.toFloatOrNull()?.coerceIn(0f, 0.5f) ?: 0f
-            val med = BitmapFactory.decodeFile(medFile.absolutePath) ?: return null
-            val hvy = BitmapFactory.decodeFile(hvyFile.absolutePath) ?: run {
-                med.recycle()
-                return null
-            }
-            val now = System.currentTimeMillis()
-            medFile.setLastModified(now)
-            hvyFile.setLastModified(now)
-            metaFile.setLastModified(now)
-            putCachedAspectRatio(trackUri, aspect)
-            PlayerGlassBackdrops(
-                medium = med.asImageBitmap(),
-                heavy = hvy.asImageBitmap(),
-                aspectRatio = aspect,
-                extraScrimAlpha = extraScrim
-            )
-        } catch (t: Throwable) {
-            Log.w(TAG, "Failed loading cached glass backdrops from disk for $trackUri", t)
-            null
-        }
-    }
-
-    private fun saveGlassBackdropsToDisk(
-        context: Context,
-        trackUri: String,
-        medium: Bitmap,
-        heavy: Bitmap,
-        aspectRatio: Float,
-        extraScrimAlpha: Float
-    ) {
-        try {
-            val dir = resolveGlassCacheDir(context)
-            val hash = hashKey(trackUri)
-            val medFile = File(dir, "${hash}_med.jpg")
-            val hvyFile = File(dir, "${hash}_hvy.jpg")
-            val metaFile = File(dir, "$hash.meta")
-            medFile.outputStream().use { out ->
-                medium.compress(Bitmap.CompressFormat.JPEG, 82, out)
-            }
-            hvyFile.outputStream().use { out ->
-                heavy.compress(Bitmap.CompressFormat.JPEG, 80, out)
-            }
-            metaFile.writeText("$aspectRatio,$extraScrimAlpha")
-            trimDiskCacheIfNeeded(dir)
-        } catch (t: Throwable) {
-            Log.w(TAG, "Failed saving glass backdrops to disk for $trackUri", t)
-        }
-    }
-
-    private fun trimDiskCacheIfNeeded(dir: File) {
-        val metaFiles = dir.listFiles { f -> f.isFile && f.name.endsWith(".meta") } ?: return
-        if (metaFiles.size <= MAX_DISK_CACHE_SETS) return
-        val sortedOldestFirst = metaFiles.sortedBy { it.lastModified() }
-        val toRemove = sortedOldestFirst.take(metaFiles.size - MAX_DISK_CACHE_SETS)
-        for (meta in toRemove) {
-            val prefix = meta.name.removeSuffix(".meta")
-            meta.delete()
-            File(dir, "${prefix}_med.jpg").delete()
-            File(dir, "${prefix}_hvy.jpg").delete()
         }
     }
 
@@ -260,13 +126,6 @@ object TrackArtworkLoader {
         }
     }
 
-    fun getCachedPlayerGlassBackdrops(trackUri: String?): PlayerGlassBackdrops? {
-        val key = trackUri?.takeIf { it.isNotBlank() } ?: return null
-        return synchronized(blurredBackdropCache) {
-            blurredBackdropCache.get(key)
-        }
-    }
-
     suspend fun prefetchPlayerArtwork(context: Context, trackUri: String?) {
         val key = trackUri?.takeIf { it.isNotBlank() } ?: return
         val appContext = context.applicationContext
@@ -279,129 +138,6 @@ object TrackArtworkLoader {
         } catch (t: Throwable) {
             Log.w(TAG, "Prefetch artwork enqueue failed for $key", t)
         }
-        extractPlayerGlassBackdrops(appContext, key)
-    }
-
-    suspend fun extractPlayerGlassBackdrops(
-        context: Context,
-        trackUri: String?
-    ): PlayerGlassBackdrops? {
-        val key = trackUri?.takeIf { it.isNotBlank() } ?: return null
-        synchronized(blurredBackdropCache) {
-            blurredBackdropCache.get(key)?.let { return it }
-        }
-        if (isKnownMissing(key)) return null
-
-        val appContext = context.applicationContext
-        return withContext(Dispatchers.IO) {
-            try {
-                // Fast disk cache hit avoids re-parsing audio containers on cold start
-                loadGlassBackdropsFromDisk(appContext, key)?.let { diskHit ->
-                    synchronized(blurredBackdropCache) {
-                        blurredBackdropCache.put(key, diskHit)
-                    }
-                    return@withContext diskHit
-                }
-
-                val pic = extractEmbeddedPictureBytes(appContext, key) ?: return@withContext null
-                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(pic, 0, pic.size, boundsOpts)
-                val aspectRatio = if (boundsOpts.outWidth > 0 && boundsOpts.outHeight > 0) {
-                    (boundsOpts.outWidth.toFloat() / boundsOpts.outHeight.toFloat()).coerceIn(0.45f, 2.4f)
-                } else {
-                    1f
-                }
-                putCachedAspectRatio(key, aspectRatio)
-
-                val decoded = decodeDownsampledBitmap(pic, targetMaxPx = 240) ?: return@withContext null
-                val extraScrimAlpha = computeAdaptiveScrimAlpha(decoded)
-
-                // 1. Medium blur preserving exact artwork aspect ratio for silky sharp-to-glass edge fade
-                val medMax = 210f
-                val medScale = (medMax / max(decoded.width, decoded.height).coerceAtLeast(1)).coerceAtMost(1f)
-                val medW = (decoded.width * medScale).toInt().coerceAtLeast(28)
-                val medH = (decoded.height * medScale).toInt().coerceAtLeast(28)
-                val medScaled = Bitmap.createScaledBitmap(decoded, medW, medH, true)
-                val medRawBlur = fastGaussianBlurBitmap(medScaled, radius = 11, passes = 3)
-                if (medRawBlur !== medScaled) medScaled.recycle()
-                val medBlurred = boostSaturation(medRawBlur, saturation = 1.12f)
-                medRawBlur.recycle()
-
-                // 2. Luminous creamy frosted glass for vertically mirrored lower reflection (keeps artwork color structure!)
-                val hvyMax = 128f
-                val hvyScale = (hvyMax / max(decoded.width, decoded.height).coerceAtLeast(1)).coerceAtMost(1f)
-                val hvyW = (decoded.width * hvyScale).toInt().coerceAtLeast(24)
-                val hvyH = (decoded.height * hvyScale).toInt().coerceAtLeast(24)
-                val hvyScaled = Bitmap.createScaledBitmap(decoded, hvyW, hvyH, true)
-                decoded.recycle()
-                val hvyBlurred = fastGaussianBlurBitmap(hvyScaled, radius = 11, passes = 3)
-                if (hvyBlurred !== hvyScaled) hvyScaled.recycle()
-
-                val vibrantHeavy = boostSaturation(hvyBlurred, saturation = 1.24f)
-                hvyBlurred.recycle()
-
-                saveGlassBackdropsToDisk(
-                    context = appContext,
-                    trackUri = key,
-                    medium = medBlurred,
-                    heavy = vibrantHeavy,
-                    aspectRatio = aspectRatio,
-                    extraScrimAlpha = extraScrimAlpha
-                )
-
-                val pair = PlayerGlassBackdrops(
-                    medium = medBlurred.asImageBitmap(),
-                    heavy = vibrantHeavy.asImageBitmap(),
-                    aspectRatio = aspectRatio,
-                    extraScrimAlpha = extraScrimAlpha
-                )
-                synchronized(blurredBackdropCache) {
-                    blurredBackdropCache.put(key, pair)
-                }
-                pair
-            } catch (t: Throwable) {
-                Log.w(TAG, "Failed extracting player glass backdrops for $key", t)
-                null
-            }
-        }
-    }
-
-    private fun boostSaturation(src: Bitmap, saturation: Float): Bitmap {
-        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(out)
-        val satMatrix = android.graphics.ColorMatrix().apply { setSaturation(saturation) }
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            colorFilter = android.graphics.ColorMatrixColorFilter(satMatrix)
-        }
-        canvas.drawBitmap(src, 0f, 0f, paint)
-        return out
-    }
-
-    private fun computeAdaptiveScrimAlpha(src: Bitmap): Float {
-        val w = src.width
-        val h = src.height
-        if (w <= 0 || h <= 0) return 0.10f
-        val stepX = (w / 14).coerceAtLeast(1)
-        val stepY = (h / 14).coerceAtLeast(1)
-        var lumSum = 0.0
-        var count = 0
-        var y = 0
-        while (y < h) {
-            var x = 0
-            while (x < w) {
-                val c = src.getPixel(x, y)
-                val r = ((c shr 16) and 0xFF) / 255.0
-                val g = ((c shr 8) and 0xFF) / 255.0
-                val b = (c and 0xFF) / 255.0
-                lumSum += 0.2126 * r + 0.7152 * g + 0.0722 * b
-                count++
-                x += stepX
-            }
-            y += stepY
-        }
-        val avgLum = if (count > 0) (lumSum / count).toFloat() else 0.35f
-        // Keep rich dark/colorful covers luminous; add extra legibility veil only for bright light covers
-        return ((avgLum - 0.32f) * 0.62f).coerceIn(0.0f, 0.34f)
     }
 
     /**
@@ -723,61 +459,6 @@ object TrackArtworkLoader {
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
-    }
-
-    private fun fastGaussianBlurBitmap(src: Bitmap, radius: Int, passes: Int): Bitmap {
-        val w = src.width
-        val h = src.height
-        if (w <= 2 || h <= 2 || radius < 1) return src
-        var pixels = IntArray(w * h)
-        var tmp = IntArray(w * h)
-        src.getPixels(pixels, 0, w, 0, 0, w, h)
-        val div = radius * 2 + 1
-
-        repeat(passes) {
-            // Horizontal pass
-            for (y in 0 until h) {
-                val rowOff = y * w
-                var sumR = 0; var sumG = 0; var sumB = 0
-                for (dx in -radius..radius) {
-                    val c = pixels[rowOff + dx.coerceIn(0, w - 1)]
-                    sumR += (c shr 16) and 0xFF
-                    sumG += (c shr 8) and 0xFF
-                    sumB += c and 0xFF
-                }
-                for (x in 0 until w) {
-                    tmp[rowOff + x] = (0xFF shl 24) or ((sumR / div) shl 16) or ((sumG / div) shl 8) or (sumB / div)
-                    val outIdx = rowOff + (x - radius).coerceIn(0, w - 1)
-                    val inIdx = rowOff + (x + radius + 1).coerceIn(0, w - 1)
-                    val cOut = pixels[outIdx]
-                    val cIn = pixels[inIdx]
-                    sumR += ((cIn shr 16) and 0xFF) - ((cOut shr 16) and 0xFF)
-                    sumG += ((cIn shr 8) and 0xFF) - ((cOut shr 8) and 0xFF)
-                    sumB += (cIn and 0xFF) - (cOut and 0xFF)
-                }
-            }
-            // Vertical pass
-            for (x in 0 until w) {
-                var sumR = 0; var sumG = 0; var sumB = 0
-                for (dy in -radius..radius) {
-                    val c = tmp[dy.coerceIn(0, h - 1) * w + x]
-                    sumR += (c shr 16) and 0xFF
-                    sumG += (c shr 8) and 0xFF
-                    sumB += c and 0xFF
-                }
-                for (y in 0 until h) {
-                    pixels[y * w + x] = (0xFF shl 24) or ((sumR / div) shl 16) or ((sumG / div) shl 8) or (sumB / div)
-                    val outIdx = (y - radius).coerceIn(0, h - 1) * w + x
-                    val inIdx = (y + radius + 1).coerceIn(0, h - 1) * w + x
-                    val cOut = tmp[outIdx]
-                    val cIn = tmp[inIdx]
-                    sumR += ((cIn shr 16) and 0xFF) - ((cOut shr 16) and 0xFF)
-                    sumG += ((cIn shr 8) and 0xFF) - ((cOut shr 8) and 0xFF)
-                    sumB += (cIn and 0xFF) - (cOut and 0xFF)
-                }
-            }
-        }
-        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

@@ -158,7 +158,7 @@ data class MusicPlayerUiState(
     val playlists: List<PlaylistItem> = emptyList(),
     val favoriteTrackIds: Set<String> = emptySet(),
     val sliderThicknessDp: Float = 6f,
-    val dspQualityMode: DspQualityMode = DspQualityMode.SMOOTH_LOW_END,
+    val dspQualityMode: DspQualityMode = DspQualityMode.HIGH_PRECISION,
     val rememberPerTrackEffects: Boolean = false,
     val seekStepSeconds: Int = 3,
     val pitchStepSemitones: Float = 0.10f,
@@ -555,10 +555,18 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             }
             try {
                 rebuildAllTracksListSuspend()
-                refreshLibrary(
-                    hasPermission = initialPermission,
-                    showScanBar = initialPermission && deviceTracksCache.isEmpty()
-                )
+                val latestPermission = runCatching { checkAudioPermissionGranted() }.getOrDefault(false)
+                if (_uiState.value.hasAudioPermission != latestPermission) {
+                    _uiState.update { it.copy(hasAudioPermission = latestPermission) }
+                    runCatching { updateMediaStoreObserver() }
+                }
+                val scanAlreadyRunning = refreshJob?.isActive == true
+                if (!scanAlreadyRunning && (!hasCompletedDeviceScan || !latestPermission)) {
+                    refreshLibrary(
+                        hasPermission = latestPermission,
+                        showScanBar = latestPermission && deviceTracksCache.isEmpty()
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
@@ -1044,11 +1052,40 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         val changed = _uiState.value.hasAudioPermission != hasAudioPermission
         _uiState.update { it.copy(hasAudioPermission = hasAudioPermission) }
         updateMediaStoreObserver()
-        if (hasAudioPermission && (changed || !hasCompletedDeviceScan)) {
-            refreshLibrary(
-                hasPermission = true,
-                showScanBar = deviceTracksCache.isEmpty() && _uiState.value.allTracks.isEmpty()
-            )
+        if (hasAudioPermission && (changed || !hasCompletedDeviceScan || deviceTracksCache.isEmpty())) {
+            if (refreshJob?.isActive != true || changed) {
+                refreshLibrary(
+                    hasPermission = true,
+                    showScanBar = deviceTracksCache.isEmpty()
+                )
+            }
+        } else if (!hasAudioPermission) {
+            hasCompletedDeviceScan = false
+        }
+    }
+
+    fun onMusicLibraryForegrounded(hasAudioPermission: Boolean) {
+        val changed = _uiState.value.hasAudioPermission != hasAudioPermission
+        _uiState.update { it.copy(hasAudioPermission = hasAudioPermission) }
+        updateMediaStoreObserver()
+        if (!hasAudioPermission) {
+            hasCompletedDeviceScan = false
+            return
+        }
+        if (changed || !hasCompletedDeviceScan || deviceTracksCache.isEmpty()) {
+            if (refreshJob?.isActive != true || changed) {
+                refreshLibrary(
+                    hasPermission = true,
+                    showScanBar = deviceTracksCache.isEmpty()
+                )
+            }
+            return
+        }
+        if (latestPrefs.autoDetectNewSongs && refreshJob?.isActive != true) {
+            mediaObserverDebounceJob?.cancel()
+            mediaObserverDebounceJob = viewModelScope.launch {
+                syncNewSongsIncrementally(includeExternalStorage = true)
+            }
         }
     }
 
@@ -1058,7 +1095,10 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
         if (shouldObserve && mediaStoreObserver == null) {
             val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean) {
-                    super.onChange(selfChange)
+                    scheduleAutoDetectRescan()
+                }
+
+                override fun onChange(selfChange: Boolean, uri: Uri?) {
                     scheduleAutoDetectRescan()
                 }
             }
@@ -1082,15 +1122,23 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun scheduleAutoDetectRescan() {
         if (!latestPrefs.autoDetectNewSongs || !_uiState.value.hasAudioPermission) return
-        if (!hasCompletedDeviceScan) return
+        if (!hasCompletedDeviceScan) {
+            if (refreshJob?.isActive != true) {
+                refreshLibrary(
+                    hasPermission = true,
+                    showScanBar = deviceTracksCache.isEmpty()
+                )
+            }
+            return
+        }
         mediaObserverDebounceJob?.cancel()
         mediaObserverDebounceJob = viewModelScope.launch {
-            delay(1500L)
-            syncNewSongsIncrementally()
+            delay(900L)
+            syncNewSongsIncrementally(includeExternalStorage = true)
         }
     }
 
-    private suspend fun syncNewSongsIncrementally() {
+    private suspend fun syncNewSongsIncrementally(includeExternalStorage: Boolean = false) {
         if (!latestPrefs.autoDetectNewSongs || !_uiState.value.hasAudioPermission) return
         val minMs = (latestPrefs.minTrackDurationSec.coerceAtLeast(1)) * 1000L
         val knownMediaStoreIds = deviceTracksCache.mapNotNullTo(HashSet()) { track ->
@@ -1101,13 +1149,44 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             minDurationMs = minMs,
             musicFilesOnly = latestPrefs.musicFilesOnly
         )
-        if (diff.added.isEmpty() && diff.removedIds.isEmpty()) return
+        val incompleteMsIds = deviceTracksCache.mapNotNull { track ->
+            if (track.id.startsWith("ms_") && track.id !in diff.removedIds && (track.durationMs <= 0L || track.sizeBytes <= 0L)) {
+                track.id.removePrefix("ms_").toLongOrNull()
+            } else {
+                null
+            }
+        }
+        val refreshedById = if (incompleteMsIds.isNotEmpty()) {
+            scanner.refreshIncompleteMediaStoreTracks(incompleteMsIds)
+        } else {
+            emptyMap()
+        }
 
-        val updatedCache = buildList(deviceTracksCache.size + diff.added.size) {
-            addAll(diff.added)
+        val fsAdded = if (includeExternalStorage) {
+            val baseKnown = deviceTracksCache.filterNot { it.id in diff.removedIds } + diff.added
+            scanner.scanNewExternalStorageAudioSince(
+                knownTracks = baseKnown,
+                minDurationMs = minMs
+            )
+        } else {
+            emptyList()
+        }
+
+        if (diff.added.isEmpty() && diff.removedIds.isEmpty() && refreshedById.isEmpty() && fsAdded.isEmpty()) {
+            return
+        }
+
+        val existingIdsAfterRemovals = HashSet<String>(deviceTracksCache.size)
+        val updatedCache = buildList(deviceTracksCache.size + diff.added.size + fsAdded.size) {
+            for (item in diff.added) {
+                if (existingIdsAfterRemovals.add(item.id)) add(item)
+            }
+            for (item in fsAdded) {
+                if (existingIdsAfterRemovals.add(item.id)) add(item)
+            }
             for (existing in deviceTracksCache) {
-                if (existing.id !in diff.removedIds) {
-                    add(existing)
+                if (existing.id !in diff.removedIds && existingIdsAfterRemovals.add(existing.id)) {
+                    add(refreshedById[existing.id] ?: existing)
                 }
             }
         }
@@ -1116,6 +1195,12 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             repo.saveCachedDeviceTracks(updatedCache)
         }
         rebuildAllTracksListSuspend()
+
+        // If any newly detected song still reports 0ms while Android extracts tags, do one short follow-up pass.
+        if ((diff.added + fsAdded).any { it.durationMs <= 0L || it.sizeBytes <= 0L }) {
+            delay(2500L)
+            syncNewSongsIncrementally(includeExternalStorage = false)
+        }
     }
 
     private suspend fun seedDemoTrackOnceIfNeeded(): Boolean {
@@ -1191,7 +1276,7 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
                 hasPrunedDeadImports = true
             }
             val newExportedTracks = scanner.scanAppExports()
-            hasCompletedDeviceScan = true
+            hasCompletedDeviceScan = hasPermission
             deviceTracksCache = newDeviceTracks
             exportedTracksCache = newExportedTracks
             if (hasPermission && newDeviceTracks != previousDeviceCache) {

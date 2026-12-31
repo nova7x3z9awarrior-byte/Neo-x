@@ -129,7 +129,7 @@ object DspEngineController {
         private set
 
     @Volatile
-    var currentQualityMode: DspQualityMode = DspQualityMode.SMOOTH_LOW_END
+    var currentQualityMode: DspQualityMode = DspQualityMode.HIGH_PRECISION
         private set
 
     @Volatile

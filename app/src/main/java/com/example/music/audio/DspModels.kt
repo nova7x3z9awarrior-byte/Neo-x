@@ -59,7 +59,7 @@ enum class DspQualityMode(val label: String, val subtitle: String) {
 
     companion object {
         fun fromName(name: String): DspQualityMode =
-            entries.firstOrNull { it.name == name } ?: SMOOTH_LOW_END
+            entries.firstOrNull { it.name == name } ?: HIGH_PRECISION
     }
 }
 

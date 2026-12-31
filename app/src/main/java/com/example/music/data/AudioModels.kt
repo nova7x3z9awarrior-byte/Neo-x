@@ -164,7 +164,7 @@ enum class AppAccentTheme(
 
 data class AppPreferences(
     val sliderThicknessDp: Float = 6f,
-    val dspQualityMode: DspQualityMode = DspQualityMode.SMOOTH_LOW_END,
+    val dspQualityMode: DspQualityMode = DspQualityMode.HIGH_PRECISION,
     val preserveFormants: Boolean = true,
     val rememberPerTrackEffects: Boolean = false,
     val linkTempoAndPitch: Boolean = false,

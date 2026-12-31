@@ -21,6 +21,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
+import android.util.Log
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -91,6 +92,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,6 +100,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import com.example.R
 import com.example.utils.ShareUriHelper
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -478,6 +481,7 @@ fun PlayerScreen(
     }
 
     fun requestAudioFocus() {
+        if (KinoXPlaybackService.isRunning) return
         val am = audioManager ?: return
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
@@ -490,6 +494,8 @@ fun PlayerScreen(
                     AudioManager.AUDIOFOCUS_GAIN
                 )
             }
+        }.onFailure { err ->
+            Log.w("PlayerScreen", "Failed to request audio focus", err)
         }
     }
 
@@ -502,6 +508,8 @@ fun PlayerScreen(
                 @Suppress("DEPRECATION")
                 am.abandonAudioFocus(audioFocusListener)
             }
+        }.onFailure { err ->
+            Log.w("PlayerScreen", "Failed to abandon audio focus", err)
         }
     }
 
@@ -540,7 +548,8 @@ fun PlayerScreen(
                         !isMinimized
                 )
                 activity.enterPictureInPictureMode(params)
-            }.onFailure {
+            }.onFailure { err ->
+                Log.w("PlayerScreen", "Failed to enter Picture-in-Picture", err)
                 hudState.showBadge("Picture-in-Picture unavailable")
             }
         }
@@ -606,7 +615,8 @@ fun PlayerScreen(
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(Intent.createChooser(intent, "Share video"))
-        }.onFailure {
+        }.onFailure { err ->
+            Log.w("PlayerScreen", "Failed to share video", err)
             hudState.showBadge("Share unavailable")
         }
     }
@@ -710,6 +720,45 @@ fun PlayerScreen(
                 saveCurrentProgress(force = true)
                 latestOnExitPlayer()
             }
+
+            override fun onHeadsetUnplugged() {
+                mpvView.setPaused(true)
+                hudState.showBadge(context.getString(R.string.player_paused_unplugged))
+            }
+
+            override fun onAudioFocusLost(transient: Boolean, canDuck: Boolean) {
+                when {
+                    canDuck -> {
+                        if (volumeBeforeDuck == null) {
+                            val currentVol = mpvView.playbackState.value.mpvVolume
+                            volumeBeforeDuck = currentVol
+                            mpvView.setMpvVolume((currentVol * 0.25f).toInt().coerceAtLeast(10))
+                        }
+                    }
+                    transient -> {
+                        if (!mpvView.playbackState.value.isPaused && !mpvView.playbackState.value.isCompleted) {
+                            pausedByAudioFocus = true
+                            mpvView.setPaused(true)
+                        }
+                    }
+                    else -> {
+                        pausedByAudioFocus = false
+                        volumeBeforeDuck = null
+                        mpvView.setPaused(true)
+                    }
+                }
+            }
+
+            override fun onAudioFocusGained() {
+                volumeBeforeDuck?.let { orig ->
+                    mpvView.setMpvVolume(orig)
+                    volumeBeforeDuck = null
+                }
+                if (pausedByAudioFocus) {
+                    pausedByAudioFocus = false
+                    mpvView.setPaused(false)
+                }
+            }
         }
         PlaybackServiceBridge.callbacks = bridgeCallbacks
 
@@ -741,6 +790,7 @@ fun PlayerScreen(
 
         onDispose {
             runCatching { context.unregisterReceiver(pipReceiver) }
+                .onFailure { err -> Log.w("PlayerScreen", "Failed to unregister PiP receiver", err) }
             if (PlaybackServiceBridge.callbacks === bridgeCallbacks) {
                 PlaybackServiceBridge.callbacks = null
             }
@@ -791,19 +841,25 @@ fun PlayerScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Pause when wired/Bluetooth headphones unplug (if enabled)
+    // Pause when wired/Bluetooth headphones unplug in foreground (service handles this when active)
     DisposableEffect(context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
-                if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && latestPauseOnUnplug) {
+                if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY &&
+                    !KinoXPlaybackService.isRunning &&
+                    latestPauseOnUnplug
+                ) {
                     mpvView.setPaused(true)
-                    hudState.showBadge("Paused · Audio unplugged")
+                    hudState.showBadge(context.getString(R.string.player_paused_unplugged))
                 }
             }
         }
         val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+        onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
+                .onFailure { err -> Log.w("PlayerScreen", "Failed to unregister noisy receiver", err) }
+        }
     }
 
     LaunchedEffect(queue.playbackSessionId, isVaultItem) {
@@ -953,7 +1009,10 @@ fun PlayerScreen(
         playbackState.speed,
         queue.hasPrevious,
         queue.hasNext,
-        isVaultItem
+        isVaultItem,
+        settings.pauseOnUnplug,
+        settings.pauseOtherAudioApps,
+        settings.musicPlayOverOtherMedia
     ) {
         if (shouldRunPlaybackService) {
             fun buildNotificationState(): MediaNotificationState {
@@ -969,7 +1028,10 @@ fun PlayerScreen(
                     isVaultVideo = isVaultItem,
                     positionMs = posMs,
                     durationMs = durMs,
-                    speed = playbackState.speed
+                    speed = playbackState.speed,
+                    videoUri = currentVideo.uri,
+                    pauseOnUnplug = settings.pauseOnUnplug,
+                    pauseOtherAudioApps = settings.pauseOtherAudioApps && !settings.musicPlayOverOtherMedia
                 )
             }
             PlaybackServiceBridge.syncState(context = context, newState = buildNotificationState())
@@ -1028,14 +1090,17 @@ fun PlayerScreen(
         sleepAction = settings.sleepTimerDefault
     }
 
-    // Keep AudioFocus synced with actual playback state (preserve listener during transient loss so calls auto-resume)
+    // Keep AudioFocus synced with actual playback state (service owns focus when running)
     LaunchedEffect(
+        shouldRunPlaybackService,
         playbackState.isPaused,
         playbackState.isCompleted,
         settings.pauseOtherAudioApps,
         settings.musicPlayOverOtherMedia
     ) {
-        if (!playbackState.isPaused &&
+        if (shouldRunPlaybackService || KinoXPlaybackService.isRunning) {
+            abandonAudioFocus()
+        } else if (!playbackState.isPaused &&
             !playbackState.isCompleted &&
             settings.pauseOtherAudioApps &&
             !settings.musicPlayOverOtherMedia
@@ -1753,11 +1818,18 @@ fun PlayerScreen(
                             )
                             Spacer(modifier = Modifier.size(6.dp))
                             Text(
-                                text = "Next Play",
+                                text = stringResource(R.string.player_next_play),
                                 fontFamily = InterFamily,
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                    }
+                    val retryPlayback = {
+                        mpvView.loadMedia(
+                            currentVideo.uri,
+                            startPositionSec = mpvView.positionSec.value.coerceAtLeast(0.0),
+                            startDetachedAudio = isMinimized || audioOnly
+                        )
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1766,13 +1838,7 @@ fun PlayerScreen(
                     ) {
                         if (queue.hasNext) {
                             OutlinedButton(
-                                onClick = {
-                                    mpvView.loadMedia(
-                                        currentVideo.uri,
-                                        startPositionSec = mpvView.positionSec.value.coerceAtLeast(0.0),
-                                        startDetachedAudio = isMinimized || audioOnly
-                                    )
-                                },
+                                onClick = retryPlayback,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .weight(1f)
@@ -1786,17 +1852,11 @@ fun PlayerScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.size(6.dp))
-                                Text("Retry", color = InkPrimary)
+                                Text(stringResource(R.string.player_retry), color = InkPrimary)
                             }
                         } else {
                             Button(
-                                onClick = {
-                                    mpvView.loadMedia(
-                                        currentVideo.uri,
-                                        startPositionSec = mpvView.positionSec.value.coerceAtLeast(0.0),
-                                        startDetachedAudio = isMinimized || audioOnly
-                                    )
-                                },
+                                onClick = retryPlayback,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = accentColor,
                                     contentColor = onAccentColor(accentColor)
@@ -1813,7 +1873,7 @@ fun PlayerScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.size(6.dp))
-                                Text("Retry", fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.player_retry), fontWeight = FontWeight.Bold)
                             }
                         }
                         TextButton(
@@ -1823,7 +1883,7 @@ fun PlayerScreen(
                                 .heightIn(min = 48.dp)
                                 .testTag("player_error_close_button")
                         ) {
-                            Text("Close", color = InkSecondary)
+                            Text(stringResource(R.string.dialog_close), color = InkSecondary)
                         }
                     }
                 }

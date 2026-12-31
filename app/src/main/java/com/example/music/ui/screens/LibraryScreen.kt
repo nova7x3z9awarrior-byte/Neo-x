@@ -10,7 +10,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -415,9 +414,9 @@ fun LibraryScreen(
                             onDismissRequest = { selectionMenuExpanded = false },
                             shape = RoundedCornerShape(16.dp),
                             containerColor = palette.surfaceElevated,
-                            border = BorderStroke(1.dp, palette.borderPopover),
+                            border = null,
                             tonalElevation = 0.dp,
-                            shadowElevation = 0.dp
+                            shadowElevation = 6.dp
                         ) {
                             DropdownMenuItem(
                                 text = {
@@ -586,9 +585,9 @@ fun LibraryScreen(
                             onDismissRequest = { libMenuExpanded = false },
                             shape = RoundedCornerShape(16.dp),
                             containerColor = palette.surfaceElevated,
-                            border = BorderStroke(1.dp, palette.borderPopover),
+                            border = null,
                             tonalElevation = 0.dp,
-                            shadowElevation = 0.dp
+                            shadowElevation = 6.dp
                         ) {
                             DropdownMenuItem(
                                 text = {
@@ -2552,9 +2551,9 @@ private fun DrillDownHeader(
                         onDismissRequest = { exportMenuOpen = false },
                         shape = RoundedCornerShape(14.dp),
                         containerColor = palette.surfaceElevated,
-                        border = BorderStroke(1.dp, palette.borderPopover),
+                        border = null,
                         tonalElevation = 0.dp,
-                        shadowElevation = 0.dp
+                        shadowElevation = 6.dp
                     ) {
                         if (onExportM3u8 != null) {
                             DropdownMenuItem(

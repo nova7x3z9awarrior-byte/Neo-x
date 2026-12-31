@@ -41,7 +41,7 @@ class NaturalTimePitchAudioProcessor : BaseAudioProcessor() {
     private var targetPitchFactor: Float = 1.0f
 
     @Volatile
-    private var qualityMode: DspQualityMode = DspQualityMode.SMOOTH_LOW_END
+    private var qualityMode: DspQualityMode = DspQualityMode.HIGH_PRECISION
 
     @Volatile
     private var preserveFormants: Boolean = true

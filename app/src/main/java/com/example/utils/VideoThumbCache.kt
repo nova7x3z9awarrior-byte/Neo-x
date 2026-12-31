@@ -55,6 +55,16 @@ object VideoThumbCache {
         _updatedUris.value = emptyMap()
     }
 
+    fun trimMemory(level: Int) {
+        @Suppress("DEPRECATION")
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE ||
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        ) {
+            failedUris.clear()
+            Log.d(TAG, "Trimmed in-memory video thumbnail cache (level=$level)")
+        }
+    }
+
     fun isFailed(uri: Uri): Boolean {
         val key = uri.toString()
         val recordedAt = failedUris[key] ?: return false

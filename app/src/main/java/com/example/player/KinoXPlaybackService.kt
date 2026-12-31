@@ -5,35 +5,97 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.drawable.Icon
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.utils.VideoThumbCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class KinoXPlaybackService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var collectJob: Job? = null
+    private var artworkLoadJob: Job? = null
     private var mediaSession: MediaSession? = null
     private var lastRenderedState: MediaNotificationState? = null
+    private var lastArtworkUri: String = ""
+    private var cachedArtwork: Bitmap? = null
+    private var audioManager: AudioManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus = false
+    private var noisyReceiverRegistered = false
+
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != AudioManager.ACTION_AUDIO_BECOMING_NOISY) return
+            val state = lastRenderedState ?: PlaybackServiceBridge.state.value
+            if (state.active && state.pauseOnUnplug) {
+                PlaybackServiceBridge.callbacks?.onHeadsetUnplugged()
+            }
+        }
+    }
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                hasAudioFocus = false
+                PlaybackServiceBridge.callbacks?.onAudioFocusLost(transient = false, canDuck = false)
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                PlaybackServiceBridge.callbacks?.onAudioFocusLost(transient = true, canDuck = false)
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                PlaybackServiceBridge.callbacks?.onAudioFocusLost(transient = true, canDuck = true)
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                hasAudioFocus = true
+                PlaybackServiceBridge.callbacks?.onAudioFocusGained()
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                        .build()
+                )
+                .setAcceptsDelayedFocusGain(false)
+                .setOnAudioFocusChangeListener(audioFocusListener)
+                .build()
+        }
+        registerNoisyReceiver()
         ensureNotificationChannel()
         val session = MediaSession(this, "KinoXMediaSession").apply {
             setCallback(object : MediaSession.Callback() {
@@ -74,6 +136,8 @@ class KinoXPlaybackService : Service() {
                     }
                 } else {
                     lastRenderedState = state
+                    updateAudioFocus(state)
+                    maybeLoadArtworkFor(state)
                     updateSessionAndNotification(state)
                 }
             }
@@ -100,9 +164,21 @@ class KinoXPlaybackService : Service() {
         }
         if (lastRenderedState != current) {
             lastRenderedState = current
+            updateAudioFocus(current)
+            maybeLoadArtworkFor(current)
             updateSessionAndNotification(current)
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        @Suppress("DEPRECATION")
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        ) {
+            clearCachedArtwork()
+        }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -114,10 +190,16 @@ class KinoXPlaybackService : Service() {
     override fun onDestroy() {
         isRunning = false
         collectJob?.cancel()
+        artworkLoadJob?.cancel()
+        abandonAudioFocus()
+        unregisterNoisyReceiver()
+        clearCachedArtwork()
         mediaSession?.let { session ->
             runCatching {
                 session.isActive = false
                 session.release()
+            }.onFailure { t ->
+                Log.w(TAG, "Failed to release MediaSession", t)
             }
         }
         mediaSession = null
@@ -127,9 +209,115 @@ class KinoXPlaybackService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private fun registerNoisyReceiver() {
+        if (noisyReceiverRegistered) return
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                noisyReceiver,
+                IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            noisyReceiverRegistered = true
+        }.onFailure { t ->
+            Log.w(TAG, "Failed to register ACTION_AUDIO_BECOMING_NOISY receiver", t)
+        }
+    }
+
+    private fun unregisterNoisyReceiver() {
+        if (!noisyReceiverRegistered) return
+        runCatching {
+            unregisterReceiver(noisyReceiver)
+        }.onFailure { t ->
+            Log.w(TAG, "Failed to unregister ACTION_AUDIO_BECOMING_NOISY receiver", t)
+        }
+        noisyReceiverRegistered = false
+    }
+
+    private fun updateAudioFocus(state: MediaNotificationState) {
+        if (state.isPlaying && state.pauseOtherAudioApps) {
+            if (!hasAudioFocus) requestAudioFocus()
+        } else {
+            abandonAudioFocus()
+        }
+    }
+
+    private fun requestAudioFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+                am.requestAudioFocus(audioFocusRequest!!)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    audioFocusListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN
+                )
+            }
+            hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }.onFailure { t ->
+            Log.w(TAG, "Failed to request audio focus in service", t)
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        if (!hasAudioFocus) return
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+                am.abandonAudioFocusRequest(audioFocusRequest!!)
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(audioFocusListener)
+            }
+        }.onFailure { t ->
+            Log.w(TAG, "Failed to abandon audio focus in service", t)
+        }
+        hasAudioFocus = false
+    }
+
+    private fun clearCachedArtwork() {
+        cachedArtwork = null
+        lastArtworkUri = ""
+    }
+
+    private fun maybeLoadArtworkFor(state: MediaNotificationState) {
+        if (state.isVaultVideo || state.videoUri.isBlank()) {
+            if (cachedArtwork != null || lastArtworkUri.isNotEmpty()) {
+                clearCachedArtwork()
+            }
+            return
+        }
+        if (state.videoUri == lastArtworkUri) return
+        lastArtworkUri = state.videoUri
+        cachedArtwork = null
+        val targetUri = state.videoUri
+        artworkLoadJob?.cancel()
+        artworkLoadJob = serviceScope.launch {
+            val bitmap = withContext(Dispatchers.IO) {
+                runCatching {
+                    VideoThumbCache.readCached(applicationContext, Uri.parse(targetUri))
+                }.onFailure { t ->
+                    Log.w(TAG, "Failed to load cached video thumbnail for notification", t)
+                }.getOrNull()
+            }
+            if (lastArtworkUri == targetUri && bitmap != null && !bitmap.isRecycled) {
+                cachedArtwork = bitmap
+                lastRenderedState?.let { latest ->
+                    if (latest.active && latest.videoUri == targetUri) {
+                        updateSessionAndNotification(latest)
+                    }
+                }
+            }
+        }
+    }
+
     private fun stopPlaybackService() {
         isRunning = false
+        abandonAudioFocus()
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+            .onFailure { t -> Log.w(TAG, "Failed to stop foreground state", t) }
         stopSelf()
     }
 
@@ -142,13 +330,16 @@ class KinoXPlaybackService : Service() {
         }
         runCatching {
             ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
-        }.onFailure {
+        }.onFailure { t ->
+            Log.w(TAG, "Typed startForeground failed, falling back", t)
             runCatching { startForeground(NOTIFICATION_ID, notification) }
+                .onFailure { fallbackErr -> Log.w(TAG, "Fallback startForeground failed", fallbackErr) }
         }
     }
 
     private fun updateSessionAndNotification(state: MediaNotificationState) {
         val session = mediaSession
+        val artwork = cachedArtwork?.takeIf { !it.isRecycled && !state.isVaultVideo }
         if (session != null) {
             val displayTitle = if (state.isVaultVideo) "Private Vault Audio" else state.title.ifBlank { "KinoX Playback" }
             val meta = MediaMetadata.Builder()
@@ -157,6 +348,10 @@ class KinoXPlaybackService : Service() {
                 .apply {
                     if (state.durationMs > 0L) {
                         putLong(MediaMetadata.METADATA_KEY_DURATION, state.durationMs)
+                    }
+                    if (artwork != null) {
+                        putBitmap(MediaMetadata.METADATA_KEY_ART, artwork)
+                        putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, artwork)
                     }
                 }
                 .build()
@@ -183,7 +378,11 @@ class KinoXPlaybackService : Service() {
         }
 
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-        manager?.notify(NOTIFICATION_ID, buildMediaNotification(state))
+        runCatching {
+            manager?.notify(NOTIFICATION_ID, buildMediaNotification(state))
+        }.onFailure { t ->
+            Log.w(TAG, "Failed to update playback notification", t)
+        }
     }
 
     private fun buildMediaNotification(state: MediaNotificationState): Notification {
@@ -193,6 +392,7 @@ class KinoXPlaybackService : Service() {
             else -> "Background Playback"
         }
         val statusText = if (state.isPlaying) "Playing in background" else "Paused"
+        val artwork = cachedArtwork?.takeIf { !it.isRecycled && !state.isVaultVideo }
 
         val contentIntent = PendingIntent.getActivity(
             this,
@@ -226,6 +426,11 @@ class KinoXPlaybackService : Service() {
             .setVisibility(
                 if (state.isVaultVideo) Notification.VISIBILITY_PRIVATE else Notification.VISIBILITY_PUBLIC
             )
+            .apply {
+                if (artwork != null) {
+                    setLargeIcon(artwork)
+                }
+            }
 
         val prevAction = Notification.Action.Builder(
             Icon.createWithResource(this, R.drawable.ic_notif_prev),
@@ -293,6 +498,7 @@ class KinoXPlaybackService : Service() {
     }
 
     companion object {
+        private const val TAG = "KinoXPlaybackService"
         private const val CHANNEL_ID = "kinox_playback"
         private const val NOTIFICATION_ID = 4102
         const val ACTION_PLAY_PAUSE = "com.example.player.ACTION_PLAY_PAUSE"

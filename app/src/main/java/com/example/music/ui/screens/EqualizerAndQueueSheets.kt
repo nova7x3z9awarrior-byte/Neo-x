@@ -520,8 +520,9 @@ fun QueueBottomSheet(
                                     onDismissRequest = { rowMenuExpanded = false },
                                     shape = RoundedCornerShape(14.dp),
                                     containerColor = SurfaceMenu,
+                                    border = null,
                                     tonalElevation = 0.dp,
-                                    shadowElevation = 0.dp
+                                    shadowElevation = 6.dp
                                 ) {
                                     if (displayIdx > 0) {
                                         DropdownMenuItem(

@@ -115,7 +115,12 @@ fun MusicHostScreen(
                 ) == PackageManager.PERMISSION_GRANTED
                 val hasAllFiles = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
                     android.os.Environment.isExternalStorageManager()
-                viewModel.onPermissionStatusUpdated(hasRuntimeAudio || hasAllFiles)
+                val granted = hasRuntimeAudio || hasAllFiles
+                if (isActiveTab) {
+                    viewModel.onMusicLibraryForegrounded(granted)
+                } else {
+                    viewModel.onPermissionStatusUpdated(granted)
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -290,7 +295,7 @@ fun MusicHostScreen(
     LaunchedEffect(isActiveTab) {
         if (!isActiveTab) return@LaunchedEffect
         val granted = hasAudioPermission()
-        viewModel.onPermissionStatusUpdated(granted)
+        viewModel.onMusicLibraryForegrounded(granted)
         if (!permissionsPrompted) {
             permissionsPrompted = true
             if (!granted) {
