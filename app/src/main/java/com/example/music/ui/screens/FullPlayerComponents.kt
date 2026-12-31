@@ -204,7 +204,8 @@ fun FullBleedPlayerArtwork(
             AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(TrackArtworkRequest(trackUri = trackUri, maxSizePx = 1080))
-                    .crossfade(true)
+                    .placeholderMemoryCacheKey("track_art:sm:$trackUri")
+                    .crossfade(false)
                     .build(),
                 imageLoader = customLoader,
                 contentDescription = "Album artwork",
@@ -214,18 +215,19 @@ fun FullBleedPlayerArtwork(
             )
         }
 
-        // Subtle top scrim only when artwork touches the top status bar edge
+        // Top scrim so status bar, top drag handle, and "Now Playing" stay crisp over bright artwork/logos
         if (!fadeTopEdge) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(92.dp)
+                    .height(118.dp)
                     .align(Alignment.TopCenter)
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.28f),
-                                Color.Transparent
+                            colorStops = arrayOf(
+                                0.00f to Color.Black.copy(alpha = 0.52f),
+                                0.52f to Color.Black.copy(alpha = 0.26f),
+                                1.00f to Color.Transparent
                             )
                         )
                     )

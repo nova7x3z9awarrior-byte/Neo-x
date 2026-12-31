@@ -1409,10 +1409,10 @@ class PlaybackService : MediaSessionService() {
             override fun getSkippedOutputFrameCount(): Long = 0L
         }
 
-        // Balanced 140–220 ms PCM buffer prevents underruns/crackling in HIGH_PRECISION mode on mid/budget phones.
+        // Fast low-latency 100–160 ms PCM buffer keeps track skips snappy while staying underrun-free.
         val bufferSizeProvider = DefaultAudioTrackBufferSizeProvider.Builder()
-            .setMinPcmBufferDurationUs(140_000)
-            .setMaxPcmBufferDurationUs(220_000)
+            .setMinPcmBufferDurationUs(100_000)
+            .setMaxPcmBufferDurationUs(160_000)
             .build()
 
         val renderersFactory = object : DefaultRenderersFactory(this) {
@@ -1435,8 +1435,11 @@ class PlaybackService : MediaSessionService() {
             .setConstantBitrateSeekingEnabled(true)
             .setConstantBitrateSeekingAlwaysEnabled(true)
 
+        // Optimized for local audio storage: tiny startup/rebuffer windows + 5s back-buffer for instant skips.
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 50_000, 500, 1_500)
+            .setBufferDurationsMs(5_000, 30_000, 100, 200)
+            .setBackBuffer(5_000, true)
+            .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
         val audioAttributes = AudioAttributes.Builder()

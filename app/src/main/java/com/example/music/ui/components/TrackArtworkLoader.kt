@@ -48,8 +48,23 @@ object TrackArtworkLoader {
     @Volatile
     private var cachedLoader: ImageLoader? = null
     private val missingArtworkCache = LruCache<String, Boolean>(192)
-    private val blurredBackdropCache = LruCache<String, PlayerGlassBackdrops>(12)
+    private val blurredBackdropCache = LruCache<String, PlayerGlassBackdrops>(20)
+    private val artworkAspectRatioCache = LruCache<String, Float>(256)
     private val firstArtworkCache = LruCache<String, String>(256)
+
+    fun getCachedAspectRatio(trackUri: String?): Float? {
+        val key = trackUri?.takeIf { it.isNotBlank() } ?: return null
+        return synchronized(artworkAspectRatioCache) {
+            artworkAspectRatioCache.get(key)
+        }
+    }
+
+    internal fun putCachedAspectRatio(trackUri: String, ratio: Float) {
+        if (trackUri.isBlank() || ratio <= 0f) return
+        synchronized(artworkAspectRatioCache) {
+            artworkAspectRatioCache.put(trackUri, ratio.coerceIn(0.45f, 2.4f))
+        }
+    }
 
     internal fun isKnownMissing(uriKey: String): Boolean = synchronized(missingArtworkCache) {
         missingArtworkCache.get(uriKey) == true
@@ -73,6 +88,9 @@ object TrackArtworkLoader {
         }
         synchronized(blurredBackdropCache) {
             blurredBackdropCache.evictAll()
+        }
+        synchronized(artworkAspectRatioCache) {
+            artworkAspectRatioCache.evictAll()
         }
         synchronized(firstArtworkCache) {
             firstArtworkCache.evictAll()
@@ -110,6 +128,27 @@ object TrackArtworkLoader {
         }
     }
 
+    fun getCachedPlayerGlassBackdrops(trackUri: String?): PlayerGlassBackdrops? {
+        val key = trackUri?.takeIf { it.isNotBlank() } ?: return null
+        return synchronized(blurredBackdropCache) {
+            blurredBackdropCache.get(key)
+        }
+    }
+
+    suspend fun prefetchPlayerArtwork(context: Context, trackUri: String?) {
+        val key = trackUri?.takeIf { it.isNotBlank() } ?: return
+        val appContext = context.applicationContext
+        try {
+            // Warm HD artwork directly into Coil's memory cache so Full Player renders frame-0 crisp
+            val request = coil.request.ImageRequest.Builder(appContext)
+                .data(TrackArtworkRequest(trackUri = key, maxSizePx = 1080))
+                .build()
+            get(appContext).enqueue(request)
+        } catch (_: Throwable) {
+        }
+        extractPlayerGlassBackdrops(appContext, key)
+    }
+
     suspend fun extractPlayerGlassBackdrops(
         context: Context,
         trackUri: String?
@@ -131,6 +170,7 @@ object TrackArtworkLoader {
                 } else {
                     1f
                 }
+                putCachedAspectRatio(key, aspectRatio)
 
                 val decoded = decodeDownsampledBitmap(pic, targetMaxPx = 240) ?: return@withContext null
                 val extraScrimAlpha = computeAdaptiveScrimAlpha(decoded)
@@ -632,6 +672,12 @@ private class TrackArtworkFetcher(
         val pic = TrackArtworkLoader.extractEmbeddedPictureBytes(context, trackUriStr) ?: return null
         val bitmap = TrackArtworkLoader.decodeDownsampledBitmap(pic, targetMaxPx = data.maxSizePx)
             ?: return null
+        if (bitmap.width > 0 && bitmap.height > 0) {
+            TrackArtworkLoader.putCachedAspectRatio(
+                trackUriStr,
+                bitmap.width.toFloat() / bitmap.height.toFloat()
+            )
+        }
         return DrawableResult(
             drawable = bitmap.toDrawable(context.resources),
             isSampled = true,

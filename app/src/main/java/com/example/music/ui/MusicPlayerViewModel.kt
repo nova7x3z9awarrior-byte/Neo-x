@@ -624,6 +624,57 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             }
         }
         viewModelScope.launch {
+            _uiState
+                .map { s ->
+                    val urisToPrefetch = LinkedHashSet<String>()
+                    s.currentTrack?.uri?.takeIf { it.isNotBlank() }?.let { urisToPrefetch.add(it) }
+                    if (s.queue.isNotEmpty() && s.currentQueueIndex in s.queue.indices) {
+                        val size = s.queue.size
+                        if (s.shuffleEnabled && s.shuffleOrderIndices.size == size) {
+                            val pos = s.shuffleOrderIndices.indexOf(s.currentQueueIndex)
+                            if (pos >= 0) {
+                                for (delta in listOf(1, 2, 3, -1, -2)) {
+                                    val idx = (pos + delta).let {
+                                        when {
+                                            it in s.shuffleOrderIndices.indices -> it
+                                            s.repeatMode == RepeatModeState.ALL -> ((it % size) + size) % size
+                                            else -> -1
+                                        }
+                                    }
+                                    if (idx in s.shuffleOrderIndices.indices) {
+                                        s.queue.getOrNull(s.shuffleOrderIndices[idx])?.uri
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?.let { urisToPrefetch.add(it) }
+                                    }
+                                }
+                            }
+                        } else {
+                            for (delta in listOf(1, 2, 3, -1, -2)) {
+                                val target = s.currentQueueIndex + delta
+                                val resolved = when {
+                                    target in s.queue.indices -> target
+                                    s.repeatMode == RepeatModeState.ALL -> ((target % size) + size) % size
+                                    else -> -1
+                                }
+                                if (resolved in s.queue.indices) {
+                                    s.queue[resolved].uri
+                                        .takeIf { it.isNotBlank() }
+                                        ?.let { urisToPrefetch.add(it) }
+                                }
+                            }
+                        }
+                    }
+                    urisToPrefetch.toList()
+                }
+                .distinctUntilChanged()
+                .collect { uris ->
+                    val appContext = getApplication<Application>()
+                    for (uri in uris) {
+                        TrackArtworkLoader.prefetchPlayerArtwork(appContext, uri)
+                    }
+                }
+        }
+        viewModelScope.launch {
             DspEngineController.sleepTimerSelectedMinutes.collect { mins ->
                 _uiState.update { it.copy(sleepTimerSelectedMinutes = mins) }
             }
@@ -1988,7 +2039,13 @@ class MusicPlayerViewModel(application: Application) : AndroidViewModel(applicat
             } else {
                 s.queue.lastIndex
             }
-            setQueueAndPlay(s.queue, wrapIdx)
+            if (controller.mediaItemCount == s.queue.size) {
+                controller.seekToDefaultPosition(wrapIdx)
+                if (controller.playbackState == Player.STATE_IDLE) controller.prepare()
+                controller.play()
+            } else {
+                setQueueAndPlay(s.queue, wrapIdx)
+            }
         } else {
             controller.seekTo(0L)
             _progressState.value = _progressState.value.copy(positionMs = 0L)

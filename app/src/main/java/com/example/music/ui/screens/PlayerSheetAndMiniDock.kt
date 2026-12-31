@@ -8,6 +8,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -494,13 +495,31 @@ fun FullPlayerScreen(
     var reverbDrawerExpanded by remember { mutableStateOf(false) }
     var headerDragDy by remember { mutableFloatStateOf(0f) }
 
-    // Dual-stage frosted glass backdrop extracted from the active track's embedded artwork
-    var glassBackdrops by remember { mutableStateOf<PlayerGlassBackdrops?>(null) }
-    var resolvedArtUri by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(state.currentTrack?.uri) {
-        val uri = state.currentTrack?.uri
-        glassBackdrops = TrackArtworkLoader.extractPlayerGlassBackdrops(context, uri)
-        resolvedArtUri = uri
+    // Synchronous cache hit on frame 0 so opening from Mini Player or skipping feels instant
+    val currentTrackUriKey = state.currentTrack?.uri
+    var glassBackdrops by remember(currentTrackUriKey) {
+        mutableStateOf(TrackArtworkLoader.getCachedPlayerGlassBackdrops(currentTrackUriKey))
+    }
+    var resolvedArtUri by remember(currentTrackUriKey) {
+        mutableStateOf(if (glassBackdrops != null) currentTrackUriKey else null)
+    }
+    var lastKnownAspectRatio by remember {
+        mutableFloatStateOf(
+            glassBackdrops?.aspectRatio
+                ?: TrackArtworkLoader.getCachedAspectRatio(currentTrackUriKey)
+                ?: 1f
+        )
+    }
+    LaunchedEffect(currentTrackUriKey) {
+        if (glassBackdrops == null && !currentTrackUriKey.isNullOrBlank()) {
+            glassBackdrops = TrackArtworkLoader.extractPlayerGlassBackdrops(context, currentTrackUriKey)
+        }
+        val knownRatio = glassBackdrops?.aspectRatio
+            ?: TrackArtworkLoader.getCachedAspectRatio(currentTrackUriKey)
+        if (knownRatio != null && knownRatio > 0f) {
+            lastKnownAspectRatio = knownRatio
+        }
+        resolvedArtUri = currentTrackUriKey
     }
 
     val sheetDark = Color(0xFF151618)
@@ -571,20 +590,26 @@ fun FullPlayerScreen(
                 indication = null
             ) {}
     ) {
-        val aspectRatio = glassBackdrops?.aspectRatio ?: 1f
+        val aspectRatio = glassBackdrops?.aspectRatio
+            ?: TrackArtworkLoader.getCachedAspectRatio(currentTrackUriKey)
+            ?: lastKnownAspectRatio
         val heroBottomLimit = (maxHeight * 0.58f).coerceIn(260.dp, 540.dp)
         val isWideLandscape = aspectRatio > 1.18f
         val isSquareCover = aspectRatio in 0.88f..1.18f
 
-        // Balanced shape-aware hero framing (all anchored flush from the top edge):
-        // - Wide/landscape (16:9): gentle ~1.4x zoom filling ~38-41% height (neither tiny strip nor 2.5x over-cropped)
-        // - Square (1:1): slightly zoomed (~1.22x) so it fills the entire upper half down to the blur/title zone
-        // - Portrait: full-bleed portrait framing anchored at TopCenter so heads/composition look natural
-        val artworkHeight = when {
-            isWideLandscape -> (maxWidth / 1.22f).coerceIn(260.dp, maxHeight * 0.43f)
+        // Per-resolution full-width hero framing (all anchored flush from the top edge):
+        // - Wide/landscape (16:9): Option B (~45% height) preserving more left/right edges, paired with a richer dark glassy gradient behind title & controls
+        // - Square (1:1) & Portrait (like JHOL): preserved full-bleed (~57% height) ending cleanly right above the song title
+        val targetArtworkHeight = when {
+            isWideLandscape -> (maxHeight * 0.45f).coerceIn(280.dp, maxHeight * 0.46f)
             isSquareCover -> (maxHeight * 0.57f).coerceAtLeast(maxWidth * 1.16f).coerceAtMost(maxHeight * 0.60f)
             else -> heroBottomLimit
         }
+        val artworkHeight by animateDpAsState(
+            targetValue = targetArtworkHeight,
+            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+            label = "heroArtworkHeight"
+        )
         val artworkContentScale = ContentScale.Crop
         val artworkAlignment = if (isWideLandscape) Alignment.Center else Alignment.TopCenter
         val lowerMirrorTop = (artworkHeight * 0.64f).coerceAtLeast(0.dp)
@@ -668,21 +693,31 @@ fun FullPlayerScreen(
                         modifier = lowerMirrorModifier
                     )
 
-                    // 4. Luminous adaptive veil — keeps vibrant BitChord colors alive while guaranteeing white text legibility
+                    // 3. Adaptive dark glassy veil:
+                    // - Wide 16:9 uses a richer dark smoky gradient behind the title, seekbar & timestamps (no flat slab)
+                    // - Square/portrait keeps JHOL's vibrant luminous glow with crisp control readability
+                    val scrimStops = if (isWideLandscape) {
+                        arrayOf(
+                            0.00f to Color(0xFF0A0B0E).copy(alpha = 0.08f),
+                            0.30f to Color(0xFF0A0B0E).copy(alpha = 0.06f + extraScrim * 0.4f),
+                            0.42f to Color(0xFF0C0D11).copy(alpha = 0.34f + extraScrim * 0.7f),
+                            0.58f to Color(0xFF0B0C10).copy(alpha = 0.56f + extraScrim * 0.7f),
+                            0.78f to Color(0xFF090A0D).copy(alpha = 0.68f + extraScrim * 0.6f),
+                            1.00f to Color(0xFF08090C).copy(alpha = 0.74f + extraScrim * 0.5f)
+                        )
+                    } else {
+                        arrayOf(
+                            0.00f to Color(0xFF0A0B0E).copy(alpha = 0.06f),
+                            0.38f to Color(0xFF0A0B0E).copy(alpha = 0.03f + extraScrim * 0.45f),
+                            0.56f to Color(0xFF0A0B0E).copy(alpha = 0.14f + extraScrim * 0.85f),
+                            0.78f to Color(0xFF090A0D).copy(alpha = 0.24f + extraScrim),
+                            1.00f to Color(0xFF08090C).copy(alpha = 0.32f + extraScrim)
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colorStops = arrayOf(
-                                        0.00f to Color(0xFF0A0B0E).copy(alpha = 0.04f),
-                                        0.38f to Color(0xFF0A0B0E).copy(alpha = 0.02f + extraScrim * 0.45f),
-                                        0.56f to Color(0xFF0A0B0E).copy(alpha = 0.06f + extraScrim * 0.85f),
-                                        0.78f to Color(0xFF0A0B0E).copy(alpha = 0.12f + extraScrim),
-                                        1.00f to Color(0xFF0A0B0E).copy(alpha = 0.18f + extraScrim)
-                                    )
-                                )
-                            )
+                            .background(Brush.verticalGradient(colorStops = scrimStops))
                     )
                 }
 
